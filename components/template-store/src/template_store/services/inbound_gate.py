@@ -18,6 +18,10 @@ A reference the template's previous version already held is not checked
 (`carried`), so revoking read never breaks an existing template. Unlike a
 document create, every template write knows its previous version before it
 resolves anything, so one enforcing pass is enough.
+
+A Registry that cannot be asked is a different answer from a namespace that said
+no: the gate propagates it as RegistryUnavailableError, so the write is refused
+and the batch it belongs to latches the outage instead of asking again.
 """
 
 from __future__ import annotations
@@ -87,8 +91,12 @@ class InboundGate:
                 return False
             if await caller_can_read(target_namespace, self.identity):
                 return False
-        except (RegistryUnavailableError, PermissionUnavailableError) as e:
+        except PermissionUnavailableError as e:
             raise TemplateError(str(e), "registry_error", rule="unreachable") from e
+        # A Registry that did not answer propagates as RegistryUnavailableError,
+        # which is the batch's outage, not this target's verdict: it refuses this
+        # item and every one after it, named `registry_unavailable`, instead of
+        # each item waiting out its own timeout on the same dead Registry.
         # The writer learns only that the target was not found; the operator
         # log says which closed namespace refused whom.
         logger.warning(
@@ -123,9 +131,12 @@ class InboundGate:
                 pending, raise_on_error=True,
             )
         except (RegistryError, httpx.HTTPError) as e:
-            raise TemplateError(
+            # Nothing was learned about where the targets live because nothing
+            # answered: that is the Registry outage, named as one so the write
+            # that met it latches it for the rest of its batch.
+            raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",
-                "registry_error", rule="unreachable",
+                "reference namespace lookup",
             ) from e
         for entity_id in pending:
             self._placed[entity_id] = placed.get(entity_id)
