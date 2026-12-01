@@ -73,8 +73,10 @@ def _refusal_reason(resp: httpx.Response) -> str:
         body = resp.json()
     except ValueError:
         body = None
-    if isinstance(body, dict) and isinstance(body.get("detail"), str) and body["detail"]:
-        return body["detail"]
+    if isinstance(body, dict):
+        detail = body.get("detail")
+        if isinstance(detail, str) and detail:
+            return detail
     return (resp.text or "").strip()[:200] or f"HTTP {resp.status_code}"
 
 

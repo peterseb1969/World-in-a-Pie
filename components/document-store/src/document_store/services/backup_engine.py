@@ -7377,10 +7377,13 @@ class DirectRestoreEngine:
         bookkeeping — which would make the merge complete with a silently
         broken reporting layer — still refuses.
         """
-        if not self._gate_can_ask(namespace):
+        reporting = self._gate_can_ask(namespace)
+        if reporting is None:
             return
-        parity = await self._reporting.parity(namespace, include_counts=False)
-        if not self._gate_answer_usable(namespace, parity):
+        parity = self._gate_parity(
+            namespace, await reporting.parity(namespace, include_counts=False),
+        )
+        if parity is None:
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
@@ -7810,20 +7813,22 @@ class DirectRestoreEngine:
         so the validation phase can say which targets lost it."""
         self._precondition_unchecked.setdefault(namespace, why)
 
-    def _gate_can_ask(self, namespace: str) -> bool:
-        """Whether this run still has a reporting-sync to ask.
+    def _gate_can_ask(self, namespace: str) -> ReportingSyncClient | None:
+        """The reporting-sync this gate may ask, or None when it may not.
 
-        False for an install that deploys none (no client: nothing was lost, so
-        nothing is warned about) and for one that stopped answering earlier —
-        that is a gate this target never got, and it is named as such."""
+        None for an install that deploys no reporting-sync — nothing was lost,
+        so nothing is warned about — and for one that stopped answering earlier,
+        which is a gate this target never got and says so."""
         if self._reporting is None and self._reporting_off:
             self._note_precondition_unchecked(
                 namespace, "reporting-sync stopped answering earlier in this run",
             )
-        return self._reporting is not None
+        return self._reporting
 
-    def _gate_answer_usable(self, namespace: str, parity: dict[str, Any] | None) -> bool:
-        """Whether a parity answer can decide this gate.
+    def _gate_parity(
+        self, namespace: str, parity: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """The parity answer this gate can act on, or None when it got none.
 
         A service that gave no answer costs the run its reporting checks; a
         service that answered and refused costs only this namespace, since it
@@ -7832,13 +7837,13 @@ class DirectRestoreEngine:
         if parity is None:
             self._reporting_unavailable(namespace, "precondition check")
             self._note_precondition_unchecked(namespace, "reporting-sync did not answer")
-            return False
+            return None
         if is_refused(parity):
             self._note_precondition_unchecked(
                 namespace, self._reporting_refused(namespace, "precondition check", parity),
             )
-            return False
-        return True
+            return None
+        return parity
 
     def _name_unchecked_preconditions(self) -> None:
         """One warning naming every target whose stale-schema gate did not run.
@@ -7916,10 +7921,13 @@ class DirectRestoreEngine:
         others at the end of the phase. It does not switch reporting off for the
         run — a service that refused one namespace answers the next.
         """
-        if not self._gate_can_ask(namespace):
+        reporting = self._gate_can_ask(namespace)
+        if reporting is None:
             return
-        parity = await self._reporting.parity(namespace, include_counts=False)
-        if not self._gate_answer_usable(namespace, parity):
+        parity = self._gate_parity(
+            namespace, await reporting.parity(namespace, include_counts=False),
+        )
+        if parity is None:
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
@@ -7944,7 +7952,7 @@ class DirectRestoreEngine:
                     "(drop_stale_reporting is set)",
                 )
                 return
-            if not await self._reporting.drop_namespace_schema(namespace):
+            if not await reporting.drop_namespace_schema(namespace):
                 raise RestoreEngineError(
                     f"Could not drop stale reporting schema for '{namespace}' "
                     "(drop_stale_reporting was set) — refusing to restore "
