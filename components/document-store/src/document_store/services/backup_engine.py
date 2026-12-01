@@ -83,7 +83,7 @@ from .remap_restore import (
     remap_file,
     template_definition,
 )
-from .reporting_client import ReportingSyncClient
+from .reporting_client import ReportingSyncClient, is_refused
 from .template_store_client import get_template_store_client
 
 logger = logging.getLogger("document_store.backup_engine")
@@ -2656,6 +2656,15 @@ class DirectRestoreEngine:
         # Per-namespace reporting verdicts (verified / failed / unverified,
         # as reporting-sync computed them), put on the result at completion.
         self._reporting_verdicts: dict[str, dict[str, Any]] = {}
+        # Namespaces whose stale-reporting-schema gate did not run — the parity
+        # question went unanswered or was refused — by the reason why. Named in
+        # one warning at the end of the validation phase, so a run that checked
+        # some targets' shadows is never read as one that checked all of them.
+        # Only a run that lost an answer has entries: an install without
+        # reporting-sync (no client injected) never had the gate to lose, and
+        # says nothing rather than warning about a service it does not deploy.
+        self._precondition_unchecked: dict[str, str] = {}
+        self._reporting_off = False
         self._registry_url = registry_base_url or os.getenv(
             "REGISTRY_URL", "http://localhost:8001"
         )
@@ -2736,6 +2745,7 @@ class DirectRestoreEngine:
                 await self._check_reporting_precondition(
                     tgt, drop_stale_reporting, dry_run=dry_run
                 )
+            self._name_unchecked_preconditions()
 
             self._check_identity_rows(reader, targets, allow_missing_identity)
 
@@ -3221,6 +3231,7 @@ class DirectRestoreEngine:
                 await self._check_reporting_precondition(
                     target, drop_stale_reporting, dry_run=dry_run
                 )
+            self._name_unchecked_preconditions()
 
             entries = {e.prefix: e for e in manifest.namespaces}
             remap_sources = self._collect_remap_sources(
@@ -5045,6 +5056,7 @@ class DirectRestoreEngine:
             for _src, tgt in targets:
                 await self._check_namespace_exists(tgt)
                 await self._check_merge_reporting_precondition(tgt)
+            self._name_unchecked_preconditions()
 
             entry_by_prefix = {e.prefix: e for e in manifest.namespaces}
             # Nothing is written yet: every namespace is planned and checked
@@ -7365,11 +7377,10 @@ class DirectRestoreEngine:
         bookkeeping — which would make the merge complete with a silently
         broken reporting layer — still refuses.
         """
-        if not self._reporting:
+        if not self._gate_can_ask(namespace):
             return
         parity = await self._reporting.parity(namespace, include_counts=False)
-        if parity is None:
-            self._reporting_unavailable(namespace, "precondition check")
+        if not self._gate_answer_usable(namespace, parity):
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
@@ -7772,6 +7783,80 @@ class DirectRestoreEngine:
             namespace, _UNVERIFIED, f"reporting-sync unreachable during {what}"
         )
         self._reporting = None
+        self._reporting_off = True
+
+    def _reporting_refused(self, namespace: str, what: str, parity: dict[str, Any]) -> str:
+        """reporting-sync answered and would not run this check.
+
+        A refusal is one namespace's news, not the run's: the service is up and
+        may answer the next question, so nothing is switched off here. What the
+        refusal costs is the check that did not run, and that is named — for
+        this namespace in the warning, and for the whole run in the summary the
+        validation phase ends with. The verdict itself is left to the phase that
+        owns it (the verification after the documents), which asks again.
+        Returns the one line saying why.
+        """
+        reason = _reason_line(_parity_reasons(parity)) or f"HTTP {parity.get('http_status')}"
+        self._emit(
+            "warning",
+            f"[{namespace}] reporting-sync refused the {what}: {reason} — this "
+            "namespace's reporting layer was not checked. Reporting stays in "
+            "service for the rest of the run.",
+        )
+        return reason
+
+    def _note_precondition_unchecked(self, namespace: str, why: str) -> None:
+        """Remember that this target's stale-reporting-schema gate did not run,
+        so the validation phase can say which targets lost it."""
+        self._precondition_unchecked.setdefault(namespace, why)
+
+    def _gate_can_ask(self, namespace: str) -> bool:
+        """Whether this run still has a reporting-sync to ask.
+
+        False for an install that deploys none (no client: nothing was lost, so
+        nothing is warned about) and for one that stopped answering earlier —
+        that is a gate this target never got, and it is named as such."""
+        if self._reporting is None and self._reporting_off:
+            self._note_precondition_unchecked(
+                namespace, "reporting-sync stopped answering earlier in this run",
+            )
+        return self._reporting is not None
+
+    def _gate_answer_usable(self, namespace: str, parity: dict[str, Any] | None) -> bool:
+        """Whether a parity answer can decide this gate.
+
+        A service that gave no answer costs the run its reporting checks; a
+        service that answered and refused costs only this namespace, since it
+        will hear the next question. Either way the gate did not run here, and
+        that is recorded rather than passed over."""
+        if parity is None:
+            self._reporting_unavailable(namespace, "precondition check")
+            self._note_precondition_unchecked(namespace, "reporting-sync did not answer")
+            return False
+        if is_refused(parity):
+            self._note_precondition_unchecked(
+                namespace, self._reporting_refused(namespace, "precondition check", parity),
+            )
+            return False
+        return True
+
+    def _name_unchecked_preconditions(self) -> None:
+        """One warning naming every target whose stale-schema gate did not run.
+
+        It is the only gate that refuses a restore over reporting tables left
+        behind by an earlier life of the namespace, and those tables shadow the
+        restored data while looking complete. A run that lost the gate for some
+        targets must not read as a run that held it for all."""
+        if not self._precondition_unchecked:
+            return
+        named = "; ".join(f"{ns}: {why}" for ns, why in self._precondition_unchecked.items())
+        self._emit(
+            "warning",
+            f"the stale-reporting-schema precondition did not run for "
+            f"{len(self._precondition_unchecked)} target(s) — {named}. Check "
+            "GET /api/reporting-sync/parity?namespace=<ns> for each before "
+            "trusting its reporting tables.",
+        )
 
     def _set_reporting_verdict(
         self,
@@ -7825,12 +7910,16 @@ class DirectRestoreEngine:
         (that is the information a dry run exists to surface), but never
         mutates: with ``drop_stale`` set it reports the schema that would be
         dropped instead of dropping it.
+
+        A parity question that got no answer, or an answer that refused, leaves
+        this gate unmade for this namespace: recorded as such, and named with the
+        others at the end of the phase. It does not switch reporting off for the
+        run — a service that refused one namespace answers the next.
         """
-        if not self._reporting:
+        if not self._gate_can_ask(namespace):
             return
         parity = await self._reporting.parity(namespace, include_counts=False)
-        if parity is None:
-            self._reporting_unavailable(namespace, "precondition check")
+        if not self._gate_answer_usable(namespace, parity):
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
