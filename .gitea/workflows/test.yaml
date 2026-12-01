@@ -170,6 +170,7 @@ jobs:
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
           --health-interval 2s --health-timeout 5s --health-retries 30
+          --log-driver json-file --log-opt max-size=10m
     steps:
       - uses: actions/checkout@v4
 
@@ -209,6 +210,8 @@ jobs:
         # cmd is Gitea-specific. It replaces the image's default command,
         # which enables monitoring but not JetStream.
         cmd: ["-js", "-m", "8222"]
+        options: >-
+          --log-driver json-file --log-opt max-size=10m
     steps:
       - uses: actions/checkout@v4
 
@@ -259,11 +262,14 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U test -d wip_test"
           --health-interval 2s --health-timeout 5s --health-retries 30
+          --log-driver json-file --log-opt max-size=10m
       nats:
         image: nats:2
         # cmd is Gitea-specific. It replaces the image's default command,
         # which enables monitoring but not JetStream.
         cmd: ["-js", "-m", "8222"]
+        options: >-
+          --log-driver json-file --log-opt max-size=10m
     steps:
       - uses: actions/checkout@v4
 
@@ -388,6 +394,7 @@ jobs:
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
           --health-interval 2s --health-timeout 5s --health-retries 30
+          --log-driver json-file --log-opt max-size=10m
     steps:
       - uses: actions/checkout@v4
 
@@ -555,6 +562,7 @@ jobs:
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
           --health-interval 2s --health-timeout 5s --health-retries 30
+          --log-driver json-file --log-opt max-size=10m
     steps:
       - uses: actions/checkout@v4
 

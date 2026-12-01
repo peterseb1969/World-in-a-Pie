@@ -9,6 +9,6 @@ Every container healthcheck run makes podman write a `health_status` event to th
 
 The script's other settings are unchanged.
 
-A Gitea runner on the same host also writes to the journal: about half of a day's lines came from CI job containers. `docs/deploy/podman/README.md` and `docs/design/ci-local-runner.md` show the runner option that moves them to a capped file.
+A Gitea runner on the same host also writes to the journal: about half of a day's lines came from CI. Its job containers are moved to a capped file by a runner option (`docs/deploy/podman/README.md`, `docs/design/ci-local-runner.md`). Their service containers (MongoDB, NATS, PostgreSQL) are moved by `.gitea/workflows/test.yaml` itself, which now gives each service `--log-driver json-file --log-opt max-size=10m`.
 
 **Action:** run `scripts/podman-machine-tune.sh` again on each podman host. It takes effect for the next podman command; no restart is needed.

@@ -130,7 +130,11 @@ containers and lock.
    - **logs:** add `--log-driver k8s-file --log-opt max-size=10m` to
      `container.options`, so job containers log to a capped file instead of
      the Podman machine's journal, where CI wrote about half of a day's lines
-     (2026-12-01: 340,719 of 726,319);
+     (2026-12-01: 340,719 of 726,319). That covers the job container only: each
+     job's service containers (MongoDB, NATS, PostgreSQL) take their options
+     from the workflow, so `.gitea/workflows/test.yaml` gives every service
+     `--log-driver json-file --log-opt max-size=10m` (`json-file`, which a
+     docker runner understands too);
    - **concurrency:** `runner.capacity: 16`, one slot per job in
      `test.yaml`. No job `needs:` another, so a push runs all of them at
      once.
