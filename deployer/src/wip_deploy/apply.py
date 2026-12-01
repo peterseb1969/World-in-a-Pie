@@ -157,6 +157,7 @@ def apply_compose(
     leaves the previous spec saved, so it restores the previous render too.
     """
     root = Path(install_dir)
+    _note_healthcheck_log_level()
     previous = _snapshot_render(root, tree)
     try:
         return _apply_compose(
@@ -167,6 +168,19 @@ def apply_compose(
         if not (isinstance(e, ApplyError) and e.mutated):
             _restore_render(root, previous)
         raise
+
+
+def _note_healthcheck_log_level() -> None:
+    """Say so, before any container is created, when the podman service would
+    give every healthcheck this apply creates log level info (see
+    podman_service). Read-only: the level is the host's, not the install's."""
+    from wip_deploy import podman_service
+
+    if shutil.which("podman-compose") is None:
+        return
+    note = podman_service.healthcheck_log_note()
+    if note:
+        print(note, file=sys.stderr)
 
 
 def _snapshot_render(root: Path, tree: FileTree) -> dict[Path, tuple[bytes, int] | None]:

@@ -294,8 +294,11 @@ scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (System
 
 The podman API service runs at `--log-level=info` by default, and every
 container healthcheck copies that level: four lines per probe, several
-thousand per 10 minutes for one stack. The script sets the service to
-`warn` with a systemd drop-in (user and system units). A healthcheck keeps
+thousand per 10 minutes for one stack. `wip-deploy install` prints a note
+when it finds the service at `info`; it does not change the setting, which
+the host's other installs and containers share. The script sets the service
+to `warn` with a systemd drop-in (the system unit, and the user unit when a
+systemd user manager answers). A healthcheck keeps
 the level its container started with, so the script lists the containers
 still at `info`; restart them, or recreate the install. The services
 themselves no longer log successful `/ready` and `/health` probes.

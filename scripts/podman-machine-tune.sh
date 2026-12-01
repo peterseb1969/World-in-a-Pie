@@ -77,18 +77,27 @@ LOG_LEVEL_SNIPPET='
 set -e
 conf="[Service]
 Environment=LOGGING=\"--log-level=warn\""
-dir="$HOME/.config/systemd/user/podman.service.d"
-mkdir -p "$dir"
-printf "%s\n" "$conf" > "$dir/wip-log-level.conf"
-systemctl --user daemon-reload
-systemctl --user try-restart podman.service podman.socket || true
+# The system unit first: it covers a rootful podman.service, and it must not
+# depend on the user manager below being reachable.
 if systemctl cat podman.service >/dev/null 2>&1; then
     sudo mkdir -p /etc/systemd/system/podman.service.d
     printf "%s\n" "$conf" | sudo tee /etc/systemd/system/podman.service.d/wip-log-level.conf >/dev/null
     sudo systemctl daemon-reload
     sudo systemctl try-restart podman.service podman.socket || true
+    echo "podman service log level: warn (system unit)"
 fi
-echo "podman service log level: warn (user and system units)"
+# The user unit (rootless podman, the podman machine default) only when a user
+# manager answers: a root or sudo shell, or a non-login session, has none.
+if systemctl --user show-environment >/dev/null 2>&1; then
+    dir="$HOME/.config/systemd/user/podman.service.d"
+    mkdir -p "$dir"
+    printf "%s\n" "$conf" > "$dir/wip-log-level.conf"
+    systemctl --user daemon-reload
+    systemctl --user try-restart podman.service podman.socket || true
+    echo "podman service log level: warn (user unit)"
+else
+    echo "no systemd user manager answers here: user unit left unchanged" >&2
+fi
 left=0
 for scope in --user ""; do
     for unit in $(systemctl $scope list-units --all --no-legend --plain 2>/dev/null \
