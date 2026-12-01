@@ -862,8 +862,12 @@ fails its restore with the message naming them; remove or re-key them.
 - **wip-auth:** `DependencyUnavailableError(message, dependency)` is the
   platform's one class for "could not be asked"; `RegistryUnavailableError`
   is now its Registry case (`dependency == "registry"`), so one `except`
-  catches every outage. A Registry lookup that answers 200 with an `error`
-  item (candidates, by-id, document key) now raises
+  catches every outage a read met. document-store's write client names an
+  outage `RegistryUnreachableError`, a `RegistryError`, so that every write
+  path's per-item handler catches it; the two share no base, so what a
+  caller branches on is the answer carrying `registry_unavailable` under
+  `details.rule`, which both produce. A Registry lookup that answers
+  200 with an `error` item (candidates, by-id, document key) now raises
   `RegistryUnavailableError` instead of reading as "no match"; a
   `not_found` item is still a miss.
 - **Nested and array-item templates are never skipped.** A declared
