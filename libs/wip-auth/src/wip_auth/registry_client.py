@@ -130,14 +130,43 @@ class RegistryUnavailableError(DependencyUnavailableError):
     it into HTTP 503 in every service; a bulk write that catches it reports
     it per item as ``registry_error``. Nothing caches it.
 
-    The one class for the whole platform: the services' reference validators
-    re-export it rather than defining their own, so a single ``except``
-    catches every Registry outage whichever layer raised it.
+    Not the only outage class on the platform: document-store's write client
+    reports an outage as its own ``RegistryUnreachableError``, which is a
+    ``RegistryError`` so that every write path's per-item handler catches it,
+    and so shares no base with this one. What distinguishes an outage from a
+    refusal in an answer is ``details.rule: registry_unavailable``, which
+    both classes produce, never the exception class.
     """
 
     def __init__(self, message: str, operation: str | None = None):
         self.operation = operation
         super().__init__(message, "registry")
+
+
+# What an error row can be coded with when the Registry understood the
+# request and settled this item: its key is taken, nothing matches it, the
+# value names several entries, a stamp the caller carried is stale. A
+# definite answer about the item, which a retry would meet again. Anything
+# else the Registry reports with ``status: "error"`` is its own work failing
+# — the insert of a new entry, a step an earlier item stopped — and says
+# nothing about the item.
+_ITEM_ANSWER_CODES = frozenset({
+    "already_exists", "ambiguous", "concurrency_conflict", "not_found", "synonym_conflict",
+})
+
+
+def registry_row_is_outage(row: dict[str, Any]) -> bool:
+    """Whether an error row of a Registry bulk answer reports the Registry's
+    own failure rather than a refusal of what was sent.
+
+    The Registry answers 200 with one row per item, so a failure of its
+    database arrives as an ordinary error row, coded like a refusal of the
+    request. Only a row that names an answer about the item is a refusal; a
+    fault, or a row whose code names nothing the Registry decided, is an
+    outage: an answer a retry can change.
+    """
+    code = str(row.get("error_code") or "")
+    return not (code.startswith("invalid_") or code in _ITEM_ANSWER_CODES)
 
 
 def _raise_item_error(results: list[dict[str, Any]], operation: str, value: str) -> None:
@@ -151,7 +180,7 @@ def _raise_item_error(results: list[dict[str, Any]], operation: str, value: str)
     if not results or results[0].get("status") != "error":
         return
     item = results[0]
-    if str(item.get("error_code") or "").startswith("invalid_"):
+    if not registry_row_is_outage(item):
         raise RegistryError(
             f"Registry refused to look up {value!r} ({operation}): {item.get('error')}"
         )
@@ -208,12 +237,15 @@ class AddSynonymResponse(BaseModel):
 # ── Canonical client ────────────────────────────────────────────────────────
 
 
-def _failed_lookup_item(item: dict[str, Any], asked: list[str]) -> tuple[str, str]:
-    """(the id asked for, the reason) for a bulk lookup's error item."""
+def _failed_lookup_item(
+    item: dict[str, Any], asked: list[str],
+) -> tuple[str, str, dict[str, Any]]:
+    """(the id asked for, the reason, the row it came in) for a bulk lookup's
+    error item."""
     index = item.get("index")
     entry_id = asked[index] if isinstance(index, int) and 0 <= index < len(asked) else "?"
     reason = f"{item.get('error_code') or 'error'}: {item.get('error') or ''}".rstrip(": ")
-    return entry_id, reason
+    return entry_id, reason, item
 
 
 class RegistryClientBase:
@@ -567,6 +599,10 @@ class RegistryClientBase:
         answered the request but not that id, which is an outage for that
         id, not a sign it is nowhere. An ``ambiguous`` or ``not_found``
         item is a definite answer, and the id is simply absent.
+
+        The raise names which of the two it was: a row coded for the
+        Registry's own failure raises RegistryUnavailableError, a row that
+        refused this id for what was asked raises RegistryError.
         """
         if not entry_ids:
             return {}
@@ -577,16 +613,22 @@ class RegistryClientBase:
                 raise
             return {}
         if raise_on_error and failed:
-            asked, reason = failed[0]
-            raise RegistryError(f"Registry entry lookup failed for {asked!r}: {reason}")
+            asked, reason, row = failed[0]
+            if registry_row_is_outage(row):
+                raise RegistryUnavailableError(
+                    f"Registry could not look up {asked!r}: {reason}",
+                    "entry namespace lookup",
+                )
+            raise RegistryError(f"Registry refused to look up {asked!r}: {reason}")
         return namespaces
 
     async def _lookup_namespaces(
         self, entry_ids: list[str],
-    ) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    ) -> tuple[dict[str, str], list[tuple[str, str, dict[str, Any]]]]:
         """One bulk lookup: (entry_id -> namespace for the active entries
-        found, [(entry_id, reason)] for the ids the Registry answered with an
-        error item). Raises RegistryError when the request itself fails."""
+        found, [(entry_id, reason, row)] for the ids the Registry answered
+        with an error item). Raises RegistryError when the request itself
+        fails."""
         async with self._make_client() as client:
             response = await client.post(
                 f"{self.base_url}/api/registry/entries/lookup/by-id",
@@ -596,7 +638,7 @@ class RegistryClientBase:
         if response.status_code != 200:
             raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
         namespaces: dict[str, str] = {}
-        failed: list[tuple[str, str]] = []
+        failed: list[tuple[str, str, dict[str, Any]]] = []
         for r in response.json().get("results", []):
             if r.get("status") == "error":
                 failed.append(_failed_lookup_item(r, entry_ids))

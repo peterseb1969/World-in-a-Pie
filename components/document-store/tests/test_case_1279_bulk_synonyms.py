@@ -10,13 +10,21 @@ import pytest
 from httpx import AsyncClient
 
 from document_store.services.document_service import DocumentService
-from document_store.services.registry_client import RegistryClient
+from document_store.services.registry_client import (
+    RegistryClient,
+    RegistryUnreachableError,
+    SynonymFailure,
+)
 
 API = "/api/document-store"
 
 
 @pytest.mark.asyncio
-async def test_an_unparseable_registry_answer_refuses_each_document(monkeypatch):
+async def test_an_unparseable_registry_answer_is_an_outage(monkeypatch):
+    """A 200 whose body is not a bulk answer says nothing about any of the
+    synonyms it was asked to record: the documents keep no answer, which is
+    the outage a retry can change, not a refusal of what they sent."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="<html>proxy error</html>")
 
@@ -25,12 +33,12 @@ async def test_an_unparseable_registry_answer_refuses_each_document(monkeypatch)
         client, "_make_client",
         MagicMock(return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))),
     )
-    refusals = await client.register_auto_synonyms_per_item(
-        [{"document_id": "D1", "template_value": "T", "identity_hash": "h",
-          "has_identity_fields": True}],
-        namespace="ns",
-    )
-    assert refusals == ["Failed to register auto-synonym: unreadable Registry response"]
+    with pytest.raises(RegistryUnreachableError, match="unreadable Registry response"):
+        await client.register_auto_synonyms_per_item(
+            [{"document_id": "D1", "template_value": "T", "identity_hash": "h",
+              "has_identity_fields": True}],
+            namespace="ns",
+        )
 
 
 @pytest.mark.asyncio
@@ -70,7 +78,7 @@ async def test_a_rolled_back_document_is_never_announced(
         return await original_publish(event_type, payload, **kwargs)
 
     async def refuse(self, documents, namespace, created_by=None):
-        return ["refused for the test"] * len(documents)
+        return [SynonymFailure("refused for the test", False)] * len(documents)
 
     monkeypatch.setattr(ds, "publish_document_event", record)
     monkeypatch.setattr(RegistryClient, "register_auto_synonyms_per_item", refuse)

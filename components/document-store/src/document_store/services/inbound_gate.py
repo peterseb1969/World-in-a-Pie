@@ -30,6 +30,8 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
+
 from wip_auth import UserIdentity
 from wip_auth.identity import get_identity_string
 from wip_auth.reference_policy import (
@@ -110,11 +112,19 @@ class InboundGate:
 
 
 async def _lookup_namespace(entity_id: str) -> str | None:
+    """The target's namespace, or None when the Registry reports no active
+    entry for it. A Registry that did not answer is named as the outage: nothing
+    was learned about where the target lives, and a connection failure must
+    not reach the caller as this service's own fault."""
     try:
         placed = await get_registry_client().lookup_entry_namespaces(
             [entity_id], raise_on_error=True,
         )
-    except RegistryError as e:
+    except RegistryUnavailableError as e:
+        raise RegistryUnavailableError(
+            f"Cannot check the namespace of a reference: {e}", e.operation,
+        ) from e
+    except (RegistryError, httpx.HTTPError) as e:
         raise RegistryUnavailableError(
             f"Cannot check the namespace of a reference: {e}"
         ) from e
