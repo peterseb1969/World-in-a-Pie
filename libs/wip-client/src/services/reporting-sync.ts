@@ -67,6 +67,8 @@ function serverBound(seconds: number | undefined, serverDefault: number): number
 //   POST /export/csv                      exportQueryCsv     timeout_seconds (default 120, max 600)
 //   GET  /health/integrity                getIntegrityCheck  the stores' budgets (integrityBound)
 // A new long-running route, or a new call to one, needs a floor here too.
+// A call that gets one makes a single attempt: its timeout is final, because the
+// route's work outlives the client's wait — see the retry rule in http.ts.
 
 /**
  * The client timeout (ms) for the aggregated integrity check. reporting-sync
