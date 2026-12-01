@@ -18,7 +18,13 @@
 #      events to a file instead (events_logger = "file", rotated at 10 MB;
 #      under /run, so in memory). `podman events` then reads that file, which
 #      keeps less history than the journal did.
-#   3. With --journal-max SIZE, a journald drop-in caps the journal at SIZE
+#   3. Containers log to the journal by default (the machine's vendor
+#      containers.conf sets log_driver = "journald"): CI service containers
+#      alone wrote about 32,000 lines in 90 s of a run. A drop-in makes the
+#      default a size-capped file (log_driver = "k8s-file", 10 MB per
+#      container); `podman logs` still reads it. A running container keeps
+#      its driver until it is created again.
+#   4. With --journal-max SIZE, a journald drop-in caps the journal at SIZE
 #      (SystemMaxUse). Size it from --measure, taken once the noisy sources
 #      are fixed, for the days of history you want to keep.
 #
@@ -48,7 +54,7 @@ while [ $# -gt 0 ]; do
         --journal-max) JOURNAL_MAX="${2:?--journal-max needs a size, e.g. 2G}"; shift ;;
         --machine) MACHINE="${2:?--machine needs a name}"; shift ;;
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -129,6 +135,9 @@ sudo mkdir -p /etc/containers/containers.conf.d
 printf "[engine]\nevents_logger = \"file\"\nevents_logfile_max_size = \"10m\"\n" \
     | sudo tee /etc/containers/containers.conf.d/wip-events.conf >/dev/null
 echo "podman events: to a file (events_logger = file, 10m), now $(podman info --format "{{.Host.EventLogger}}")"
+printf "[containers]\nlog_driver = \"k8s-file\"\nlog_size_max = 10485760\n" \
+    | sudo tee /etc/containers/containers.conf.d/wip-log-driver.conf >/dev/null
+echo "container logs: to a capped file by default (log_driver = k8s-file, 10 MB), now $(podman info --format "{{.Host.LogDriver}}")"
 '
 
 journal_snippet() {
@@ -160,7 +169,7 @@ echo "== before"
 run "$MEASURE_SNIPPET"
 echo "== podman service log level"
 run "$LOG_LEVEL_SNIPPET"
-echo "== podman events"
+echo "== podman events and container logs"
 run "$EVENTS_SNIPPET"
 if [ -n "$JOURNAL_MAX" ]; then
     echo "== journal bound"
