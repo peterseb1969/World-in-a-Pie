@@ -243,10 +243,14 @@ def _restore_requester(request: Request, identity: UserIdentity) -> RestoreReque
     when it creates or configures a namespace: with the caller's own
     credential, passed on as it arrived, so the Registry judges the caller.
     An API key and an OIDC login's bearer token are passed on; with auth off
-    there is nothing to pass (the Registry runs the same mode). A login a
-    gateway forwarded has no credential of its own here — the request carries
-    the gateway's key — so it has none to pass on. The credential lives only
-    in the job's memory."""
+    there is nothing to pass (the Registry runs the same mode). A login the
+    auth gateway forwarded has no credential of its own: the gateway hands on
+    identity headers and no key, and the request reached this service under the
+    app's key, which is not the requester's to lend — so there is none to pass
+    on, and the restore cannot create or configure a namespace. That is the
+    settled shape rather than a provisional one: an app request is authorized as
+    the app, so a gateway-forwarded login brings no user credential here. The
+    credential lives only in the job's memory."""
     from ..services.backup_engine import RestoreRequester
 
     config = get_auth_config()

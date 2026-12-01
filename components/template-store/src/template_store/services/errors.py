@@ -12,9 +12,13 @@ Codes raised here: ``validation_failed``, ``not_found``, ``already_exists``,
 ``invalid_request``. A ``RegistryUnavailableError`` reaching a bulk item is the
 dependency that went silent, not a fault of the item: it reports
 ``registry_error`` with ``details.rule: registry_unavailable``, the same fields
-document-store stamps for it. Any other ``ValueError`` reaching a bulk handler
-is reported as ``invalid_request`` and any other exception as
-``internal_error``, so no error item is ever without a code.
+document-store stamps for it. The reference gates hand it back unaltered for
+that reason — wrapped in a ``TemplateError`` it is no longer the outage the
+batch is supposed to latch, and reads as this item's own refusal. A permission
+read that could not be answered is the one check that reports it as
+``details.rule: unreachable``, on the item alone. Any other ``ValueError``
+reaching a bulk handler is reported as ``invalid_request`` and any other
+exception as ``internal_error``, so no error item is ever without a code.
 """
 
 from typing import Any
