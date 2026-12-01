@@ -618,9 +618,10 @@ section: action-required
   tool cannot check. The repo root comes from `WIP_REPO_ROOT` or the repo
   wip-deploy runs from, not the app checkout you run it in.
 - **`export-ca`** refuses a wip-caddy that does not mount this install's
-  Caddyfile (another install on the host), bounds every podman call at
-  30 s, and prints trust commands with the absolute path, the macOS login
-  keychain's real path and a `.crt` name `update-ca-certificates` picks up.
+  Caddyfile (another install on the host), bounds every container-runtime
+  call at 30 s (podman, else docker, as the apply path chooses), and prints
+  trust commands with the absolute path, the macOS login keychain's real path
+  and a `.crt` name `update-ca-certificates` picks up.
 
 ### wip-auth: every permission is the Registry's answer to the request at hand
 
