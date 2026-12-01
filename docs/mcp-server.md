@@ -453,6 +453,8 @@ Tool parameter schemas are derived from the actual OpenAPI specs of WIP services
 
 `_generated_schemas.py` ships inside the package, so a container serves the same descriptions as a source checkout; the server reads neither `tools.yaml` nor PyYAML. A generated entry naming a tool or parameter that does not exist stops the server at startup.
 
+The committed specs are kept honest mechanically, at two levels. Each service's own test suite builds its OpenAPI document in process and fails if `schemas/<service>.json` says otherwise (naming the JSON pointers that moved), so a route or field change cannot land without a refresh. `components/mcp-server/tests/test_generate_schemas.py` then checks that `_generated_schemas.py` is what `schemas/` and `tools.yaml` currently produce.
+
 This ensures the AI sees correct field names (`mandatory` not `required`, `terminology_ref` not `terminology_id`) — the same names the API validates against.
 
 ### Error Handling
