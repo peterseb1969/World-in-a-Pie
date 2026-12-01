@@ -360,7 +360,27 @@ def _integrity_not_fully_checked(data: dict, summary: dict) -> CheckResult | Non
     (services_incomplete), means references went unchecked: the result is
     unknown, naming those services. A scan the window cut short
     (services_truncated) is not: it checked what it scanned, which the ok
-    message says. None when every check could run."""
+    message says. None when every check could run.
+
+    An answer that does not carry the two lists is not a clean bill either: it
+    says nothing about whether anything went unchecked, and silence about a
+    skipped check must not be read as no skipped check."""
+    unnamed = [k for k in ("services_unavailable", "services_incomplete") if k not in data]
+    if unnamed:
+        return CheckResult(
+            name="integrity",
+            severity="unknown",
+            message=(
+                f"integrity answer does not say what could not be checked "
+                f"(no {' or '.join(unnamed)} in the response, aggregate status "
+                f"{data.get('status')!r}); no orphans found in what was checked"
+            ),
+            details={
+                "summary": summary,
+                "status": data.get("status"),
+                "missing_fields": unnamed,
+            },
+        )
     unchecked = list(dict.fromkeys(
         list(data.get("services_unavailable") or []) + list(data.get("services_incomplete") or [])
     ))
