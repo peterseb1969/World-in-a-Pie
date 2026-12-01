@@ -2944,7 +2944,9 @@ class TemplateService:
 
         Behavior per non-draft item:
         - no existing (namespace, value) → standard create (status='created')
-        - identical existing schema → status='unchanged' (id/version of existing)
+        - identical existing schema → status='unchanged' (id/version of existing;
+          a re-post that names reporting.sync_strategy still spreads it to the
+          template's other versions and says so in warnings)
         - any schema difference → version N+1 via the update path
           (status='updated', is_new_version=True, details=<diff> — the loud
           report; never blocking)
@@ -3145,6 +3147,16 @@ class TemplateService:
                 if verdict == "identical" and not await TemplateService._template_has_changed(
                     existing, cosmetic_probe
                 ):
+                    # The idempotent re-post still enforces the one-value rule:
+                    # a seed run that names the strategy is the repair for the
+                    # versions an earlier failed spread left disagreeing, and the
+                    # item says what it aligned.
+                    warnings = (
+                        await TemplateService._propagate_sync_strategy(
+                            existing, announce_aligned=True,
+                        )
+                        if item.reporting is not None else []
+                    )
                     results.append(BulkResultItem(
                         index=i,
                         status="unchanged",
@@ -3152,6 +3164,7 @@ class TemplateService:
                         value=existing.value,
                         version=existing.version,
                         details=diff,
+                        warnings=warnings,
                     ))
                     continue
 

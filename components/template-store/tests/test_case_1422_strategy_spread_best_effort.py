@@ -8,9 +8,9 @@ disagreeing with nothing said about it. Now:
 - the write answers as itself (updated, with its event published) and the failed
   spread is a warning naming the versions left behind;
 - the spread is idempotent, so a later write naming the strategy realigns them,
-  and a repeat of the stored config repairs the versions left behind — saying
-  what it aligned, moving the aligned rows' change stamp and publishing one
-  TEMPLATE_UPDATED so the consumers caching the strategy drop it;
+  and a repeat of the stored config repairs the versions left behind on either
+  door — saying what it aligned, moving the aligned rows' change stamp and
+  publishing one TEMPLATE_UPDATED so the consumers caching the strategy drop it;
 - a spread that succeeds and aligns nothing adds no warning and publishes nothing.
 """
 
@@ -219,6 +219,33 @@ async def test_a_noop_that_aligned_nothing_stamps_nothing_and_publishes_nothing(
     assert not item.get("warnings"), item
     publish.assert_not_awaited()
     assert await _stamps(tid) == before
+
+
+@pytest.mark.asyncio
+async def test_a_seed_repost_on_the_upsert_door_repairs_the_left_behind_version(
+    client: AsyncClient, auth_headers: dict,
+):
+    """The release note's promise covers POST /templates too: a bootstrap re-run
+    of an unchanged body that names the strategy closes the gap and says so."""
+    v2 = _payload("SPREAD9_1422", fields=[CODE, NOTE], reporting={"sync_strategy": "latest_only"})
+    tid = (await _post(client, auth_headers, [
+        _payload("SPREAD9_1422", fields=[CODE], reporting={"sync_strategy": "all_versions"}),
+    ]))["results"][0]["id"]
+    with patch("template_store.services.template_service.TemplateService._one_sync_strategy",
+               new=AsyncMock(side_effect=_SPREAD_DOWN)):
+        first = (await _post(client, auth_headers, [v2]))["results"][0]
+    assert first["status"] == "updated", first
+    assert await _strategies(tid) == {1: "all_versions", 2: "latest_only"}
+
+    with patch(_PUBLISH, new=AsyncMock()) as publish:
+        repost = (await _post(client, auth_headers, [v2]))["results"][0]
+
+    assert repost["status"] == "unchanged", repost
+    assert repost["version"] == 2
+    assert [w for w in repost["warnings"] if "was applied to 1 other version" in w], repost
+    assert await _strategies(tid) == {1: "latest_only", 2: "latest_only"}
+    publish.assert_awaited_once()
+    assert publish.await_args.args[0] == EventType.TEMPLATE_UPDATED
 
 
 @pytest.mark.asyncio
