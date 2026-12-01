@@ -2888,11 +2888,25 @@ class TemplateService:
         their own value-space; a draft onto an existing value errors).
         Used by POST /templates.
 
-        Returns one BulkResultItem per input item, in input order.
+        Returns one BulkResultItem per input item, in input order. A Registry
+        that stops answering part-way is that item's error and every later
+        item's (`registry_error`, `details.rule: registry_unavailable`) inside
+        the 200: the items before it are already committed, and a whole-request
+        503 would promise the opposite and send the caller into a retry that
+        re-applies writes it already made.
         """
         results: list[BulkResultItem] = []
+        registry_down: RegistryUnavailableError | None = None
 
         for i, item in enumerate(items):
+            if registry_down is not None:
+                results.append(BulkResultItem(
+                    index=i,
+                    status="error",
+                    value=item.value,
+                    **error_fields(registry_down),
+                ))
+                continue
             try:
                 if item.status == "draft":
                     # Drafts: direct create (raises ValueError on an existing
@@ -3142,8 +3156,17 @@ class TemplateService:
                     error=f"Registry error: {e!s}",
                     error_code="registry_error",
                 ))
-            except RegistryUnavailableError:
-                raise  # a whole-request 503, not a per-item fault
+            except RegistryUnavailableError as e:
+                # Latched for the rest of the batch: the outage is one answer,
+                # asked of the Registry once, and every item after it is refused
+                # with it rather than paid another timeout.
+                registry_down = e
+                results.append(BulkResultItem(
+                    index=i,
+                    status="error",
+                    value=item.value,
+                    **error_fields(e),
+                ))
             except Exception as e:
                 # An unexpected fault is this item's error (internal_error),
                 # not a 500 that loses every other item's result.

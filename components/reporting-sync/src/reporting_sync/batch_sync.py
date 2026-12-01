@@ -282,7 +282,8 @@ class BatchSyncService:
         self, template_value: str, namespace: str
     ) -> dict[str, Any] | None:
         """The highest ACTIVE version of a template value in a namespace —
-        the version a new write would land on.
+        the version a new write would land on; None when Template Store
+        answers that no version is active.
 
         Deliberately NOT the by-id or by-value GET: both return the highest
         version REGARDLESS of status, which is the wrong shape for the
@@ -292,6 +293,11 @@ class BatchSyncService:
         latest-ACTIVE table instead. A restore once halted on exactly that
         mismatch: the eager ensure built the inactive version's table while
         the gate polled 30s for the active one's.
+
+        Raises SourceUnavailable when Template Store cannot answer: an outage
+        is not the answer "none is active", and callers read None as exactly
+        that — a force run would skip its drop while reporting the template
+        as having no active version.
         """
         try:
             async with httpx.AsyncClient() as client:
@@ -308,15 +314,16 @@ class BatchSyncService:
                     timeout=30.0,
                 )
                 if response.status_code != 200:
-                    logger.error(
-                        f"Failed to fetch active version of {template_value}: "
-                        f"{response.status_code}"
+                    raise SourceUnavailable(
+                        f"Template Store answered HTTP {response.status_code} for the "
+                        f"active versions of {template_value} in {namespace}"
                     )
-                    return None
                 items = response.json().get("items", [])
-        except Exception as e:
-            logger.error(f"Error fetching active version of {template_value}: {e}")
-            return None
+        except httpx.HTTPError as e:
+            raise SourceUnavailable(
+                f"Template Store unreachable while asking for the active versions "
+                f"of {template_value} in {namespace}: {e}"
+            ) from e
         # Sorted version-descending above: first = latest active.
         if not items:
             return None
@@ -324,8 +331,16 @@ class BatchSyncService:
         if not row.get("extends"):
             return row
         # The listing serves templates as stored; a template that extends
-        # another is re-read through the by-id route, which resolves it.
-        return await self._fetch_template_version(row["template_id"], int(row["version"]))
+        # another is re-read through the by-id route, which resolves it. An
+        # unreadable resolution leaves the question unanswered — it is not a
+        # "no active version" answer either.
+        resolved = await self._fetch_template_version(row["template_id"], int(row["version"]))
+        if resolved is None:
+            raise SourceUnavailable(
+                f"Template {template_value} v{row.get('version')} in {namespace} "
+                "could not be read resolved from Template Store"
+            )
+        return resolved
 
     async def _fetch_template_version(
         self, template_id: str, version: int
@@ -763,7 +778,11 @@ class BatchSyncService:
         """Drop the template's relations in its own namespace for a force
         rebuild. With no active version and no documents nothing would be
         rebuilt, so a drop would only destroy (the registered views over
-        these relations included): it is skipped, and the job says so."""
+        these relations included): it is skipped, and the job says so.
+
+        ``run.no_active_version`` is Template Store's answer to that question:
+        a lookup that could not be answered failed the job in _eager_template,
+        before this point, so the note above never stands in for an outage."""
         job = run.job
         if run.no_active_version and total == 0:
             job.error_message = (
@@ -792,6 +811,9 @@ class BatchSyncService:
         deactivated triggers the re-fetch. With no active version at all,
         parity's active-only listing skips this template too; nothing to
         ensure eagerly, the lazy path covers its documents.
+
+        Raises SourceUnavailable when Template Store cannot answer, so the job
+        fails instead of syncing as though no version were active.
         """
         if run.template.get("status", "active") == "active":
             return run.template, run.latest_version

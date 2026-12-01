@@ -84,8 +84,10 @@ class IntegrityCheckResult(BaseModel):
     status: str = Field(
         ...,
         description=(
-            "Overall status: healthy, warning, error, or unknown (a reference "
-            "could not be checked; nothing wrong was found among the rest)"
+            "Overall status: error when a reference is orphaned; incomplete "
+            "when a reference could not be checked (see checks_skipped) and "
+            "nothing was orphaned; warning for a retired-but-present "
+            "reference; healthy only when every check ran and found nothing"
         ),
     )
     checked_at: datetime = Field(
@@ -239,7 +241,7 @@ def _overall_status(summary: IntegritySummary) -> str:
     if summary.orphaned_terminology_refs or summary.orphaned_template_refs:
         return "error"
     if summary.checks_skipped:
-        return "unknown"
+        return "incomplete"
     if summary.inactive_terminology_refs or summary.inactive_template_refs:
         return "warning"
     return "healthy"

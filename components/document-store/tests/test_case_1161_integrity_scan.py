@@ -111,6 +111,7 @@ ISSUE_TYPES = [
 # What the summary counts besides the per-type counters.
 _NON_COUNTER_FIELDS = {
     "total_documents", "documents_checked", "documents_with_issues", "checks_not_run",
+    "checks_disabled",
 }
 
 

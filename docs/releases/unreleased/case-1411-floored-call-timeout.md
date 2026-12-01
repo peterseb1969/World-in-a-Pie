@@ -1,0 +1,28 @@
+---
+section: fixes
+cases: [1411]
+packages: [wip-client]
+---
+
+### @wip/client: a long reporting call's timeout is final, so one slow call is not run three times
+
+The client retries a GET whose attempt timed out (default: 2 retries), and the
+floors CASE-1253 raised for the long reporting routes applied to **each**
+attempt. One slow call therefore paid for the same server-side work up to three
+times, because the server keeps running an export or a scan after the client
+stopped waiting for it: `reporting.exportTableCsv` at the server's 600 s limit
+ran three exports over about 30 minutes, and `reporting.getIntegrityCheck()` on
+a full scan ran three store scans over about 90 minutes.
+
+A call that carries a floor — `reporting.runQuery`, `readViewRows`,
+`exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — now makes **one**
+attempt: the floor is the total budget for the call, one attempt gets all of it,
+and an attempt that ends without an answer — a timeout, or a connection that
+broke mid-call (a proxy reload, a replaced container) — is final. A 502/503/504
+on the same call is still retried (nothing ran), and every call without a floor
+keeps the configurable retry policy.
+
+**Action:** none required. `retry: { maxRetries: 0 }` on those calls is now
+redundant. A timeout from one means the server did not answer within its own
+limit, so shorten the work — a smaller `document_limit`, a lower
+`timeout_seconds`, a narrower export — instead of calling it again.
