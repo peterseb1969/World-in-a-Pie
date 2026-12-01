@@ -33,6 +33,13 @@ FAIL=0
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# The key file cannot be detected here: a CI runner has neither podman nor a
+# wip-deploy install, and setup-backend-agent.sh refuses without a resolvable
+# key. Pin it through the documented escape hatch, as the app smoke test does,
+# so this tests the scaffold rather than whatever the host happens to have.
+export WIP_API_KEY_FILE_OVERRIDE="$WORK/wip-api-key"
+printf 'smoke-key-not-a-real-key\n' > "$WIP_API_KEY_FILE_OVERRIDE"
+
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
 check(){ if eval "$2"; then ok "$1"; else bad "$1"; fi; }

@@ -530,8 +530,9 @@ jobs:
   # import it, and a job without it fails at collection, which is the right
   # failure. The bash smoke test for the backend scaffold runs here too, below:
   # it drives a copy of the script inside a throwaway fixture root whose python
-  # is a stub, so it needs nothing beyond this job's venv. It had never run
-  # anywhere, and one of its own checks had stopped matching any code.
+  # is a stub, and pins its own dummy API key file (this runner has no WIP
+  # install to find one in), so it needs nothing beyond this job's venv. It had
+  # never run anywhere, and one of its own checks had stopped matching any code.
   test-scripts:
     runs-on: ubuntu-latest
     steps:
@@ -559,11 +560,15 @@ jobs:
   # one "clone → run → assert" path over create-app-project.sh, and that script
   # builds what apps vendor: it needs npm, a Python with `build`, and a venv that
   # can import wip_mcp (its own pre-flight, CASE-558). The git identity is for
-  # the initial commit the create path makes.
+  # the initial commit the create path makes. Full history: a library's version
+  # counts the commits that touch it, and lib_artifacts.py refuses a shallow
+  # clone rather than count wrong.
   test-app-scaffold:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
