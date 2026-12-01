@@ -47,5 +47,11 @@ fences (the section heading comes from `section`).
 - Versions are never edited for a fix: libraries compute theirs, and the
   platform components keep the last release's number until the next cut.
 
-The `000-pre-fragments-*.md` files are the old `unreleased.md`, frozen at the
-cut-over, one per section it had.
+The `000-pre-fragments-*.md` files are the old `unreleased.md`, kept as it
+stood at the cut-over, one per section it had. Nothing is added to them and no
+entry is dropped, but the next cut ships their text as it stands — so a
+statement the platform has since reversed is corrected where it stands. An edit
+to one of these files is allowed for that: one correction per commit, naming
+the case. They stay outside the no-shared-file rule because no lane appends to
+them, so a correction cannot produce the rebase conflict that rule exists to
+avoid.
