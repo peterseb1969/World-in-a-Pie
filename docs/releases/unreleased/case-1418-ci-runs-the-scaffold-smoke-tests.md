@@ -7,10 +7,7 @@ cases: [1418]
 
 `test-create-app-project.sh` and `test-setup-backend-agent.sh` are the only
 "clone → run → assert" paths over the two setup scripts, and nothing ran them:
-CI's scripts job collects pytest files, and these are bash. Wiring them in
-immediately found one check of its own that had stopped matching any code — the
-two scaffolds' podman label scan had drifted apart the moment a later change
-wrapped the pipeline across lines — which is the drift the check exists to stop.
+CI's scripts job collects pytest files, and these are bash.
 
 The backend smoke joins the `test-scripts` job; the app scaffold gets its own
 job, because `create-app-project.sh` builds the packages apps vendor and needs
