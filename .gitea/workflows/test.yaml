@@ -467,6 +467,13 @@ jobs:
         working-directory: libs/${{ matrix.lib }}
         run: npm run typecheck
 
+      # The libs' tsconfig.json excludes tests/, so vitest was the only thing
+      # ever looking at the test sources — and it transpiles without type
+      # checking. tsconfig.test.json lifts that exclusion and the baseline file
+      # keeps the backlog that came with it from growing.
+      - name: Type check the tests
+        run: python3 scripts/check-ts-test-types.py --lib ${{ matrix.lib }}
+
       - name: Unit tests
         working-directory: libs/${{ matrix.lib }}
         run: npm test
