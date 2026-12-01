@@ -16,9 +16,10 @@
 #                     old '## Dev Namespace' heading, a --name refresh)
 #
 # NOT isolated here: CASE-534's exact abort path (podman running but ZERO
-# wip-deploy installs) needs a host with no install — these runs have one, so the
-# grep matches. The `|| true` guard for it is verified by inspection; the smoke
-# only confirms no regression on a host that DOES have an install.
+# wip-deploy installs). Pinning the key file below bypasses install detection
+# entirely, so the `|| true` guard it exists for is verified by inspection; what
+# pinning buys is that the smoke runs on a host with no install at all — a CI
+# runner — instead of only on a machine that has one.
 #
 # Run from the WIP repo root:  ./scripts/tests/test-create-app-project.sh
 # Branch-guard is bypassed (ALLOW_NON_DEVELOP) so the test runs on any branch;
@@ -34,6 +35,14 @@ PASS=0
 FAIL=0
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# The key file cannot be detected here: a CI runner has neither podman nor a
+# wip-deploy install, and create-app-project.sh refuses without a resolvable
+# one (CASE-558). Pin it through the documented escape hatch, the way the
+# scaffold golden harness pins it (scaffold/tests/golden_lib.py), so the smoke
+# tests the scaffold rather than whatever the host happens to have installed.
+export WIP_API_KEY_FILE_OVERRIDE="$WORK/wip-api-key"
+printf 'smoke-key-not-a-real-key\n' > "$WIP_API_KEY_FILE_OVERRIDE"
 
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }

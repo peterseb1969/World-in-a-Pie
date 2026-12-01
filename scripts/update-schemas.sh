@@ -4,6 +4,11 @@
 # Both the MCP server (Python) and @wip/client (TypeScript) generators
 # read schemas/ as the single source of truth.
 #
+# Fetching is manual (it needs the containers); being up to date is not
+# left to memory: each service's test suite rebuilds its own OpenAPI
+# document in process and fails if the committed file differs, naming the
+# JSON pointers that moved. A red test there means re-run this script.
+#
 # Usage: ./scripts/update-schemas.sh
 #
 # wip-deploy v2 does not publish service ports to the host, so this

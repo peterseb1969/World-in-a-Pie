@@ -1,0 +1,41 @@
+{
+  "wip-client": {
+    "tests/auth.test.ts": {
+      "TS2339": 1
+    },
+    "tests/case-1255-client-findings.test.ts": {
+      "TS18046": 1
+    },
+    "tests/registry-attach-backup.test.ts": {
+      "TS2339": 1
+    },
+    "tests/registry-unavailable.test.ts": {
+      "TS18046": 5
+    },
+    "tests/services.test.ts": {
+      "TS18046": 4,
+      "TS2339": 4,
+      "TS2345": 6,
+      "TS2353": 1,
+      "TS2554": 1,
+      "TS2741": 4
+    }
+  },
+  "wip-react": {
+    "tests/case-1257-registry-listings.test.tsx": {
+      "TS2367": 1
+    },
+    "tests/case-1257.test.tsx": {
+      "TS2345": 2,
+      "TS2367": 1
+    },
+    "tests/hooks-untested.test.tsx": {
+      "TS2345": 3,
+      "TS2353": 1
+    },
+    "tests/hooks.test.tsx": {
+      "TS2339": 3,
+      "TS2345": 4
+    }
+  }
+}

@@ -47,11 +47,20 @@ check too: no service spells a platform group name ("wip-admins",
 copies of the privileged set and a score of literals had accumulated, one
 per new gate, each a place where the services could silently come to
 disagree with the Registry about who is privileged.
+
+A sixth contract, ``assert_openapi_spec_current``, compares a service's
+committed ``schemas/<service>.json`` — the spec the MCP tool schemas are generated
+from, and that ``@wip/client``'s hand-written types are meant to mirror —
+with the document the app builds in process. Those files are refreshed by
+hand, so a change to a route, a field or a description left every surface
+built from them describing the previous contract until someone remembered
+to re-run the script.
 """
 
 import ast
 import collections.abc
 import inspect
+import json
 import re
 import typing
 import uuid
@@ -493,6 +502,99 @@ def assert_no_privileged_group_literals(package_dir: str | Path) -> None:
         "SERVICES_GROUP or PRIVILEGED_GROUPS:\n"
         + "\n".join(f"  {o}" for o in offenders)
     )
+
+
+# =========================================================================
+# Committed OpenAPI spec currency
+# =========================================================================
+
+_MISSING = object()
+
+
+def _pointer_segment(key: Any) -> str:
+    """One JSON Pointer segment (RFC 6901): ``~`` then ``/`` escaped."""
+    return str(key).replace("~", "~0").replace("/", "~1")
+
+
+def _drift_between_mappings(served: Mapping, committed: Mapping, path: str) -> list[str]:
+    """Pointers for every member two mappings disagree on."""
+    pointers: list[str] = []
+    for key in sorted(served.keys() | committed.keys()):
+        pointers.extend(
+            collect_spec_drift(
+                served.get(key, _MISSING),
+                committed.get(key, _MISSING),
+                f"{path}/{_pointer_segment(key)}",
+            )
+        )
+    return pointers
+
+
+def _drift_between_lists(served: list, committed: list, path: str) -> list[str]:
+    """Pointers for every position two same-length lists disagree on."""
+    pointers: list[str] = []
+    for index, (member, other) in enumerate(zip(served, committed, strict=True)):
+        pointers.extend(collect_spec_drift(member, other, f"{path}/{index}"))
+    return pointers
+
+
+def _same_length_pairs(left: Any, right: Any) -> bool:
+    return isinstance(left, list) and isinstance(right, list) and len(left) == len(right)
+
+
+def collect_spec_drift(served: Any, committed: Any, path: str = "$") -> list[str]:
+    """JSON pointers where two OpenAPI documents disagree, in document order.
+
+    Compares parsed documents, not bytes: the committed file is the served
+    JSON as fetched over HTTP, and a serializer formatting change (key
+    order is already fixed by FastAPI's dict insertion order, but an indent
+    or an escaping change is not) is not drift in what the service promises.
+    Leaf differences report one pointer each; a container whose two members
+    disagree only recurses, so a changed operation reports the field that
+    changed rather than its whole subtree.
+    """
+    if served == committed:
+        return []
+    if isinstance(served, Mapping) and isinstance(committed, Mapping):
+        return _drift_between_mappings(served, committed, path)
+    if _same_length_pairs(served, committed):
+        return _drift_between_lists(served, committed, path)
+    return [path]
+
+
+_MAX_POINTERS_SHOWN = 10
+
+
+def _drift_report(label: str, pointers: list[str]) -> str:
+    shown = [f"  {pointer}" for pointer in pointers[:_MAX_POINTERS_SHOWN]]
+    if len(pointers) > _MAX_POINTERS_SHOWN:
+        shown.append("  ...")
+    return (
+        f"{label} disagrees with what this app serves at {len(pointers)} place(s):\n"
+        + "\n".join(shown)
+        + "\n  Regenerate: ./scripts/update-schemas.sh"
+        " (then the generators that read it — see the script's closing lines)"
+    )
+
+
+def assert_openapi_spec_current(app: Any, spec_path: str | Path) -> None:
+    """Fail if the committed OpenAPI file is not the document ``app`` serves.
+
+    ``schemas/*.json`` is the source the MCP tool schemas are generated from,
+    and the contract ``@wip/client``'s hand-written types are meant to mirror;
+    it is written by ``scripts/update-schemas.sh`` against running containers.
+    Until this gate nothing compared it with the code, so a route, a field or
+    a description could change and every surface built from it keep
+    describing the old contract until someone happened to re-run the script.
+    This gate does not compare the client's types with the spec. The app builds its schema in
+    process, so the check needs no container and no database.
+    """
+    path = Path(spec_path)
+    assert path.is_file(), (
+        f"{path} is missing — regenerate the served specs: ./scripts/update-schemas.sh"
+    )
+    pointers = collect_spec_drift(app.openapi(), json.loads(path.read_text()))
+    assert not pointers, _drift_report(f"{path.parent.name}/{path.name}", pointers)
 
 
 # =========================================================================
