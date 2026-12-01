@@ -134,14 +134,21 @@ async def test_a_document_of_another_namespace_with_the_same_id_does_not_hide_on
     """A listing over two namespaces where ns2 holds a document with the same
     id as ns1's 'live' document, at a higher version and deleted: grouping on
     document_id alone made ns2's row the latest of both and dropped ns1's
-    live document from the active listing."""
+    live document from the active listing.
+
+    The id is shared at versions ns1 does not use: a document_id is unique
+    install-wide, so the same id at the same version in two namespaces is
+    refused by the store's index and cannot be staged here. What remains
+    stageable — and what the integrity scan reports — is this overlap-free
+    duplicate, the residue of a restore interrupted before its Registry
+    entries."""
     await Document.find({"namespace": NS2}).delete()
     await Document.insert_many([
         Document(namespace=NS2, document_id="live", template_id=TPL, template_version=1,
                  template_value="C1039", identity_hash="h-other", version=v,
                  data={"doc": "other", "v": v}, status="inactive",
                  created_at=BASE, updated_at=BASE + timedelta(seconds=v))
-        for v in range(1, 6)
+        for v in range(4, 9)
     ])
     try:
         result = await DocumentService().list_documents(

@@ -48,7 +48,10 @@ class _Documents:
 async def test_a_run_starting_mid_scan_does_not_erase_another_runs_skips(monkeypatch):
     a_scanning, b_done = asyncio.Event(), asyncio.Event()
 
-    async def batch(docs: list[str], check_term_refs: bool, check_identity: bool) -> list:
+    async def batch(
+        docs: list[str], check_term_refs: bool, check_identity: bool,
+        duplicate_ids: set[str],
+    ) -> list:
         if docs == ["doc-in-A"]:
             svc._not_run("term_reference", "def-store")  # def-store did not answer
             a_scanning.set()

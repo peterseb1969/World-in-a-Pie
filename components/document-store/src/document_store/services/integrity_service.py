@@ -23,6 +23,13 @@ Checks, by what owns the data:
 - **document and file references** are read directly, batched: those are
   document-store's own collections, so there is no service boundary to cross
   and a per-reference HTTP call would be pure overhead.
+- **one document_id per namespace**: a `document_id` is unique install-wide (it
+  is the document's Registry `entry_id`), so one id held in two namespaces is
+  corruption rather than a second document, and every resolution by id alone can
+  answer from a namespace the caller never named. The store's unique index on
+  `(document_id, version)` refuses the same id at the same version; only this
+  scan sees the duplicate at *different* versions, which is what a restore
+  interrupted before its Registry entries leaves behind.
 - **identity hashes** are recomputed from the document's own data and its
   template's `identity_fields`. Nothing else in the platform would ever notice
   a hash that stopped matching its content — which is exactly what a botched
@@ -75,7 +82,8 @@ class IntegrityIssue(BaseModel):
             "misplaced_document_ref, orphaned_file_ref, "
             "identity_hash_mismatch, identity_field_missing, "
             "identity_resolution_missing, template_version_not_found, "
-            "mandatory_field_missing, nested_template_not_found"
+            "mandatory_field_missing, nested_template_not_found, "
+            "duplicate_document_id"
         )
     )
     severity: str = Field(
@@ -178,6 +186,16 @@ class IntegritySummary(BaseModel):
         description=(
             "Nested objects or array items whose pinned template version was "
             "not found, so their mandatory fields could not be checked"
+        ),
+    )
+    duplicate_document_ids: int = Field(
+        default=0,
+        description=(
+            "Document ids held in more than one namespace: one per id, whatever "
+            "the number of rows. A document id is unique install-wide, so the "
+            "same id in two namespaces is corruption — reads and deletes resolve "
+            "a document by id alone and can answer from a namespace the caller "
+            "never named"
         ),
     )
     checks_not_run: dict[str, int] = Field(
@@ -892,6 +910,57 @@ async def check_document_integrity(document: Document) -> list[IntegrityIssue]:
     return issues
 
 
+async def find_duplicate_document_ids(
+    batch: list[Document], reported: set[str],
+) -> list[IntegrityIssue]:
+    """Ids whose rows live in more than one namespace.
+
+    A `document_id` is unique install-wide — it is the document's Registry
+    `entry_id` — and the store's unique index on `(document_id, version)`
+    refuses one id at one version twice. What an index cannot see is the
+    duplicate at *different* versions, which is what an interrupted restore
+    leaves: its document rows landed, the Registry entries that would have
+    refused did not. From then on every resolution by id alone (get, soft
+    delete, hard delete) answers from whichever row Mongo returns, and a hard
+    delete asks `deletion_mode` of that row's namespace — one nobody named.
+
+    One aggregate over the batch's own ids, so the scan never walks the whole
+    collection for a finding its own documents already answer. `reported` holds
+    the ids already raised this run, which keeps an unscoped scan from naming
+    one id once per namespace it appears in.
+    """
+    ids = {document.document_id for document in batch}
+    if not ids:
+        return []
+    held: dict[str, set[str]] = {}
+    async for row in Document.get_motor_collection().aggregate([
+        {"$match": {"document_id": {"$in": list(ids)}}},
+        {"$group": {"_id": {"document_id": "$document_id", "namespace": "$namespace"}}},
+    ]):
+        held.setdefault(row["_id"]["document_id"], set()).add(row["_id"]["namespace"])
+
+    issues: list[IntegrityIssue] = []
+    for document in batch:
+        namespaces = held.get(document.document_id, set())
+        if len(namespaces) < 2 or document.document_id in reported:
+            continue
+        reported.add(document.document_id)
+        others = ", ".join(sorted(namespaces - {document.namespace}))
+        issues.append(IntegrityIssue(
+            type="duplicate_document_id",
+            severity="error",
+            document_id=document.document_id,
+            template_id=document.template_id,
+            version=document.version,
+            reference=document.document_id,
+            message=(
+                f"document_id is held by namespace(s) {others} as well, so a read "
+                "or delete naming only this namespace can be answered from another"
+            ),
+        ))
+    return issues
+
+
 async def check_all_documents(
     status_filter: str | None = None,
     template_id_filter: str | None = None,
@@ -936,13 +1005,18 @@ async def check_all_documents(
     all_issues: list[IntegrityIssue] = []
     documents_checked = 0
     batch: list[Document] = []
+    # Ids already raised as held by two namespaces, so an unscoped scan names
+    # one id once however many namespaces it appears in.
+    duplicate_ids: set[str] = set()
 
     async for document in _scan_cursor(query, recent_first=recent_first, limit=limit):
         batch.append(document)
         if len(batch) < BATCH_SIZE:
             continue
 
-        all_issues += await _check_document_batch(batch, check_term_refs, check_identity)
+        all_issues += await _check_document_batch(
+            batch, check_term_refs, check_identity, duplicate_ids,
+        )
         documents_checked += len(batch)
         batch = []
         if progress is not None:
@@ -955,7 +1029,9 @@ async def check_all_documents(
 
     if batch and documents_checked < effective_limit:
         del batch[max(0, effective_limit - documents_checked):]
-        all_issues += await _check_document_batch(batch, check_term_refs, check_identity)
+        all_issues += await _check_document_batch(
+            batch, check_term_refs, check_identity, duplicate_ids,
+        )
         documents_checked += len(batch)
         if progress is not None:
             progress(documents_checked, effective_limit)
@@ -995,6 +1071,7 @@ def _document_query(
 
 async def _check_document_batch(
     batch: list[Document], check_term_refs: bool, check_identity: bool,
+    duplicate_ids: set[str],
 ) -> list[IntegrityIssue]:
     """Run every check over one batch; returns its issues."""
     issues: list[IntegrityIssue] = []
@@ -1005,6 +1082,7 @@ async def _check_document_batch(
                 await check_term_reference(term_id, document, field_path, issues)
         await check_pinned_schema(document, issues, check_identity)
     await check_batch_references(batch, issues)
+    issues += await find_duplicate_document_ids(batch, duplicate_ids)
     return issues
 
 
@@ -1022,6 +1100,7 @@ _SUMMARY_COUNTERS = {
     "template_version_not_found": "identity_unverified",
     "mandatory_field_missing": "mandatory_fields_missing",
     "nested_template_not_found": "nested_templates_not_found",
+    "duplicate_document_id": "duplicate_document_ids",
 }
 
 
