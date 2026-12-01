@@ -102,6 +102,9 @@ export class FetchTransport {
       headers?: Record<string, string>
       responseType?: 'json' | 'blob' | 'text'
       timeout?: number
+      /** Raises the timeout for a call the server may run long. Such a call then
+       * makes a single attempt, and its timeout is final — see the retry rule
+       * where the attempts are counted below. */
       minTimeout?: number
     },
   ): Promise<T> {
@@ -130,6 +133,12 @@ export class FetchTransport {
     }
 
     const isRetryable = method === 'GET'
+    // A call carrying minTimeout is one the server may run long (an export, an
+    // integrity scan). Its work does not stop when the client stops waiting, so
+    // asking again would run the same server-side work a second time: the floor
+    // is the whole call's budget, one attempt gets all of it, and a timeout is
+    // final. A 502/503/504 — nothing ran — is still retried.
+    const floored = options?.minTimeout !== undefined
     const maxAttempts = isRetryable ? this.retry.maxRetries + 1 : 1
     let lastError: Error | undefined
 
@@ -147,7 +156,8 @@ export class FetchTransport {
       // whose body stalls is aborted like one whose headers never arrive.
       const controller = new AbortController()
       // minTimeout raises the client's timeout for a call the server may run
-      // longer (an export, a query with its own timeout), never lowers it.
+      // longer (an export, a query with its own timeout), never lowers it. For
+      // such a call it is the whole budget: the call makes this one attempt.
       const timeoutMs = options?.timeout ?? Math.max(this.timeout, options?.minTimeout ?? 0)
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
       fetchOptions.signal = controller.signal
@@ -198,7 +208,7 @@ export class FetchTransport {
         if (err instanceof WipError) throw err
         if (isAbort(err)) {
           lastError = new WipNetworkError(`Request timed out after ${timeoutMs}ms`)
-          if (attempt < maxAttempts - 1) continue
+          if (!floored && attempt < maxAttempts - 1) continue
           throw lastError
         }
         lastError = new WipNetworkError(

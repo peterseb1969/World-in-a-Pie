@@ -9,7 +9,10 @@ export abstract class BaseService {
   ) {}
 
   /** `minTimeout` (ms) raises the client timeout for a call the server may
-   * run longer than it; it never lowers a larger configured timeout. */
+   * run longer than it; it never lowers a larger configured timeout. A call
+   * that carries it is not retried after a timeout: the server-side work is
+   * still running when the client gives up, so a second attempt would start it
+   * again. */
   protected get<T>(
     path: string, params?: Record<string, unknown> | object, minTimeout?: number,
   ): Promise<T> {
