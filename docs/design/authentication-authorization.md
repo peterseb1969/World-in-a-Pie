@@ -2,12 +2,13 @@
 
 **Status:** Phase 1 implemented (2026-03-31); Phase 2 implemented in document-store, template-store and def-store; Phase 2b (completing enforcement in reporting-sync and ingest-gateway) implemented and rolled out 2026-10-12 to wip-local, dev-test, prod-test and kb.internal — AWS pending; Phases 3-4 as below
 **Priority:** Phase 1 was critical — apps previously served sensitive data to anyone on the network
+**Decided (2026-11-28):** what a user may do *inside* an app is the app's job, not WIP's. Phases 2 and 3 authorize and attribute the caller's own credential, which for app traffic is the app's key. See [Who authorizes an app user](#who-authorizes-an-app-user) (CASE-1432, superseding CASE-929).
 
 ## Problem
 
 WIP has working service-level authentication (API keys + OIDC JWT for the Console), but **no user authentication for apps**. Anyone who can reach the URL can use the app. On a home network, a guest on WiFi can open the ClinTrial app and see clinical trial data. On a shared server, any user with browser access can reach any app.
 
-This is the single most important gap. Everything else — per-namespace permissions, per-user audit trails, multi-tenant isolation — is secondary until basic "who are you?" is solved for apps.
+This was the single most important gap: the door. The edge now answers "who are you?" for apps — it refuses an unauthenticated browser, and it can refuse one outside the groups a route names. Solving it did **not** carry the rest with it. What a user may do inside an app, and what a service records as having done it, are settled by the credential that reaches the service, which for app traffic is the app's own key — see [Who authorizes an app user](#who-authorizes-an-app-user).
 
 ## Current State
 
@@ -18,27 +19,87 @@ This is the single most important gap. Everything else — per-namespace permiss
 | App auth | **Phase 1 done** | App-side OIDC via `openid-client` + `express-session`, opt-in via `OIDC_ISSUER` |
 | Namespace permissions | Designed, not enforced | `namespace-authorization.md` — grants exist, `check_namespace_permission()` exists, routes don't call it |
 | User management | Static Dex config | No self-service, no dynamic user creation |
-| Per-user audit trail | Plumbed, not verified | `TrustedHeaderProvider` sets `identity_string` to user email |
+| Per-user audit trail | **Not built for app traffic** | A request through an app carries the app's key, so `created_by`/`updated_by` read `apikey:app-<name>`. `TrustedHeaderProvider` does set `identity_string` to the user's email, but only for a caller that holds a privileged key itself and asserts an identity, or presents its own JWT — the Console, not an app |
 | Constellation / multi-app isolation | Not designed | Apps share one user pool, one Dex |
 
 ### How authentication works today
 
 ```
 Console user  ──oidc-client-ts──►  Dex  ──JWT──►  WIP Services     ✅ user identity
-App user      ──browser──►  App (openid-client)  ──session──►  @wip/proxy  ──X-WIP-User + API key──►  WIP Services  ✅ user identity (Phase 1)
-App user (no OIDC)  ──browser──►  App  ──API key only──►  WIP Services  ⚠️ service identity only
+App user      ──browser──►  edge (gateway verifies the login) ──►  App  ──►  @wip/proxy  ──app's API key──►  WIP Services  ⚠️ app identity
 Script/CLI    ──API key──────────────────────────────────►  WIP Services  ✅ service identity
 ```
 
+The middle line says who reaches a service for traffic that came through an app: the app, under its own key. The edge learns the user, and stops there — it hands the app `X-WIP-User` and `X-WIP-Groups`, and `@wip/proxy` sends WIP the app's key and nothing that identifies a person.
+
 **Key finding (2026-03-31):** The original design assumed Caddy had a `caddy-security` OIDC plugin. It does not. The Console handles OIDC entirely client-side (`oidc-client-ts` in Vue, talks to Dex directly, sends Bearer JWT to WIP). Caddy is stock `caddy:2-alpine` — a plain reverse proxy with no auth plugins. Phase 1 was redesigned to use app-side OIDC instead.
+
+## Who authorizes an app user
+
+**Decided (2026-11-28):** WIP does not authorize a user inside an app. An app request
+is authorized as the app, and limiting what a user may do through an app is the app's
+own job. WIP's role ends at the door: the edge decides whether this user may open this
+app, and tells the app who they are.
+
+**The mechanism, as it stands.**
+
+- The gateway's `/auth/verify` answer carries `X-WIP-User` and `X-WIP-Groups` and no
+  credential. The gateway holds no API key, and keeps no user token to hand on.
+- `@wip/proxy` sends WIP the app's own key and nothing that names a person.
+  Client-sent identity headers are dropped in every mode; the `forwardIdentity` option
+  that once copied them was removed in 0.9.0.
+- The app's key is `admin` on every namespace the app owns, plus whatever its
+  `namespace_access` declares.
+
+So everything that key may do in those namespaces — writes and deletes included — is
+available to every user the app lets in. Only the app's own checks narrow it further.
+
+**Why not the two paths that would put the user in front of the services.**
+
+- *App keys asserting an identity.* `TrustedHeaderProvider` accepts an asserted
+  identity only from a key in `wip-admins` / `wip-services`, because the groups it
+  asserts are taken as given. App keys carry no groups; admitting them would let any
+  app mint `wip-admins`.
+- *The user's own token.* The gateway reads the id_token at login and keeps the
+  identity and the refresh token in its signed session cookie; nothing refreshes the
+  access token or forwards it. And group grants exist only on `wip`: creating an app's
+  namespace grants admin to the app's key alone, and no manifest field or deployer verb
+  writes group grants on an app's namespaces. A user's own token therefore sees no app
+  data at all — switching app traffic to it, with today's grants, would make every
+  non-admin user's app answer 404 on its own namespace.
+
+**What the decision binds.**
+
+- **Roles are login-bounded.** Groups are read once, at login, into the session, and
+  the silent renew mints app sessions from that snapshot without touching Dex. A group
+  granted or revoked in Dex bites at the user's next login, or when the session expires
+  — 24 hours by default, `SESSION_MAX_AGE` on the gateway. The 15-minute app-session
+  renewal does not shorten that; it re-reads the same snapshot. The bound itself is a
+  gateway setting read from its environment (`SESSION_MAX_AGE`, default 86400), and
+  wip-deploy renders no spec field for it — shortening it today means setting that
+  variable on the gateway container, not editing the deploy spec.
+- **Services record the app, not the person.** For a key-authenticated request
+  `identity_string` is `apikey:<username>`, so an app user's write lands as
+  `created_by: apikey:app-<name>`. An app that needs a person on a record writes it
+  itself, from `X-WIP-User`, into a field of its own.
+- **Per-record rules need what no app request carries.** A service can honour a rule
+  about *who* is asking only if it learns who is asking. That needs an identity the
+  edge proves to the services — signed by the gateway, say, under a rule looser than
+  today's privileged-key one. It is not built, and remains the shape of that door if
+  record-level authorization is wanted later.
+- **An app's own check has two fail-open shapes.** A route left `auth_required: false`
+  arrives with the identity headers removed, so a guard written `if (groups &&
+  !allowed)` passes: on a route that writes, no identity must mean no permission. And
+  an app reached inside the cluster network bypasses the edge entirely and receives
+  whatever headers its caller types.
 
 ## Design Principles
 
-1. **Phase 1 blocks everything.** No fine-grained permissions, no audit trails, no multi-tenant — until apps know who the user is.
+1. **Phase 1 blocks everything.** No anonymous app traffic until the edge knows who is at the door. What it does not settle is carried by the credential, not the door: fine-grained permissions and attribution are the caller's (the app's, for app traffic) — see [Who authorizes an app user](#who-authorizes-an-app-user).
 2. **Reuse what exists.** Dex is already running. OIDC is already integrated. The Console login flow works. Extend, don't replace.
 3. **No custom infrastructure.** Stock Caddy, no plugins, no sidecars. Auth lives in the app's Express server using a shared middleware pattern.
 4. **Backwards compatible.** Single-user Podman deployments work unchanged. Auth is opt-in: set `OIDC_ISSUER` to enable, omit it for no auth.
-5. **Progressive disclosure.** Phase 1 is a gate (authenticated or not). Phase 2 adds "what can you do?". Phase 3 adds "who did what?". Phase 4 adds multi-app isolation.
+5. **Progressive disclosure.** Phase 1 is a gate (authenticated or not). Phase 2 adds "what can you do?" — of the namespaces this credential reaches. Phase 3 adds "who did what?", for the callers that bring a user credential of their own. Phase 4 adds multi-app isolation.
 
 ---
 
@@ -180,8 +241,7 @@ On K8s, the same app-side pattern works unchanged. The front door is the same to
 ### What This Gives Us
 
 - No anonymous access to any app with `OIDC_ISSUER` set
-- User identity visible to apps (`/api/me` endpoint, session data)
-- User identity forwarded to WIP (`created_by`/`updated_by` show actual user email)
+- User identity visible to the app (`/api/me` endpoint, session data)
 - Same Dex users/groups for Console and all apps
 - Existing API key auth unchanged for scripts, CLI tools, direct API access
 - Local dev without auth continues to work (no `OIDC_ISSUER` = no auth)
@@ -192,7 +252,11 @@ On K8s, the same app-side pattern works unchanged. The front door is the same to
 - Caddy-level auth enforcement (apps must use the middleware — an app that skips it is unprotected)
 - Single sign-out across apps (each app has its own Express session)
 - Per-namespace permission checks (Phase 2)
-- Per-user audit trail verification (Phase 3)
+- User identity at the services: `@wip/proxy` sends WIP the app's key only, so a write
+  made by a logged-in app user is recorded as `apikey:app-<name>` — see
+  [Who authorizes an app user](#who-authorizes-an-app-user)
+- Per-user audit trail verification (Phase 3), which Phase 3 scopes to the callers that
+  do carry a user credential
 
 ### Implementation (complete)
 
@@ -309,17 +373,22 @@ The gateway's verify answer carries the user's identity and nothing else:
 
 ## Phase 2: Namespace Authorization — What Can You Do?
 
-**Goal:** Users can only access namespaces they've been granted access to.
+**Goal:** A caller can only access namespaces its credential has been granted access to.
 
 **Prerequisite:** Phase 1 (user identity must be known)
 
 Phase 2 is implemented. Summary:
 
+Read "caller" for the credential, not the person: a grant is attached to a user
+identity or to a key, and a service sees only the credential that arrived. Traffic
+through an app arrives as the app's key, so what Phase 2 enforces on it is the app's
+scope — see [Who authorizes an app user](#who-authorizes-an-app-user).
+
 ### Permission Model
 
 ```
-User  ──has──►  NamespaceGrant  ──on──►  Namespace
-                 (read|write|admin)
+Caller (user or key)  ──has──►  NamespaceGrant  ──on──►  Namespace
+                     (read|write|admin)
 ```
 
 - `none` — namespace invisible (404, not 403)
@@ -334,15 +403,19 @@ Permission checks happen in wip-auth (service-side), not at the gateway. The gat
 ```
 App (Express)                      @wip/proxy                       WIP Service
       │                                 │                                │
- OIDC login ✅                           │                                │
- Inject X-WIP-User                       │                                │
+ edge-verified or OIDC login ✅       │                                │
+ read X-WIP-User, gate on it          │                                │
       ├─────────────────────────────►    │                                │
-      │                        Forward identity + API key                 │
+      │                     Forward the app's API key only            │
       │                                 ├──────────────────────────────► │
       │                                 │              check_namespace_permission()
       │                                 │              (wip-auth, cached)
       │                                 │                        ✅ or 403│
 ```
+
+The ✅ is the *app's* grant on that namespace, which every user it admits therefore
+shares: the check passed on the key, and nothing above it told the service a person was
+asking.
 
 ### Enforcement Rollout
 
@@ -544,17 +617,31 @@ Findings outside Phase 2b that the rollout surfaced:
 
 ## Phase 3: Per-User Audit Trail — Who Did What?
 
-**Goal:** Every create, update, and delete in WIP records which user performed it, even when the request came through an app.
+**Goal (as first written):** Every create, update, and delete in WIP records which user performed it, even when the request came through an app.
 
-**Prerequisite:** Phase 1 (user identity forwarded to WIP)
+**Scope now:** the caller's own credential, not the person behind an app. The goal as written needs the user's credential at the service, which app traffic does not carry — decided 2026-11-28, see [Who authorizes an app user](#who-authorizes-an-app-user). What this phase covers, and what it does not, is the difference between these two rows:
+
+| Traffic | `created_by` / `changed_by` records |
+|---------|-------------------------------------|
+| Console user (own Dex JWT), a privileged key asserting `X-WIP-User`, a script's key | the email, or `apikey:<name>` for the script |
+| Anything through an app, gateway-protected routes included | `apikey:app-<name>` |
+
+**Prerequisite:** the caller presenting a user credential to the service.
 
 ### Current State
 
-WIP already tracks `created_by` and `updated_by` on documents, templates, and terminologies. With Phase 1 complete, `TrustedHeaderProvider` sets `identity_string` to the user's email (e.g., `admin@wip.local`) instead of the API key name (e.g., `apikey:legacy`). This is already plumbed — Phase 3 is verification and Console UI updates.
+WIP tracks `created_by` and `updated_by` on documents, templates, and terminologies.
+`TrustedHeaderProvider` sets `identity_string` to the asserted email (e.g.
+`admin@wip.local`) — and it only accepts an assertion from a key in `wip-admins` /
+`wip-services`, which an app's key is not. An app request therefore authenticates as
+its key, and `identity_string` is `apikey:app-<name>`. The chain below was verified on
+2026-04-01 and still holds for the callers that do reach a service with a user
+credential; it never fires for app traffic, because no user identity arrives.
 
 ### Verification (2026-04-01)
 
-Code review confirmed the full chain works correctly:
+Code review confirmed the full chain works correctly **once a user identity reaches the
+service** — which app traffic does not provide:
 
 | Step | Status |
 |------|--------|
@@ -566,7 +653,8 @@ Code review confirmed the full chain works correctly:
 
 ### Audit in Events
 
-NATS events already carry `changed_by`. With Phase 1's identity flowing through:
+NATS events carry `changed_by`, and it is whatever `identity_string` the service
+authenticated — the email for a caller that reached the service with a user credential:
 
 ```json
 {
@@ -576,15 +664,21 @@ NATS events already carry `changed_by`. With Phase 1's identity flowing through:
 }
 ```
 
-Instead of:
+And for traffic that reached the service under a key — an app's requests, a script's —
+the event names that key instead. For an app this is the settled shape, not a gap on
+the way to the first form:
 
 ```json
 {
     "event_type": "document.updated",
-    "changed_by": "apikey:legacy",
+    "changed_by": "apikey:app-myapp",
     "document": { "..." }
 }
 ```
+
+An app that wants the person on the record stores `X-WIP-User` in a field of its own
+template: `metadata.*` is caller context and is not surfaced as a column, so the field
+belongs in `data`.
 
 ---
 
@@ -637,7 +731,7 @@ This replaces Dex entirely. WIP's Registry (which already manages namespaces and
 | **1.5** | **App-level access control** | Phase 1 | **Done** — apps with their own OIDC client: `ALLOWED_GROUPS` in scaffold middleware (2026-04-01). Gateway-mode apps: route `allowed_groups`, enforced by the auth-gateway (2026-10-23); before that, nothing gated them |
 | **2** | Per-namespace permissions | Phase 1 | **Backend done in document-store, template-store, def-store** (0e548f3), Console UX polish remaining |
 | **2b** | Complete service-side enforcement (reporting-sync, ingest-gateway) | Phase 2 | **Implemented and rolled out** (2026-10-12, C0–C9): wip-local, dev-test, prod-test, kb.internal — AWS pending |
-| **3** | Per-user audit trail | Phase 1 | **Verified** — code review confirmed full chain |
+| **3** | Per-user audit trail | Phase 1 | **Verified for a caller with its own credential** — code review confirmed the chain from `identity_string` to PostgreSQL. **Not built for app traffic:** an app request carries the app's key and is recorded as `apikey:app-<name>`, and that is the decided shape |
 | **4A** | Per-app user isolation | Phase 2 | Design needed |
 | **4B** | Gateway-level auth | Phase 1 | Fallback option, not needed while apps use scaffold |
 | **4C** | WIP as auth provider | All | Deferred |
@@ -665,7 +759,7 @@ Constellation      Complete enforcement
 
 ## Open Questions
 
-1. **Session lifetime.** App sessions default to 24 hours. Dex ID tokens expire in 15 minutes. Should apps refresh tokens silently, or is a long session acceptable since the API key provides the service-level trust boundary?
+1. **Session lifetime.** ~~Open question.~~ **Resolved** (2026-11-28): accepted, and documented as a bound rather than fixed. The gateway session defaults to 24 hours (`SESSION_MAX_AGE`); Dex access tokens expire in ~15 minutes, and nothing refreshes them — the refresh token taken at login is stored in the session and used by no code path. The silent renew mints a fresh 15-minute app session from the session's snapshot, so it does not shorten anything either. A group granted or revoked in Dex therefore bites at the user's next login, or at session expiry, whichever comes first. No per-request re-check reaches the services, because authorization is the app's (see above) and the edge re-reads the session, not Dex. An operator wanting a tighter bound shortens `SESSION_MAX_AGE` on the gateway — read from its environment, default 86400, and not a deploy-spec field yet, so it is set on the container rather than in the spec. Making groups fresh inside a session would mean refreshing at the gateway, which needs a server-side session home and settles whether Dex rotates refresh tokens; both are declined for now.
 
 2. **Single sign-out.** Each app has its own Express session — logging out of one app doesn't log out of others. Is this acceptable, or should we implement back-channel logout via Dex?
 

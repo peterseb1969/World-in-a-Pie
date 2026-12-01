@@ -1070,8 +1070,8 @@ The auth-gateway terminates OIDC, validates the JWT, and forwards the request to
 - **Manifest:** `routes[].auth_required: true` on every protected route.
 - **App env:** `WIP_API_KEY` (or `WIP_API_KEY_FILE`) for outbound API calls. No OIDC client config, no session secret, no cookie config.
 - **In WIP today:** react-console.
-- **When to pick:** you need per-user authorization but don't need to customize claims handling, session lifetime, profile pages, or the OIDC flow itself.
-- **What you give up:** no control over the auth flow. The gateway's verification logic is what it is.
+- **When to pick:** you want the platform to decide who may open the app, and to be handed the verified user and their groups, without customizing claims handling, session lifetime, profile pages, or the OIDC flow itself. Note what the shape does **not** buy you: the gateway gates the door, it does not authorize the user inside it. Your app calls WIP with its own key, which is `admin` on your namespaces, so any user you admit can do whatever that key may do until your own code says otherwise — decide your viewer/editor split in your route handlers, on `X-WIP-Groups`. See `wip-deployable-app-contract.md`, "You are the authorization layer for your own users".
+- **What you give up:** no control over the auth flow. The gateway's verification logic is what it is, and the groups it hands you are the ones the user had when they logged in (up to `SESSION_MAX_AGE`, 24 h by default), not a live read from Dex.
 
 #### Shape B — App-side OIDC (sharing Dex as IdP)
 
@@ -1091,7 +1091,7 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 - **App env:** `WIP_API_KEY` or `WIP_API_KEY_FILE`. Nothing else auth-related.
 - **In WIP today:** WIP-KB's askBar NL-query endpoint (talks to the platform via a privileged API key, independent of the session-based user auth on its UI routes); admin scripts; batch importers.
 - **When to pick:** your app doesn't have a per-user model. Admin tools, batch processors, system services.
-- **What you give up:** audit trail attribution to a user. Every action looks like the service did it. If "who initiated this" matters later, you'll regret it.
+- **What you give up:** a user in the record. Every action looks like the service did it. Shape A does not change this: a request through an app reaches WIP under the app's key either way, so `created_by` reads `apikey:app-<name>`; if "who initiated this" matters, store the user in a field of your own template.
 
 #### Decision matrix
 
