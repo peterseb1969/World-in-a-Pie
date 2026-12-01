@@ -498,9 +498,13 @@ section: action-required
     is not given;
   - each search query and the wait for a reader connection are bounded
     (30 s).
-- **`/health/integrity` is `incomplete`** (new status, and
-  `services_incomplete`) when a service could not run some checks or its scan
-  was cut short by the limit. It read `healthy`.
+- **`/health/integrity` is `incomplete`** (new status) when a service could
+  not run some checks or its scan was cut short by the limit. It read
+  `healthy`. Which of the two it was is now visible: a service that answered
+  and could not run every check is listed in `services_incomplete`, one whose
+  scan the request's limit cut short in `services_truncated` (everything in
+  the window was checked, the rest was not scanned). The overall `status` is
+  `incomplete` either way.
 - **Metrics:** `/metrics/consumer` answers 503 when the consumer cannot be
   read (it answered 200 `null`). `ConsumerInfo.delivered_messages` is the
   consumer's delivered count (it was a stream position), `last_delivered` is
