@@ -3,8 +3,9 @@
 Provenance: CASE-1087. Resolving a template write's `extends` raised
 EntityNotFoundError when the Registry was unreachable, the same as a genuine
 miss, so the write fell through to the by-value lookups as if the parent were
-unknown to the Registry. An outage now refuses the request (503) instead of
-reading as a miss.
+unknown to the Registry. An outage now refuses the write, named as an outage;
+on a bulk create it is reported per item, since what the batch wrote before the
+outage stands.
 """
 
 from unittest.mock import patch
@@ -43,7 +44,18 @@ async def test_extends_outage_refuses_the_write(client: AsyncClient, auth_header
                 "fields": [{"name": "k", "label": "K", "type": "string", "mandatory": True}],
             }],
         )
-    # Template create answers a Registry failure for the whole request (502
-    # for a refusal, as before); an outage is 503 through setup_auth's handler.
-    assert resp.status_code == 503, resp.text
-    assert resp.json()["error_code"] == "registry_unavailable"
+    # The write is refused and the outage is named as one, never as a missing
+    # parent. A bulk create carries it on the item, not on the status: the
+    # items before it are committed, so 503 could not be true of this response.
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["failed"] == 1, body
+    row = body["results"][0]
+    assert row["status"] == "error", row
+    assert row["error_code"] == "registry_error", row
+    assert row["details"] == {"rule": "registry_unavailable"}, row
+    after = await client.get(
+        "/api/template-store/templates/by-value/OUTAGE_CHILD",
+        headers=auth_headers, params={"namespace": "wip"},
+    )
+    assert after.status_code == 404, after.text

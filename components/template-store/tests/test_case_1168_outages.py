@@ -1,9 +1,10 @@
 """A Def-Store that does not answer is not an answer.
 
 - The integrity scan skipped a terminology check Def-Store could not answer
-  and reported "healthy". It reports the check as skipped, status "unknown",
-  and /health/integrity answers 503 (reporting-sync counts the service as
-  unavailable). A scan cut at its limit says so (truncated).
+  and reported "healthy". It reports the check as skipped, status
+  "incomplete", at 200 — the scan answered, and the body says what it could
+  not look at (a 503 would tell the caller to retry for no verdict). A scan
+  cut at its limit says so (truncated).
 - The scan found a template reference by any one version row: a parent whose
   v1 is retired read as inactive; a draft's value-form reference read as
   orphaned; a reference field's targets were never scanned. It now asks for
@@ -57,9 +58,12 @@ async def test_an_unanswered_terminology_check_is_not_healthy(client: AsyncClien
     with patch("template_store.services.integrity_service.get_def_store_client",
                return_value=_down()):
         resp = await client.get(INTEGRITY, headers=auth_headers, params={"limit": 0})
-    assert resp.status_code == 503, resp.text
+    # The verdict travels at 200: the scan completed its own work and said
+    # which references it could not check. A caller that reads only the status
+    # code would otherwise lose the findings beside them.
+    assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "unknown", body
+    assert body["status"] == "incomplete", body
     assert body["summary"]["checks_skipped"] >= 1
     assert any(s["reference"] for s in body["checks_skipped"])
 

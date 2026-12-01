@@ -1118,7 +1118,9 @@ async def start_validation(
     Findings do not fail the job. The check ran and its answer is the
     deliverable: the job completes, `result.status` is healthy / warning /
     error / incomplete (a check could not run because a store did not
-    answer), and `result.issues` carries a capped sample.
+    answer), and `result.issues` carries a capped sample. A check these
+    parameters switched off is named in `result.summary.checks_disabled` —
+    the record then says what the run never looked at.
     """
     await check_namespace_permission(identity, namespace, "read")
 

@@ -83,11 +83,26 @@ async def test_alert_test_says_when_nothing_was_checked(monkeypatch):
     )
 
 
-def _integrity_upstream(monkeypatch, template_store: dict, document_store: dict):
+def _integrity_upstream(
+    monkeypatch,
+    template_store: dict,
+    document_store: dict,
+    *,
+    template_status: int = 200,
+    document_status: int = 200,
+):
+    """Answer the two stores' /health/integrity with these bodies.
+
+    `template_status`/`document_status` let a stub answer a failure status with
+    a body, which is a thing stores did do; None makes that store refuse to
+    answer at all, the way an unreachable one does."""
     def handle(request: httpx.Request) -> httpx.Response:
-        if str(request.url).startswith(main.settings.template_store_url):
-            return httpx.Response(200, json=template_store)
-        return httpx.Response(200, json=document_store)
+        is_template = str(request.url).startswith(main.settings.template_store_url)
+        body = template_store if is_template else document_store
+        status = template_status if is_template else document_status
+        if status is None:
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(status, json=body)
 
     real = httpx.AsyncClient
 
