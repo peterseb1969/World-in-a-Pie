@@ -1102,10 +1102,11 @@ async def start_validation(
     """Check that a namespace's data is internally consistent.
 
     Every reference resolves — template, term, document, file — every
-    document's stored identity hash still matches its own content, and each
+    document's stored identity hash still matches its own content, each
     document's current version has a value for every field its pinned
     template version declares mandatory (nested objects and array items
-    against their own pinned versions). This is the
+    against their own pinned versions), and no `document_id` is held by two
+    namespaces. This is the
     referential twin of reporting-sync's parity check: that one compares
     MongoDB against PostgreSQL, this one compares MongoDB against itself.
 

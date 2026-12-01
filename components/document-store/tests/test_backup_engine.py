@@ -1350,13 +1350,14 @@ class TestRunRestoreDryRun:
 
         # The namespace upsert is asked with the Registry's dry_run flag, so
         # its refusals are the real ones and nothing is created (CASE-1096);
-        # no inserts on any collection. The only entities read are the ones
-        # the old-format check needs (templates and Registry entries): a dry
-        # run refuses what the real run would.
+        # no inserts on any collection. The entities read are the ones the
+        # old-format check needs (templates and Registry entries) plus the
+        # documents whose ids the collision precondition matches: a dry run
+        # refuses what the real run would.
         assert registry.put.await_count == 1
         assert registry.put.await_args.kwargs["params"] == {"dry_run": "true"}
         read_types = {c.args[0] for c in reader.read_entities.call_args_list}
-        assert read_types <= {"templates", "registry_entries"}
+        assert read_types <= {"templates", "registry_entries", "documents"}
         for coll in collections.values():
             assert not coll.insert_many.called
 
