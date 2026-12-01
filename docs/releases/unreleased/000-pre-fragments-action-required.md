@@ -3268,13 +3268,16 @@ unknown `<label>.<hostname>`, whether anyone attached an app or not.
   carry app origins.** `aa.localhost` and `localhost` are different sites, so
   the browser didn't send WIP's `SameSite=Lax` login cookie from the app's
   renewal frame: every renewal read as a logout and the app reloaded every
-  five minutes. The deployer now refuses `subdomain` for such a hostname
-  (`install --app-origins subdomain`, `redeploy --app-origins subdomain`),
-  and a new install with one defaults to `path`. An install already saved
-  that way still loads and warns on every verb: switch back with
-  `wip-deploy redeploy --name <install> --app-origins path`, or re-install
-  with a dotted hostname. For app origins locally use `--hostname
-  wip.localhost`.
+  five minutes. Apps are served on origins of their own, so a hostname that
+  cannot carry them is refused, not warned about. An install that serves apps
+  (one with an app enabled, or running the app edge) fails spec validation
+  with such a hostname: `install` refuses it, and the verbs of a saved
+  install read its spec first and refuse there, naming the hostname and why.
+  There is no other mode to fall back to — `install` and `redeploy` take no
+  `--app-origins`, and loading an install saved before this change drops
+  `network.app_origins` from its spec (deployer-state version 3). The remedy
+  is the hostname: re-install with `--hostname wip.localhost`, since every
+  `*.localhost` resolves to this machine. The dev target defaults to it.
 - **`wip_session` is `Secure`** whenever WIP's public URL is https (every
   install the deployer renders). Before, browsers stored it without the
   flag.
@@ -3420,7 +3423,7 @@ the root of its own origin, with a session of its own:
 - **Attachment upstream hosts follow the app edge's rule.** The Registry
   accepted any host and the edge refused all but letters, digits, dots and
   hyphens, so an upstream like `http://my_app:3000` read `served: true`
-  while `/apps/<name>` answered 404. An empty or over-long label
+  while the app's own origin answered nothing. An empty or over-long label
   (`a..b.example`) made the whole bulk write fail with 500 after earlier
   items were written. Now the host must be an IP literal or RFC 1123 DNS
   name, at both ends; a refused one fails its own item (`validation_failed`,
