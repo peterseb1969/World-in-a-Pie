@@ -15,7 +15,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 from urllib.parse import quote
 
 import asyncpg
@@ -1874,7 +1874,14 @@ class AggregatedIntegrityResult(BaseModel):
         default_factory=lambda: datetime.now(UTC)
     )
     services_checked: list[str] = Field(default_factory=list)
-    services_unavailable: list[str] = Field(default_factory=list)
+    services_unavailable: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Services that gave no verdict at all: unreachable, or an answer "
+            "that carries no scan result. A service that answered and could not "
+            "check everything is in services_incomplete, not here"
+        ),
+    )
     services_incomplete: list[str] = Field(
         default_factory=list,
         description=(
@@ -1893,12 +1900,13 @@ class AggregatedIntegrityResult(BaseModel):
     issues: list[IntegrityIssue] = Field(default_factory=list)
 
 
-# Upstream statuses meaning "nothing found, but not everything was checked"
-# (document-store: incomplete; template-store: unknown). A store decides its
-# status by its worst finding first, so one that found something and also
-# could not run every check answers warning or error: its skipped-check
+# Upstream statuses meaning "not everything was checked". Both stores answer
+# `incomplete`; `unknown` is what template-store answered before the platform
+# settled on one word for it, and is still read. The status alone is never the
+# signal: a store that found orphans answers error, and the two stores rank a
+# skipped check against a found issue differently, so the skipped-check
 # counters (document-store summary.checks_not_run, template-store
-# summary.checks_skipped) are read as well, whatever the status.
+# summary.checks_skipped) are read whatever the status.
 _UPSTREAM_INCOMPLETE = ("incomplete", "unknown")
 
 # Budget for template-store's scan. Document-store's scales with its limit:
@@ -1910,14 +1918,42 @@ def _document_store_timeout(document_limit: int) -> float:
     return 1800.0 if document_limit == 0 else max(120.0, document_limit * 0.012)
 
 
+class _StoreScan(NamedTuple):
+    """One store's answer to the integrity scan.
+
+    `body` is its verdict, or None when nothing readable as a verdict arrived.
+    `refused` says the store answered with a failure status (5xx): its scan
+    stopped short somewhere, so even a clean-looking body is not a full one.
+    """
+
+    body: dict[str, Any] | None
+    refused: bool
+
+
+def _verdict_body(body: Any) -> dict[str, Any] | None:
+    """The body when it carries a scan verdict, else None.
+
+    A verdict is the store's own result shape — a status and a summary. An
+    error envelope (`{"detail": …}`), an HTML error page or a proxy's answer
+    says nothing about the data, and reading one as a clean scan would be the
+    worse mistake.
+    """
+    if isinstance(body, dict) and "status" in body and "summary" in body:
+        return cast(dict[str, Any], body)
+    return None
+
+
 async def _ask_store_integrity(
     name: str, base_url: str, params: dict[str, Any], timeout: float
-) -> dict[str, Any] | None:
-    """One store's integrity body, or None when it gave no verdict.
+) -> _StoreScan:
+    """One store's integrity answer.
 
-    Unreachable, or any status but 200: the store could not check, so the
-    aggregator names it as unavailable. It never raises — one dead store does
-    not cost the other store's verdict.
+    A verdict is folded whatever the status code: a store that scanned and
+    could not check everything still found things worth reporting, and it says
+    so in its body. No answer at all — unreachable, a body that is not JSON,
+    or one that carries no verdict — is the only case with nothing to fold, and
+    the aggregator names that store unavailable. It never raises — one dead
+    store does not cost the other store's verdict.
     """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -1928,18 +1964,25 @@ async def _ask_store_integrity(
             )
     except Exception as e:
         logger.error(f"Failed to reach {name} for integrity check: {e}")
-        return None
-    if response.status_code != 200:
-        logger.warning(f"{name} integrity check failed: {response.status_code}")
-        return None
+        return _StoreScan(None, False)
+    refused = response.status_code >= 400
+    if refused:
+        logger.warning(f"{name} integrity check answered {response.status_code}")
     try:
         body = response.json()
     except ValueError:
-        # A 200 that is not JSON (an unrouted path through Caddy answers 200
-        # with an empty body) is no verdict either.
-        logger.warning(f"{name} integrity check answered 200 without a JSON body")
-        return None
-    return cast(dict[str, Any], body) if isinstance(body, dict) else None
+        # Not JSON (an unrouted path through Caddy answers 200 with an empty
+        # body, a proxy answers an error page) is no verdict either.
+        logger.warning(
+            f"{name} integrity check answered {response.status_code} without a JSON body"
+        )
+        return _StoreScan(None, refused)
+    verdict = _verdict_body(body)
+    if verdict is None:
+        logger.warning(
+            f"{name} integrity check answered {response.status_code} without a verdict body"
+        )
+    return _StoreScan(verdict, refused)
 
 
 def _fold_template_store(
@@ -2053,7 +2096,7 @@ async def aggregated_integrity_check(
 
     # Both stores are asked at once: one after the other makes the worst case
     # the sum of their budgets instead of the larger of the two.
-    template_body, document_body = await asyncio.gather(
+    template_answer, document_answer = await asyncio.gather(
         _ask_store_integrity(
             "template-store", settings.template_store_url, tpl_params, _TEMPLATE_STORE_TIMEOUT,
         ),
@@ -2072,15 +2115,19 @@ async def aggregated_integrity_check(
 
     # Folded in a fixed order (not completion order), so the lists and the
     # issue order read the same every run.
-    for name, body, fold in (
-        ("template-store", template_body, _fold_template_store),
-        ("document-store", document_body, _fold_document_store),
+    for name, answer, fold in (
+        ("template-store", template_answer, _fold_template_store),
+        ("document-store", document_answer, _fold_document_store),
     ):
-        if body is None:
+        if answer.body is None:
             services_unavailable.append(name)
             continue
         services_checked.append(name)
-        incomplete, truncated, issues = fold(body, summary)
+        incomplete, truncated, issues = fold(answer.body, summary)
+        # A store that answered on a failure status did not finish its scan,
+        # even when its body lists no skipped check: it could say the count,
+        # not the answer.
+        incomplete = incomplete or answer.refused
         if incomplete:
             services_incomplete.append(name)
         elif truncated:
