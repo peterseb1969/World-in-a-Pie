@@ -422,7 +422,9 @@ section: action-required
   an entity view's is its version tables' summed instead of scanning the view;
   other views are not counted. An uncounted relation has `row_count: null`
   and a `row_count_note`.
-- **Schema:** integer fields are `BIGINT` (document-store accepts any int);
+- **Schema:** integer fields are `BIGINT` (MongoDB's ceiling — a whole
+  number outside 64 bits is refused at validation, on the JSON API and on
+  import, so nothing wider reaches a version table);
   existing int4 integer columns are widened on every version table at their
   next sync, unless a view outside the registered reporting views depends on
   them (the log then warns `… stay int4: …`; drop or register that view and
@@ -2514,7 +2516,13 @@ boolean column failed every row, and an XLSX date cell (read as
   its code, instead of a bare 500.
 - **A cell its field's type cannot read fails its row**, reported in
   `errors` with the field and column (`age (column 'age'): 'thirty' is not an
-  integer`), like any validation failure; the other rows import.
+  integer`), like any validation failure; the other rows import. The two
+  numerals that did not behave like that now do: a whole number outside
+  64 bits, which the integer and number validators refuse (`maximum` /
+  `minimum`) on the JSON API as on import — it used to pass validation and
+  fail at storage after the Registry had allocated the document's id — and a
+  cell of more than 4300 digits, which Python refuses to convert and used to
+  end the whole import with a bare 500.
 - **`/import/preview`** builds only the five rows it shows and counts the
   rest, instead of holding the whole file as rows.
 
