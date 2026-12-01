@@ -41,6 +41,7 @@ from .nats_client import EventType, publish_file_event
 from .registry_client import (
     RegistryError,
     RegistryUnreachableError,
+    _row_failure,
     _status_error,
     get_registry_client,
 )
@@ -444,7 +445,9 @@ class FileService:
             result = data["results"][0]
 
             if result["status"] == "error":
-                raise RegistryError(f"Registration error: {result.get('error')}")
+                # Read the row by what it codes: the Registry's own failed
+                # write is an outage, a row that settled this key a refusal.
+                raise _row_failure("Registration error", result)
 
             return result["registry_id"], result["status"] == "already_exists"
 

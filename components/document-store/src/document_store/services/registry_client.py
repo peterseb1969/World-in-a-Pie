@@ -13,7 +13,7 @@ import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import httpx
 
@@ -22,6 +22,7 @@ from wip_auth.registry_client import (
     RegistryError,
     RegistryUnavailableError,
     clear_registry_transport,
+    registry_row_is_outage,
     registry_unavailable_from,
     set_registry_transport,
 )
@@ -52,13 +53,35 @@ class RegistryUnreachableError(RegistryError):
     outage) can tell it from a refusal."""
 
 
-def _auto_synonym_refusals(rows: list[Any] | None, count: int) -> list[str | None]:
+class SynonymFailure(NamedTuple):
+    """An auto-synonym the Registry did not record: what it said, and whether
+    the Registry's own failure caused it (an outage a retry can change) or it
+    settled this key (a refusal of the request)."""
+
+    reason: str
+    outage: bool
+
+
+def _row_failure(message: str, row: dict[str, Any]) -> RegistryError:
+    """The error for a Registry row that reports a failure. A row coded for
+    the Registry's own work failing is the outage class, so the item carries
+    ``details.rule: registry_unavailable`` and a caller that stops on an
+    outage sees one; a row that settled this item is a refusal."""
+    text = f"{message}: {row.get('error') or 'no reason given'}"
+    return RegistryUnreachableError(text) if registry_row_is_outage(row) else RegistryError(text)
+
+
+def _auto_synonym_failures(rows: list[Any], count: int) -> list[SynonymFailure | None]:
     """Per document, None when the Registry added its auto-synonym (or the
-    entry already held it), else the reason it was refused. Rows the answer
-    lacks, or cannot be read, refuse their documents."""
-    if rows is None or len(rows) != count:
-        return ["Failed to register auto-synonym: unreadable Registry response"] * count
-    out: list[str | None] = ["Failed to register auto-synonym: no result from the Registry"] * count
+    entry already held it), else why it did not. Fewer rows than documents, or
+    a row that cannot be read, leaves that document without an answer: the
+    outage, not a refusal of what it sent."""
+    if len(rows) != count:
+        reason = "Failed to register auto-synonym: unreadable Registry response"
+        return [SynonymFailure(reason, True)] * count
+    out: list[SynonymFailure | None] = [
+        SynonymFailure("Failed to register auto-synonym: no result from the Registry", True),
+    ] * count
     for pos, row in enumerate(rows):
         if not isinstance(row, dict):
             continue
@@ -68,11 +91,13 @@ def _auto_synonym_refusals(rows: list[Any] | None, count: int) -> list[str | Non
         status = row.get("status")
         if status in ("added", "already_exists"):
             out[index] = None
-        else:
-            error = row.get("error")
-            out[index] = (
-                f"Failed to register auto-synonym: status={status}" + (f": {error}" if error else "")
-            )
+            continue
+        error = row.get("error")
+        out[index] = SynonymFailure(
+            f"Failed to register auto-synonym: status={status}"
+            + (f": {error}" if error else ""),
+            status == "error" and registry_row_is_outage(row),
+        )
     return out
 
 
@@ -89,6 +114,7 @@ __all__ = [
     "RegistryClient",
     "RegistryError",
     "RegistryUnreachableError",
+    "SynonymFailure",
     "clear_registry_transport",
     "configure_registry_client",
     "get_registry_client",
@@ -165,6 +191,10 @@ class RegistryClient(RegistryClientBase):
         resolved-referent identity: identity_values carries resolved referent
         IDs (the hash feed) while the human-readable spellings stay the
         business-key lookup surface.
+
+        An error row is read by what it codes: the Registry's own failure
+        raises the outage class, a row that settled this key raises a
+        refusal.
         """
         composite_key: dict[str, Any] = (
             {"ns": namespace, "template_id": template_id} if has_identity_fields else {}
@@ -193,7 +223,7 @@ class RegistryClient(RegistryClientBase):
             data = response.json()
             result = data["results"][0]
             if result["status"] == "error":
-                raise RegistryError(f"Registration error: {result.get('error')}")
+                raise _row_failure("Registration error", result)
             is_new = result["status"] == "created"
             identity_hash = result.get("identity_hash")
             return result["registry_id"], is_new, identity_hash
@@ -417,11 +447,12 @@ class RegistryClient(RegistryClientBase):
         For documents with identity fields: composite key includes template +
         identity_hash. Without: includes a portable UUID4. Failure raises and
         prevents document creation: a refusal as RegistryError, a Registry
-        that does not answer (unreachable, or a 5xx) as
-        RegistryUnreachableError, so the item reads as an outage. The one-item
-        case of register_auto_synonyms_per_item, which draws that line.
+        that does not answer (unreachable, a 5xx, or an answer whose row
+        codes the Registry's own failure) as RegistryUnreachableError, so the
+        item reads as an outage. The one-item case of
+        register_auto_synonyms_per_item, which draws that line.
         """
-        [refusal] = await self.register_auto_synonyms_per_item(
+        [failure] = await self.register_auto_synonyms_per_item(
             [{
                 "document_id": document_id,
                 "template_value": template_value,
@@ -431,26 +462,27 @@ class RegistryClient(RegistryClientBase):
             namespace=namespace,
             created_by=created_by,
         )
-        if refusal is not None:
-            raise RegistryError(f"{refusal} (document {document_id})")
+        if failure is not None:
+            message = f"{failure.reason} (document {document_id})"
+            raise RegistryUnreachableError(message) if failure.outage else RegistryError(message)
 
     async def register_auto_synonyms_per_item(
         self,
         documents: list[dict[str, Any]],
         namespace: str,
         created_by: str | None = None,
-    ) -> list[str | None]:
+    ) -> list[SynonymFailure | None]:
         """Register the auto-synonyms of several new documents in one call.
 
         ``documents`` holds dicts with document_id, template_value,
         identity_hash and has_identity_fields. Returns one entry per
         document, in order: None when its synonym is registered (or already
-        was), else the reason it was refused — so a bulk create can fail
-        exactly the documents whose synonym the Registry refused. A refusing
-        status (4xx) refuses every document with the same reason. A Registry
-        that does not answer (unreachable, or a 5xx) raises
-        RegistryUnreachableError: an outage, which the caller reports on every
-        document as one.
+        was), else a SynonymFailure saying why it was not — so a bulk create
+        can fail exactly the documents whose synonym the Registry did not
+        record, and label each one the way its row read. A refusing status
+        (4xx) fails every document the same way. A Registry that does not
+        answer (unreachable, or a 5xx) raises RegistryUnreachableError: an
+        outage, which the caller reports on every document as one.
         """
         if not documents:
             return []
@@ -477,15 +509,22 @@ class RegistryClient(RegistryClientBase):
         except RegistryUnreachableError:
             raise
         except Exception as e:
-            return [f"Failed to register auto-synonym: {e}"] * len(documents)
+            return [SynonymFailure(f"Failed to register auto-synonym: {e}", False)] * len(documents)
         if response.status_code >= 500:
             raise _status_error("Failed to register auto-synonym", response)
         if response.status_code != 200:
             reason = (
                 f"Failed to register auto-synonym: {response.status_code} - {response.text}"
             )
-            return [reason] * len(documents)
-        return _auto_synonym_refusals(_result_rows(response), len(documents))
+            return [SynonymFailure(reason, False)] * len(documents)
+        rows = _result_rows(response)
+        if rows is None:
+            # A 200 whose body is not a bulk answer recorded nothing and says
+            # nothing about any document: the outage, not a refusal.
+            raise RegistryUnreachableError(
+                "Failed to register auto-synonym: unreadable Registry response"
+            )
+        return _auto_synonym_failures(rows, len(documents))
 
     async def get_namespace_status(self, namespace: str) -> str | None:
         """The namespace's lifecycle status as the Registry serves it, or None

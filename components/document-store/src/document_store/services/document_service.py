@@ -16,7 +16,7 @@ from wip_auth.document_identity import (
     build_referent_resolutions,
     substitute_resolved_referents,
 )
-from wip_auth.registry_client import DependencyUnavailableError
+from wip_auth.registry_client import DependencyUnavailableError, registry_row_is_outage
 from wip_auth.synonym_lifecycle import (
     record_entry_lifecycle,
     undo_entry_lifecycle,
@@ -65,6 +65,7 @@ from .reference_validator import (
 from .registry_client import (
     RegistryError,
     RegistryUnreachableError,
+    SynonymFailure,
     get_registry_client,
     qualified_synonym_values,
 )
@@ -112,15 +113,35 @@ class _ItemOutcome(NamedTuple):
     counter: str
 
 
+def _synonym_failure_fields(failure: SynonymFailure) -> dict[str, Any]:
+    """The item fields for a document whose auto-synonym the Registry did not
+    record: the outage's when its own failure caused it, so a caller that
+    stops on an outage sees one; a refusal's when it settled the key."""
+    if not failure.outage:
+        return {"error": failure.reason, "error_code": "registry_error"}
+    return error_fields(RegistryUnreachableError(failure.reason))
+
+
+def _registry_row_fields(registry_result: dict) -> dict[str, Any]:
+    """The item fields for a Registry row that reports a failure.
+
+    The row is read by what it codes: the Registry's own failure is reported
+    as the outage the single-item path reports for the same fault, so a
+    caller that stops on an outage sees one; a row that settled this item is
+    reported with the code and details the Registry gave it."""
+    if registry_row_is_outage(registry_result):
+        return error_fields(RegistryUnreachableError(str(registry_result.get("error") or "")))
+    return {
+        "error": registry_result.get("error", "Failed to generate ID"),
+        "error_code": registry_result.get("error_code") or "registry_error",
+        "details": registry_result.get("details"),
+    }
+
+
 def _registry_error_outcome(i: int, registry_result: dict) -> _ItemOutcome:
     """The failed outcome of an item the Registry answered with an error."""
     return _ItemOutcome(
-        BulkResultItem(
-            index=i, status="error",
-            error=registry_result.get("error", "Failed to generate ID"),
-            error_code=registry_result.get("error_code") or "registry_error",
-            details=registry_result.get("details"),
-        ),
+        BulkResultItem(index=i, status="error", **_registry_row_fields(registry_result)),
         None,
         "failed",
     )
@@ -4800,20 +4821,23 @@ class DocumentService:
         The candidates are the items reported ``created`` at version 1 that
         were not pinned to a version (a restore carries its archived synonyms
         instead) — the same rule as _create_new_document. One Registry call
-        covers them all; a document whose synonym is refused is rolled back
-        (its row deleted, its file references released) and its result turns
-        into a ``registry_error`` item. Returns the rolled-back document ids.
+        covers them all; a document whose synonym was not recorded is rolled
+        back (its row deleted, its file references released) and its result
+        turns into a ``registry_error`` item, labelled with the outage rule
+        when the Registry's own failure caused it. Returns the rolled-back
+        document ids.
         """
         candidates = _auto_synonym_candidates(results, validation_results)
         if not candidates:
             return set()
 
-        # A Registry that does not answer refuses every candidate as an
-        # outage (details.rule registry_unavailable), not as a refusal: a
-        # caller that stops on an outage (an import) must see it as one.
-        outage: dict[str, Any] | None = None
+        # A Registry that does not answer fails every candidate as an outage
+        # (details.rule registry_unavailable), not as a refusal: a caller that
+        # stops on an outage (an import) must see it as one. A row that codes
+        # the same fault for one document makes that document's item an
+        # outage too — the answer says nothing about the document.
         try:
-            refusals = await get_registry_client().register_auto_synonyms_per_item(
+            failures = await get_registry_client().register_auto_synonyms_per_item(
                 [
                     {
                         "document_id": results[pos].document_id,
@@ -4827,12 +4851,11 @@ class DocumentService:
                 created_by=actor,
             )
         except RegistryUnreachableError as e:
-            outage = error_fields(e)
-            refusals = [outage["error"]] * len(candidates)
-        reasons: dict[str, str] = {}
-        for (pos, _item, _vr), refusal in zip(candidates, refusals, strict=True):
-            if refusal is not None:
-                reasons[cast(str, results[pos].document_id)] = refusal
+            failures = [SynonymFailure(str(e), True)] * len(candidates)
+        reasons: dict[str, SynonymFailure] = {}
+        for (pos, _item, _vr), failure in zip(candidates, failures, strict=True):
+            if failure is not None:
+                reasons[cast(str, results[pos].document_id)] = failure
         # The document was born in this batch (its version 1 is), so every row
         # of it is this batch's: later items of the same identity wrote its
         # successors. All of them go, and every result naming it fails.
@@ -4852,11 +4875,11 @@ class DocumentService:
             ).delete()
             await self._release_entry_if_minted(document_id, minted=document_id in minted)
         for pos, result in enumerate(results):
-            if result.document_id in reasons and result.status != "error":
-                fields = outage or {
-                    "error": reasons[result.document_id], "error_code": "registry_error",
-                }
-                results[pos] = BulkResultItem(index=result.index, status="error", **fields)
+            failure = reasons.get(result.document_id or "")
+            if failure is not None and result.status != "error":
+                results[pos] = BulkResultItem(
+                    index=result.index, status="error", **_synonym_failure_fields(failure),
+                )
         return set(reasons)
 
     async def bulk_create(
