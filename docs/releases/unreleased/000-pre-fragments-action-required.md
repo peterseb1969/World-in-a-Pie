@@ -2415,12 +2415,11 @@ ambiguous. They no longer can:
   one is refused.
 - **`/entries/reactivate`** is synonym-level, like `/deactivate`: the entry's
   own status is untouched (a retired entity's entry stays active throughout).
-  It reports `reactivated` only when a synonym was claimed again, and
-  `unchanged` when nothing was — so a repeated call answers `unchanged`, with
-  the same warning while another entry keeps a key. A synonym another entity
-  took meanwhile stays inactive and is named with its holder; the phrase
-  "the other synonyms were reclaimed without it" is added only when some
-  were.
+  Each inactive synonym is claimed again where its key is free, and the status
+  is `reactivated` when any was reclaimed and `unchanged` when none was — so a
+  repeated call answers `unchanged`. A synonym another entity took meanwhile
+  stays inactive and is named with its holder, with "the other synonyms were
+  reclaimed without it" added only when some were.
 - **Versions:** registry, def-store, template-store and document-store serve
   one version, their `__version__`, at `/`, in build metadata and in OpenAPI
   (registry 0.4.0, the three stores 0.2.0). `/` used to report a different
