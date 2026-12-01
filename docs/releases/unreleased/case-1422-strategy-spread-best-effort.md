@@ -18,7 +18,12 @@ event published — and the failed spread is a warning on the item naming the
 template, the version that holds the strategy and the store error behind it.
 What the failure leaves behind is the disagreement itself: versions of one
 template can then run different strategies until the strategy is set again, and
-nothing else repairs them. Any later write naming `reporting` does, including a
-repeat of the config the template already holds: that item still answers
-`unchanged` (the request changed nothing) and says what it aligned
-(`sync_strategy 'latest_only' was applied to 1 other version(s) of 'X'`).
+nothing else repairs them. Any later write naming `reporting` does, on either
+door — a `PUT /templates`, or a re-post of the same body to `POST /templates` as
+a bootstrap or seed run does — including a repeat of the config the template
+already holds: that item still answers `unchanged` (the request changed nothing)
+and says what it aligned
+(`sync_strategy 'latest_only' was applied to 1 other version(s) of 'X'`). The
+versions it aligned are announced like any other write: their change stamp moves
+and one `TEMPLATE_UPDATED` is published, so reporting picks the strategy up
+instead of going on with the cached one.
