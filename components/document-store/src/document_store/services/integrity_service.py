@@ -189,6 +189,16 @@ class IntegritySummary(BaseModel):
             "healthy one."
         ),
     )
+    checks_disabled: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Checks the caller switched off for this run, named by the same "
+            "'<check>' names as checks_not_run ('term_reference', "
+            "'identity_hash'). What the caller did not ask for is not an "
+            "unchecked check and never makes the status incomplete — but it does "
+            "make this scan cover less than a full one, and the answer says so"
+        ),
+    )
 
 
 class IntegrityCheckResult(BaseModel):
@@ -199,7 +209,10 @@ class IntegrityCheckResult(BaseModel):
         description=(
             "Overall status: error or warning by the worst issue; incomplete "
             "when some checks could not run (summary.checks_not_run) and "
-            "nothing was found; healthy only when every check ran"
+            "nothing was found; healthy when every check ran and nothing was "
+            "found. A check the caller switched off is not one that could not "
+            "run: it leaves the status alone and is named in "
+            "summary.checks_disabled"
         )
     )
     checked_at: datetime = Field(
@@ -892,6 +905,19 @@ async def check_document_integrity(document: Document) -> list[IntegrityIssue]:
     return issues
 
 
+def _disabled_checks(*, check_term_refs: bool, check_identity: bool) -> list[str]:
+    """The checks this run was told not to do, named as `checks_not_run` names
+    a check. A disabled check is the caller's choice and no finding, but a scan
+    that skipped a whole class must read differently from one that checked it and
+    found nothing — in this answer, and in the job record it leaves behind."""
+    disabled: list[str] = []
+    if not check_term_refs:
+        disabled.append("term_reference")
+    if not check_identity:
+        disabled.append("identity_hash")
+    return disabled
+
+
 async def check_all_documents(
     status_filter: str | None = None,
     template_id_filter: str | None = None,
@@ -910,12 +936,14 @@ async def check_all_documents(
         limit: Stop after this many documents (0 = all).
         check_term_refs: Check term references (one cached service call per
             distinct term, and none once def-store has failed to answer — the
-            rest are counted in checks_not_run).
+            rest are counted in checks_not_run). Off, the run names it in
+            summary.checks_disabled.
         recent_first: Check the most recently created documents first.
         namespace: Restrict to one namespace — the usual way to run this, and
             what makes it a post-restore verification rather than a
             whole-instance audit.
-        check_identity: Recompute and compare identity hashes.
+        check_identity: Recompute and compare identity hashes. Off, likewise
+            named in summary.checks_disabled.
         progress: Optional ``callable(checked, total)`` invoked per batch, so a
             long run can report against a job record.
 
@@ -962,6 +990,9 @@ async def check_all_documents(
 
     summary = _summarize(
         all_issues, total_count, documents_checked, not_run, check_identity=check_identity,
+        checks_disabled=_disabled_checks(
+            check_term_refs=check_term_refs, check_identity=check_identity,
+        ),
     )
     return IntegrityCheckResult(
         status=_overall_status(all_issues, summary),
@@ -1028,6 +1059,7 @@ _SUMMARY_COUNTERS = {
 def _summarize(
     issues: list[IntegrityIssue], total_count: int, documents_checked: int,
     not_run: dict[str, int], *, check_identity: bool = True,
+    checks_disabled: list[str] | None = None,
 ) -> IntegritySummary:
     counts = dict.fromkeys(set(_SUMMARY_COUNTERS.values()), 0)
     for issue in issues:
@@ -1045,6 +1077,7 @@ def _summarize(
         documents_with_issues=len({issue.document_id for issue in issues}),
         **counts,
         checks_not_run=dict(not_run),
+        checks_disabled=list(checks_disabled or []),
     )
 
 

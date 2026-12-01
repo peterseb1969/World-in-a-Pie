@@ -735,7 +735,11 @@ async def integrity_check(
         recent_first: Check most recently created documents first (default false)
 
     Returns:
-        IntegrityCheckResult with status, summary, and list of issues
+        IntegrityCheckResult with status, summary, and list of issues. A check
+        these parameters switched off is named in summary.checks_disabled
+        (e.g. ["term_reference"]): it does not change the status — what the
+        caller did not ask for is not an unchecked check — but one answer then
+        says it covered less than a full scan.
     """
     return await check_all_documents(
         status_filter=status,
