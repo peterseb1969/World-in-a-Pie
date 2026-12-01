@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Type-check the TS libs' tests, against a shrink-only baseline.
 
-Both libs' tsconfig.json files excluded ``tests/``, so 26 test files — a
-fifth of the two libs' TypeScript — were never type-checked: ``vitest``
+Both libs' tsconfig.json files excluded ``tests/``, so 26 test files — more
+than a third of the two libs' TypeScript — were never type-checked: ``vitest``
 transpiles with esbuild, which strips types and reports nothing, so a test
 could call a service method with the wrong argument count, or assert a field
-the response type does not have, and stay green forever. Four such calls were
-already in the tree when the exclusion was lifted (an upload documented as
-returning ``url`` where the API gives ``download_url``, namespace stats read
-as ``total_entries`` where the service returns ``entity_counts``).
+the response type does not have, and stay green forever. Eight of the errors
+lifting the exclusion revealed are of the second kind, three of them against a
+field the client's own types declare under another name: an upload read as
+``url`` where ``types/file.ts`` says ``download_url``, namespace stats read as
+``total_entries`` where ``types/registry.ts`` says ``entity_counts``, an
+incoming-references lookup read as ``references`` where the response type has
+``entity``.
 
 Lifting the exclusion in one step is not possible: the two libs carry 64 real
 errors, all of them fixes to test code, and CI cannot go red for a week while
