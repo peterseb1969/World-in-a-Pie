@@ -2027,7 +2027,7 @@ to `REPORT` could be attached to any template's document. Now:
   to**, not the latest, so a retired old version is reported for the
   documents that use it.
 
-### Backups leave out inactive template versions nothing needs; a merge does not refuse over a template's status; `@wip/client` 0.94.0
+### Backups leave out inactive template versions nothing needs; a merge does not refuse over a retirement, but a draft still refuses; `@wip/client` 0.94.0
 
 **Backup** (`POST /api/document-store/backup/namespaces/{namespace}/backup`,
 the Console, MCP `start_backup`) used to carry every template version. It
@@ -2048,11 +2048,16 @@ it. A version is still carried when:
 many versions it left out. The retired `include_inactive` flag still answers
 400.
 
-**Merge** no longer refuses a template over its status alone. An archive
-version that is inactive where the target's is active (or the reverse), with
-the same schema, is the same definition. The target keeps its own status,
-and the difference is reported among the fields where the target's value
-won. A schema difference still refuses.
+**Merge** no longer refuses a template or a terminology over a retirement. An
+archive version that is inactive where the target's is active (or the reverse),
+with the same schema, is the same definition: retiring says nothing about what
+a definition accepts, and the target keeps its own standing, since
+deactivating it is an operator's decision. The difference is reported among
+the fields where the target's value won. A schema difference still refuses —
+and so does a draft on either side. A draft is not a retirement: it marks a
+definition that was never activated, never reference-validated and not usable
+by documents, so against an active definition on the other side it is a real
+difference, and the pair is refused.
 
 Neither change makes a merge of two archives with drifted **versioned**
 bootstrap templates work on its own: `migrate` leaves each document's
