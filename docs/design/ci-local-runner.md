@@ -127,6 +127,15 @@ containers and lock.
      `container.options` (and list the volume in `container.valid_volumes`),
      so job containers share one pip cache instead of downloading from
      scratch;
+   - **logs:** add `--log-driver k8s-file --log-opt max-size=10m` to
+     `container.options`, so job containers log to a capped file instead of
+     the Podman machine's journal, where CI wrote about half of a day's lines
+     (2026-12-01: 340,719 of 726,319). That covers the job container only. A
+     job's service containers (MongoDB, NATS, PostgreSQL) cannot be given a
+     log driver from the workflow: the runner ignores `--log-driver` and
+     `--log-opt` in a service's `options` unless privileged mode is on ("not
+     allowed when privileged mode is disabled"). They follow podman's default
+     instead, which `scripts/podman-machine-tune.sh` sets to a capped file;
    - **concurrency:** `runner.capacity: 16`, one slot per job in
      `test.yaml`. No job `needs:` another, so a push runs all of them at
      once.

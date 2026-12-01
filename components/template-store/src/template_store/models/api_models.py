@@ -425,7 +425,11 @@ class TemplateUpdateResponse(BaseModel):
     )
     warnings: list[str] = Field(
         default_factory=list,
-        description="The Registry's warnings when the version revived the template",
+        description=(
+            "What the update did not complete: the Registry's warnings when the version "
+            "revived the template, and the reporting sync_strategy when it could not be "
+            "propagated to the template's other versions"
+        ),
     )
 
 

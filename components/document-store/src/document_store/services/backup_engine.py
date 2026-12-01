@@ -2420,6 +2420,17 @@ def _check_advance_answer(resp: Any, batch: list[str]) -> None:
         )
 
 
+def _shared_document_id_error(mode: str, src: str, tgt: str, detail: str) -> str:
+    """The refusal of a run that would leave one document_id in two namespaces."""
+    into = "" if src == tgt else f" into '{tgt}'"
+    return (
+        f"{mode} of '{src}'{into} refused — {detail}. A document_id is unique "
+        "install-wide, and reads and deletes resolve a document by its id alone, "
+        "so one id cannot live in two namespaces. Run it as mode='fresh' to "
+        "re-mint the ids, or take the namespace that holds them out first."
+    )
+
+
 def _written_rows(
     chain: list[dict[str, Any]], held: set[str], head_only: set[str],
     held_rows: dict[tuple[str, int], int] | None, dropped: set[str] = frozenset(),
@@ -2736,6 +2747,12 @@ class DirectRestoreEngine:
             )
 
             # Phase 1: validate ALL targets empty before writing anything.
+            # An id another namespace already holds is refused in the same
+            # phase, ahead of the reporting precondition as well: a refusal
+            # should leave nothing behind but what it read.
+            await self._refuse_document_ids_held_elsewhere(
+                reader, targets, skip_documents=skip_documents, mode="Restore",
+            )
             # The reporting precondition runs alongside: the namespace's
             # reporting schema must be absent/empty too, or stale tables
             # would shadow the restored data (fossil-schema incident class).
@@ -5053,6 +5070,9 @@ class DirectRestoreEngine:
             # namespace to exist (creating it would be a plain restore), and
             # its reporting schema is expected to be there already.
             self._emit("phase_validate", "Checking target namespaces", percent=2)
+            await self._refuse_document_ids_held_elsewhere(
+                reader, targets, skip_documents=skip_documents, mode="Merge",
+            )
             for _src, tgt in targets:
                 await self._check_namespace_exists(tgt)
                 await self._check_merge_reporting_precondition(tgt)
@@ -7690,6 +7710,91 @@ class DirectRestoreEngine:
                 "phase_claims",
                 f"[{namespace}] claimed {claimed} composite key(s)",
             )
+
+    async def _refuse_document_ids_held_elsewhere(
+        self,
+        reader: ArchiveReader,
+        targets: list[tuple[str, str]],
+        *,
+        skip_documents: bool,
+        mode: str,
+    ) -> None:
+        """Refuse an ID-preserving run that would leave one document_id in two
+        namespaces, before anything is written.
+
+        A document_id is unique install-wide (docs/uniqueness-and-identity.md
+        Tier 1), and the store indexes it that way — but neither guard stands on
+        this path: the run writes the archive's rows straight to MongoDB, and
+        documents go BEFORE the Registry entries whose global index does refuse.
+        A collision therefore used to land first and fail last, leaving the id in
+        two namespaces, after which every resolution by id alone (get, soft
+        delete, hard delete) answers from whichever row Mongo returns — and a
+        hard delete asks ``deletion_mode`` of that row's namespace, one nobody
+        named.
+
+        Two ways the run creates the state itself: an id some other namespace on
+        this install already holds, and one the archive carries under two of the
+        namespaces the run writes.
+        """
+        if skip_documents:
+            return
+        claimed: dict[str, str] = {}
+        for src, tgt in targets:
+            ids = [
+                str(row["document_id"])
+                for row in reader.read_entities("documents", namespace=src) or []
+                if row.get("document_id")
+            ]
+            shared = next((doc_id for doc_id in ids if doc_id in claimed), None)
+            if shared is not None:
+                raise RestoreEngineError(
+                    _shared_document_id_error(
+                        mode, src, tgt,
+                        f"document_id '{shared}' is carried by both "
+                        f"'{claimed[shared]}' and '{src}'",
+                    )
+                )
+            await self._refuse_ids_held_on_installation(mode, src, tgt, ids)
+            if len(targets) > 1:
+                claimed.update(dict.fromkeys(ids, src))
+
+    # The ids of one archived namespace, matched against the store in batches:
+    # past a few hundred, a single $in outgrows one BSON document.
+    _DOCUMENT_ID_BATCH = 500
+
+    async def _refuse_ids_held_on_installation(
+        self, mode: str, src: str, tgt: str, ids: list[str]
+    ) -> None:
+        """Refuse the archived document ids this install already holds outside
+        the namespace this pair writes to."""
+        if not ids:
+            return
+        db_name, coll_name = COLLECTION_MAP["documents"]
+        collection = self._mongo[db_name][coll_name]
+        taken: list[dict[str, Any]] = []
+        for start in range(0, len(ids), self._DOCUMENT_ID_BATCH):
+            batch = ids[start:start + self._DOCUMENT_ID_BATCH]
+            async for row in collection.find(
+                {"document_id": {"$in": batch}, "namespace": {"$ne": tgt}},
+                {"document_id": 1, "namespace": 1},
+            ):
+                taken.append(row)
+                if len(taken) >= 5:
+                    break
+            if len(taken) >= 5:
+                break
+        if not taken:
+            return
+        detail = "; ".join(
+            f"{row['document_id']} (already in '{row['namespace']}')" for row in taken[:5]
+        )
+        raise RestoreEngineError(
+            _shared_document_id_error(
+                mode, src, tgt,
+                f"its documents are still held on this instance in another "
+                f"namespace: {detail}",
+            )
+        )
 
     async def _check_namespace_empty(self, namespace: str) -> None:
         """Verify no data exists for this namespace across all collections."""

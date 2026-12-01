@@ -294,8 +294,17 @@ scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (System
 
 The podman API service runs at `--log-level=info` by default, and every
 container healthcheck copies that level: four lines per probe, several
-thousand per 10 minutes for one stack. The script sets the service to
-`warn` with a systemd drop-in (user and system units). A healthcheck keeps
+thousand per 10 minutes for one stack. `wip-deploy install` prints a note
+when it finds the service at `info`; it does not change the setting, which
+the host's other installs and containers share. The script sets the service
+to `warn` with a systemd drop-in (the system unit, and the user unit when a
+systemd user manager answers). It also sends podman's events to a file
+(`events_logger = "file"`, 10 MB, in memory under `/run`): each healthcheck
+run writes a `health_status` event whatever the log level, about a third of
+a quiet host's journal. `podman events` then reads that file. And it makes a
+capped file (`k8s-file`, 10 MB) the default log driver for containers, in
+place of the journal: a container keeps its driver until it is created
+again, and `podman logs` reads either. A healthcheck keeps
 the level its container started with, so the script lists the containers
 still at `info`; restart them, or recreate the install. The services
 themselves no longer log successful `/ready` and `/health` probes.
@@ -305,7 +314,9 @@ history you want to keep: at the default 4 GB and a noisy host, the journal
 can rotate an incident out within hours. A Gitea runner on the same host
 logs every job container to the journal too; adding
 `--log-driver k8s-file --log-opt max-size=10m` to `container.options` in the
-runner's `config.yaml` keeps them out.
+runner's `config.yaml` keeps them out. A job's service containers take no
+log driver from the workflow (the runner ignores it unless privileged); they
+follow the default above.
 
 ---
 

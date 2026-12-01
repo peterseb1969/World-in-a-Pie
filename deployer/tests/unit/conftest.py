@@ -72,6 +72,16 @@ def _no_live_key_probe() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_live_podman_service() -> Iterator[None]:
+    """A compose apply reads the podman service's log level on this host.
+    Unit tests must never reach a real podman for it, so the check has
+    nothing to say. (Tests of the check itself import its functions by name
+    when their module loads, before this patch, so they get the real ones.)"""
+    with patch("wip_deploy.podman_service.healthcheck_log_note", return_value=None):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
     """No unit test may reach a real cluster through wip_deploy.kube, not even
     to read where the shell's kubectl points. The cluster check answers with

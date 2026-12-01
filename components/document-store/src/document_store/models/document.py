@@ -1,5 +1,7 @@
 """Document model for the Document Store service."""
 
+import contextlib
+import logging
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -7,6 +9,68 @@ from typing import Any, ClassVar
 from beanie import Document as BeanieDocument
 from pydantic import BaseModel, Field
 from pymongo import DESCENDING, IndexModel
+from pymongo.errors import OperationFailure
+
+# A document_id names one document install-wide: it is the document's Registry
+# entry_id, and the Registry's index on entry_id is global. The store repeats the
+# constraint here because a restore writes its rows straight to MongoDB and the
+# Registry never sees those ids until last (docs/uniqueness-and-identity.md
+# Tier 1). It is built at startup by ensure_install_unique_document_id_index
+# rather than declared in Settings.indexes below, so an install already holding a
+# collision left by an interrupted restore still starts.
+INSTALL_UNIQUE_DOCUMENT_ID_INDEX = IndexModel(
+    [("document_id", 1), ("version", 1)],
+    unique=True,
+    name="document_id_version_unique_idx",
+)
+
+# The namespace-scoped twin of the index above, which the strict one implies.
+# Retired at startup once the strict index is in place.
+SUPERSEDED_DOCUMENT_ID_INDEX = "ns_document_id_version_unique_idx"
+
+
+async def ensure_install_unique_document_id_index() -> list[dict[str, Any]]:
+    """Build the install-wide (document_id, version) index; idempotent.
+
+    It cannot be built while one id at one version is held in two namespaces: the
+    state a restore interrupted before its Registry entries leaves behind, since
+    the documents are written first and the entries — whose global index does
+    refuse — last. Startup then carries on without it and logs the colliding
+    groups at CRITICAL: refusing to start would take the store down over data an
+    operator has to resolve by hand. Returns the duplicate groups found, empty
+    when the constraint holds.
+
+    The namespace-scoped unique index goes only once the strict one is up: while
+    the strict one is missing, the weaker one is all that keeps a new collision
+    from landing.
+    """
+    collection = Document.get_motor_collection()
+    try:
+        await collection.create_indexes([INSTALL_UNIQUE_DOCUMENT_ID_INDEX])
+    except OperationFailure as e:
+        if e.code != 11000:  # anything but a duplicate key is a real fault
+            raise
+        duplicates: list[dict[str, Any]] = await collection.aggregate([
+            {"$group": {
+                "_id": {"document_id": "$document_id", "version": "$version"},
+                "namespaces": {"$addToSet": "$namespace"},
+                "n": {"$sum": 1},
+            }},
+            {"$match": {"n": {"$gt": 1}}},
+            {"$limit": 20},
+        ]).to_list(None)
+        logging.getLogger("document-store.startup").critical(
+            "Index %s not built: these document ids are held at one version in "
+            "more than one namespace, so a read or delete by id alone can answer "
+            "from a namespace its caller never named. Remove the copy that "
+            "should not be there and restart. First %d groups: %s",
+            INSTALL_UNIQUE_DOCUMENT_ID_INDEX.document["name"], len(duplicates), duplicates,
+        )
+        return duplicates
+    with contextlib.suppress(Exception):
+        # Best-effort: a fresh database never had it.
+        await collection.drop_index(SUPERSEDED_DOCUMENT_ID_INDEX)
+    return []
 
 
 class DocumentStatus(StrEnum):
@@ -160,8 +224,10 @@ class Document(BeanieDocument):
         # ClassVar signals to ruff that this is class-level state (Beanie
         # convention — read at metaclass init), not an instance default.
         indexes: ClassVar[list] = [
-            # Unique (document_id, version) within namespace — stable ID across versions
-            IndexModel([("namespace", 1), ("document_id", 1), ("version", 1)], unique=True, name="ns_document_id_version_unique_idx"),
+            # (document_id, version) is unique install-wide, not per namespace:
+            # see INSTALL_UNIQUE_DOCUMENT_ID_INDEX and
+            # ensure_install_unique_document_id_index above, which build it
+            # outside Beanie so a legacy collision cannot stop startup.
             # Version lookup by identity within namespace
             IndexModel([("namespace", 1), ("identity_hash", 1), ("version", 1)], name="ns_identity_version_idx"),
             # Active document lookup by identity within namespace

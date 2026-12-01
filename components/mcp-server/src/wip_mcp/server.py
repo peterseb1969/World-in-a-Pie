@@ -5414,15 +5414,15 @@ async def validate_namespace(
 ) -> str:
     """Check that a namespace's data is internally consistent. Returns a job.
 
-    Verifies three things across every document in the namespace: that every
+    Verifies four things across every document in the namespace: that every
     reference resolves — template, term, document, file — that every
-    document's stored identity hash still matches its own data, and that each
+    document's stored identity hash still matches its own data, that each
     document's current version has a value for every field its pinned template
     version declares mandatory (nested objects and array items against their
-    own pinned versions). A document is
-    validated only when written, so one placed on a version it does not
-    satisfy is otherwise found only when its next PATCH is refused. A pin to a
-    template version that was retired later is a finding only on a document's
+    own pinned versions), and that no `document_id` is held by two namespaces. A
+    document is validated only when written, so one placed on a version it does
+    not satisfy is otherwise found only when its next PATCH is refused. A pin to
+    a template version that was retired later is a finding only on a document's
     current version: a superseded version keeps its pin as expected history, so
     an evolved namespace validates clean.
 

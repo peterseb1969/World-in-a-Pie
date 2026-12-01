@@ -43,7 +43,7 @@ from wip_auth.mongo import mongo_client_options, mongo_identity, mongo_ping
 from . import __version__
 from .api import api_router
 from .models.backup_job import BackupJob
-from .models.document import Document
+from .models.document import Document, ensure_install_unique_document_id_index
 from .models.file import File
 from .models.restore_provenance import RestoreProvenance
 from .services.def_store_client import configure_def_store_client, get_def_store_client
@@ -142,6 +142,10 @@ async def lifespan(app: FastAPI):
     print("MongoDB connection and Beanie initialization successful.")
 
     # Retries while MongoDB does not answer, as the connection above does.
+    await retry_mongo_step(
+        ensure_install_unique_document_id_index,
+        description="Install-wide document id index",
+    )
     await retry_mongo_step(
         lambda: drop_superseded_document_indexes(client[settings.DATABASE_NAME]),
         description="Drop superseded document indexes",

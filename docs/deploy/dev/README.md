@@ -33,6 +33,9 @@ Run WIP in **hot-reload development mode** on one machine: the **backend runs fr
 | **git** + **Python 3.11+** | For this repo and the `wip-deploy` CLI. |
 | **This repo** (`develop`) | Its `components/*/src` is what the backend bind-mounts; its uvicorn services hot-reload. |
 | **A local clone of each app** you want to run | e.g. `WIP-RC` (the React Console), `WIP-KB`. App builds happen *inside* containers — **no Node needed on the host** (confirmed). |
+| **The podman service at log level `warn`** (a podman machine; once per machine) | `scripts/podman-machine-tune.sh` — see below. |
+
+> **Quiet healthchecks, once per podman machine.** Every container healthcheck runs at the log level of the podman API service that created the container, and a podman machine's service runs at `info`: each check writes four lines to the VM's journal, thousands per 10 minutes for one stack, which wears the disk and rotates incidents out of the journal within hours. The setting is the machine's, shared by every install and container on it, so `wip-deploy install` does not change it: it prints a note when the service is at `info`. Run `scripts/podman-machine-tune.sh` once (it sets the service to `warn` with a systemd drop-in, and lists the containers still at `info`), before the install, or restart the containers it lists afterwards. `--measure` reports the journal's rate, read-only. A Linux host running podman-compose locally needs nothing: a local podman defaults to `warn`.
 
 > The examples below assume the app clones sit **next to** `World-in-a-Pie` (all under one `Development/` folder), so `--app-source` can use relative paths like `../WIP-RC`. Absolute paths work too.
 

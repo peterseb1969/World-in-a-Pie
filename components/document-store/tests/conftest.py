@@ -886,6 +886,11 @@ async def setup_registry_and_app(mongo_client, document_models=None):
     await CompositeKeyClaim.delete_all()
     for model in document_models:
         await model.delete_all()
+    # The startup-built install-wide document id index, as the service has it
+    # (built after the clear, so leftovers of an earlier test cannot block it).
+    from document_store.models.document import ensure_install_unique_document_id_index
+
+    await ensure_install_unique_document_id_index()
 
     registry_app.state.mongodb_client = mongo_client
     AuthService.initialize(master_key=os.environ["MASTER_API_KEY"])
