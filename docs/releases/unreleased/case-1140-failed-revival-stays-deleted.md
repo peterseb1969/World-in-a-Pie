@@ -15,6 +15,6 @@ took one from, and puts back only the stamps this write took off the row it
 reactivates. A failed revival therefore leaves the document deleted and its
 Registry entry retired, on the single-document and bulk paths alike. What it
 leaves on the deleted head is the failed attempt's own updated_at /
-updated_by: those are not restored to the delete's (the free-text note is),
-and this is accepted — the row is deleted either way, and its stamps report
-the write that last ran on it.
+updated_by: those are not restored to the delete's (its free-text note
+survives) — the row is deleted either way, and its stamps report the write
+that last ran on it.
