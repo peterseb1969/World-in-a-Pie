@@ -3320,12 +3320,12 @@ server log.
 - **`wip-archive` 0.25.0:** `ArchiveWriter.discard_blob(file_id)` drops a blob
   written earlier.
 
-### Apps on origins of their own: `network.app_origins`, the new default; `@wip/react` 0.26.0
+### Apps on origins of their own: each app at the root of `https://<label>.<hostname>/`; `@wip/react` 0.26.0
 
 Served under `/apps/<name>` on WIP's origin, every app received the visitor's
 session cookie, and an app's JavaScript could call any other app as the
-visitor. With `network.app_origins: subdomain` each app is served at
-`https://<label>.<hostname>[:port]/apps/<label>/` with a session of its own:
+visitor. Each app is now served at `https://<label>.<hostname>[:port]/`, at
+the root of its own origin, with a session of its own:
 
 - **The gateway hands each app origin its own session.** `/auth/app-login` on
   WIP's origin mints a one-time code (30 s, single use, bound to the app);
@@ -3334,10 +3334,10 @@ visitor. With `network.app_origins: subdomain` each app is served at
   `APP_SESSION_MAX_AGE`). `/auth/verify` on an app origin accepts only that
   app's session, so an app's server cannot replay a visitor's session at
   another app. Logging in once still covers every app; Dex is unchanged.
-- **wip-caddy** serves each deployer app on its own site, attached apps on a
+- **wip-caddy** serves each deployer app on its own site and attached apps on a
   catch-all site handed to the app edge (certificates on demand, only for
-  names the edge confirms), and answers `/apps/<label>/…` on WIP's origin
-  with 301 to the app's origin.
+  names the edge confirms). WIP's own origin serves nothing under `/apps/`:
+  those URLs answer 404, with no redirect.
 - **`@wip/react` 0.26.0:** `WipProvider` renews the app session in the
   background (`useAppSessionRenewal`), so a long-open app's `fetch` calls keep
   working; a page reload signs in again when the WIP login has ended.
@@ -3347,16 +3347,18 @@ visitor. With `network.app_origins: subdomain` each app is served at
   self-signed `wip-tls` without it is refused with the remedy (delete it and
   apply again); with `tls external`, the operator's certificate must cover
   `*.<hostname>`.
-- **Defaults:** new installs use `subdomain` on every target. An existing
-  install keeps its mode: switch with `wip-deploy redeploy --name <install>
-  --app-origins subdomain`.
-- **Action required for `subdomain`:**
+- **App origins are the only mode:** there is no `network.app_origins` setting
+  and no `--app-origins` flag to switch between modes; an install saved while
+  the setting existed moves to app origins on its next apply.
+- **Action required:**
   - `*.<hostname>` must resolve to the install (nothing to do for
-    `localhost`);
-  - apps must keep every browser request under their base path (the app
-    contract's rule) and should move to `@wip/react` 0.26.0;
+    `localhost`), and the hostname must be dotted — `localhost` alone or an
+    IP address is refused;
+  - apps are built and mounted at `/` (the app contract's rule) and should
+    move to `@wip/react` 0.26.0;
   - non-browser clients of app URLs (a CLI posting to an app's `server-api`)
-    must use the app's origin: a `POST` does not follow the 301.
+    must use the app's origin: WIP's origin has no `/apps/<label>/` path to
+    redirect from.
 - `tls letsencrypt` with attached apps (on-demand certificates from a public
   CA) has not been tried yet.
 
@@ -5977,21 +5979,22 @@ written only when `.githooks/post-commit` is absent, and runs only when
 `core.hooksPath` is `.githooks` — a clone with its own hooks path gets no
 entries until it calls `.claude/scripts/log-commit.py` from its own hook.
 
-### Query-preset production images build for their base path and pass the healthcheck
+### Query-preset production images pass the healthcheck
 
-The `--preset query` production `Dockerfile` declared no `VITE_BASE_PATH`
-ARG, so the `--build-arg VITE_BASE_PATH=/apps/<slug>/` its CI workflow
-passes never reached `vite build`: the SPA built with base `/` and a
-deployed app's assets 404. Its `node:22-slim` runtime also had neither
-`curl` nor `wget`, so the deployer's HTTP healthcheck probe exited 127 and
-the app reported permanently unhealthy. The scaffold's `Dockerfile` now
-declares the ARG and installs `wget` in the runtime stage.
+The `--preset query` production `Dockerfile`'s `node:22-slim` runtime had
+neither `curl` nor `wget`, so the deployer's HTTP healthcheck probe exited
+127 and the app reported permanently unhealthy while it served fine. The
+scaffold's `Dockerfile` installs `wget` in the runtime stage.
 
 **Action:** the scaffold creates this file only for a new app, and a
-refresh does not rewrite it. In an existing query-preset app, add
-`ARG VITE_BASE_PATH=/` plus `ENV VITE_BASE_PATH=${VITE_BASE_PATH}` before
-`npm run build`, and install `wget` (or `curl`) in the runtime stage — or
-copy both from `scripts/scaffold-query/Dockerfile`.
+refresh does not rewrite it. In an existing query-preset app, install
+`wget` (or `curl`) in the runtime stage, or copy it from
+`scripts/scaffold-query/Dockerfile`.
+
+The base-path half of this entry no longer applies: an app is served at the
+root of its own origin, so it builds and mounts at `/` and takes no base
+path — the scaffold's `Dockerfile` declares no `VITE_BASE_PATH` and its CI
+passes none.
 
 ### App guidance matches the platform again
 
@@ -6738,7 +6741,7 @@ A manifest route can now declare `allowed_groups`:
 
 ```yaml
 routes:
-  - {path: /apps/rc, auth_required: true, allowed_groups: [wip-admins]}
+  - {path: /, auth_required: true, allowed_groups: [wip-admins]}
 ```
 
 The deployer renders the list into that route's verify URL (Caddy
