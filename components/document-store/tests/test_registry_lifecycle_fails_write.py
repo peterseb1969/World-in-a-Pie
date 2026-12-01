@@ -12,6 +12,7 @@ for a row this write took from active.
 """
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -289,12 +290,12 @@ async def test_a_failed_bulk_revival_leaves_the_document_deleted(
 # free-text note survives, because the retire step writes no note.
 
 
-async def _row(document_id: str, version: int = 1) -> dict:
+async def _row(document_id: str, version: int = 1) -> dict[str, Any]:
     row = await Document.get_motor_collection().find_one(
         {"document_id": document_id, "version": version},
     )
     assert row is not None, f"no version {version} of {document_id}"
-    return row
+    return dict(row)
 
 
 @pytest.mark.asyncio
