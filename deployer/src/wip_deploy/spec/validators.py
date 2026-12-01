@@ -489,7 +489,8 @@ def _validate_privileged_apps(
     `--privileged-app` or `add-app --privileged`). An enabled app that asks
     without the grant is refused, and a grant to an app that does not ask is
     refused too, so a stale grant cannot sit in the spec waiting for a
-    manifest to start asking."""
+    manifest to start asking. The grant flag only ever widens, so the stale
+    grant's refusal names the remove-and-re-add that drops it."""
     manifests = {a.metadata.name: a for a in apps}
     install = deployment.metadata.name
     errors: list[ValidationError] = []
@@ -507,8 +508,11 @@ def _validate_privileged_apps(
         elif ref.privileged and not app.spec.privileged_key:
             errors.append(ValidationError(
                 f"app {ref.name!r} is granted the master key (privileged) but its "
-                "manifest does not declare privileged_key; it runs with a key of "
-                "its own, so remove the grant"
+                "manifest does not declare privileged_key: it runs with a key of "
+                "its own, so the grant is stale. `--privileged` only grants, never "
+                "revokes: remove the app and add it back without the flag — "
+                f"`wip-deploy remove-app {ref.name} --name {install}`, then "
+                f"`wip-deploy add-app {ref.name} --name {install}`."
             ))
     return errors
 
