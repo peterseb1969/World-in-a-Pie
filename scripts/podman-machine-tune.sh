@@ -69,6 +69,7 @@ on_host() {
     fi
 }
 
+# shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 MEASURE_SNIPPET='
 echo "journal lines in the last 10 minutes: $(journalctl --since -10min -q | wc -l)"
 echo "by source (top 8):"
@@ -79,6 +80,7 @@ echo "podman info lines: $(journalctl --since -10min -q -t podman | grep -c "lev
 journalctl --disk-usage
 '
 
+# shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 LOG_LEVEL_SNIPPET='
 set -e
 conf="[Service]
@@ -120,6 +122,7 @@ if [ "$left" -gt 0 ]; then
 fi
 '
 
+# shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 EVENTS_SNIPPET='
 set -e
 sudo mkdir -p /etc/containers/containers.conf.d
