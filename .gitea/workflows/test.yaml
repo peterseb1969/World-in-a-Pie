@@ -521,8 +521,10 @@ jobs:
   # (agent-scripts/tests — the session rollover, the pre-commit hook and its
   # gating). radon is pinned like the lint job's: the ratchet and hook tests
   # import it, and a job without it fails at collection, which is the right
-  # failure. The shell tests in scripts/tests are not pytest files and do not
-  # run here.
+  # failure. The bash smoke test for the backend scaffold runs here too, below:
+  # it drives a copy of the script inside a throwaway fixture root whose python
+  # is a stub, so it needs nothing beyond this job's venv. It had never run
+  # anywhere, and one of its own checks had stopped matching any code.
   test-scripts:
     runs-on: ubuntu-latest
     steps:
@@ -542,6 +544,42 @@ jobs:
         run: |
           . .venv/bin/activate
           pytest scripts/tests agent-scripts/tests -v --tb=short
+
+      - name: Run the backend scaffold smoke test
+        run: ./scripts/tests/test-setup-backend-agent.sh
+
+  # The app scaffold end to end. scripts/tests/test-create-app-project.sh is the
+  # one "clone → run → assert" path over create-app-project.sh, and that script
+  # builds what apps vendor: it needs npm, a Python with `build`, and a venv that
+  # can import wip_mcp (its own pre-flight, CASE-558). The git identity is for
+  # the initial commit the create path makes.
+  test-app-scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Python venv
+        run: |
+          python3 -m venv .venv
+          echo "$PWD/.venv/bin" >> $GITHUB_PATH
+
+      - name: Install what the scaffold pre-flight and the library builds need
+        run: |
+          . .venv/bin/activate
+          # The MCP requirements carry an editable wip-auth line whose path pip
+          # resolves against the CWD, so install them from the component dir —
+          # as the WIP-Toolkit job does.
+          (cd components/mcp-server && pip install -r requirements.txt)
+          pip install -e components/mcp-server build
+          git config --global user.email ci@wip.local
+          git config --global user.name "WIP CI"
+
+      - name: Run the app scaffold smoke test
+        run: ./scripts/tests/test-create-app-project.sh
 
   # WIP-Toolkit
   test-wip-toolkit:
