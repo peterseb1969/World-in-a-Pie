@@ -6,11 +6,12 @@ packages: [wip-auth]
 
 ### A committed OpenAPI spec that no longer matches its service fails CI
 
-`schemas/*.json` is the single source the MCP tool schemas and
-`@wip/client`'s generated types are built from. It is refreshed by hand from
-running containers, and nothing compared it with the code: a route, a field or
-a description could change while every generated surface went on describing the
-previous contract.
+`schemas/*.json` is the source the MCP tool schemas are generated from, and
+the contract `@wip/client`'s hand-written types are meant to mirror. It is
+refreshed by hand from running containers, and nothing compared it with the
+code: a route, a field or a description could change while every surface built
+from it went on describing the previous contract. (Whether the client's types
+match the spec is not checked by this gate.)
 
 Each of the five services whose spec is committed (registry, def-store,
 template-store, document-store, reporting-sync) now rebuilds its own OpenAPI

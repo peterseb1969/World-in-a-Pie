@@ -1,10 +1,11 @@
 """schemas/registry.json is the spec WIP Registry serves now.
 
-The committed spec is the source the MCP tool schemas and
-`@wip/client`'s generated types are built from, and it is refreshed by
-hand from a running container. Nothing compared it with the code, so a
-route, a field or a description could change here while every generated
-surface went on describing the old contract. The app builds its OpenAPI
+The committed spec is the source the MCP tool schemas are generated
+from, and the contract `@wip/client`'s hand-written types are meant to
+mirror; it is refreshed by hand from a running container. Nothing
+compared it with the code, so a route, a field or a description could
+change here while every surface built from it went on describing the old
+contract. The app builds its OpenAPI
 document in process, so this needs no container and no database.
 """
 

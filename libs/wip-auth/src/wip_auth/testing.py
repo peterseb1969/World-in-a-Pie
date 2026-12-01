@@ -49,11 +49,12 @@ per new gate, each a place where the services could silently come to
 disagree with the Registry about who is privileged.
 
 A sixth contract, ``assert_openapi_spec_current``, compares a service's
-committed ``schemas/<service>.json`` — the spec the MCP tool schemas and
-``@wip/client``'s types are generated from — with the document the app
-builds in process. Those files are refreshed by hand, so a change to a
-route, a field or a description left every generated surface describing
-the previous contract until someone remembered to re-run the script.
+committed ``schemas/<service>.json`` — the spec the MCP tool schemas are generated
+from, and that ``@wip/client``'s hand-written types are meant to mirror —
+with the document the app builds in process. Those files are refreshed by
+hand, so a change to a route, a field or a description left every surface
+built from them describing the previous contract until someone remembered
+to re-run the script.
 """
 
 import ast
@@ -579,12 +580,13 @@ def _drift_report(label: str, pointers: list[str]) -> str:
 def assert_openapi_spec_current(app: Any, spec_path: str | Path) -> None:
     """Fail if the committed OpenAPI file is not the document ``app`` serves.
 
-    ``schemas/*.json`` is the source both the MCP tool schemas and
-    ``@wip/client``'s generated types are built from, and it is written by
-    ``scripts/update-schemas.sh`` against running containers. Until this gate
-    nothing compared it with the code, so a route, a field or a description
-    could change and every generated surface keep describing the old contract
-    until someone happened to re-run the script. The app builds its schema in
+    ``schemas/*.json`` is the source the MCP tool schemas are generated from,
+    and the contract ``@wip/client``'s hand-written types are meant to mirror;
+    it is written by ``scripts/update-schemas.sh`` against running containers.
+    Until this gate nothing compared it with the code, so a route, a field or
+    a description could change and every surface built from it keep
+    describing the old contract until someone happened to re-run the script.
+    This gate does not compare the client's types with the spec. The app builds its schema in
     process, so the check needs no container and no database.
     """
     path = Path(spec_path)
