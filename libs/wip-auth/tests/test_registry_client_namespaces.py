@@ -111,8 +111,10 @@ def _answer(httpx_mock, *results):
 async def test_an_item_the_registry_failed_on_is_an_outage_when_asked_to_raise(httpx_mock):
     """A 200 whose results hold an `error` item answered the request but not
     that id: a caller that must not pass an unplaced target as "nowhere"
-    gets an error naming the id, not a map without it."""
-    from wip_auth.registry_client import RegistryError
+    gets an error naming the id, not a map without it. A row coded for the
+    Registry's own failure is the outage class, never the plain RegistryError
+    a refusal of the item raises."""
+    from wip_auth.registry_client import RegistryError, RegistryUnavailableError
 
     _answer(
         httpx_mock,
@@ -120,9 +122,26 @@ async def test_an_item_the_registry_failed_on_is_an_outage_when_asked_to_raise(h
         {"index": 1, "status": "error", "error_code": "internal_error", "error": "boom"},
     )
     client = RegistryClientBase(base_url=BASE, api_key="k")
-    with pytest.raises(RegistryError) as failed:
+    with pytest.raises(RegistryUnavailableError) as failed:
         await client.lookup_entry_namespaces(["id-a", "id-b"], raise_on_error=True)
+    assert not isinstance(failed.value, RegistryError)
     assert "id-b" in str(failed.value) and "internal_error" in str(failed.value)
+
+
+@pytest.mark.asyncio
+async def test_an_item_the_registry_refused_is_an_answer_not_an_outage(httpx_mock):
+    """A row coded for what the caller sent (an unknown entity type, a taken
+    key) is the Registry settling this id: RegistryError, and not the outage
+    class a caller would retry."""
+    from wip_auth.registry_client import RegistryError, RegistryUnavailableError
+
+    for code in ("invalid_request", "already_exists", "not_found", "forbidden"):
+        _answer(httpx_mock, {"index": 0, "status": "error", "error_code": code, "error": "no"})
+        client = RegistryClientBase(base_url=BASE, api_key="k")
+        with pytest.raises(RegistryError) as failed:
+            await client.lookup_entry_namespaces(["id-a"], raise_on_error=True)
+        assert not isinstance(failed.value, RegistryUnavailableError), code
+        assert "id-a" in str(failed.value)
 
 
 @pytest.mark.asyncio

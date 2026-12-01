@@ -19,6 +19,7 @@ from wip_auth.registry_client import (
     RegistryError,
     RegistryUnavailableError,
     _raise_item_error,
+    registry_row_is_outage,
 )
 from wip_auth.resolve import clear_resolution_cache, resolve_entity_id, resolve_entity_ids
 
@@ -68,3 +69,27 @@ async def test_a_hard_delete_that_cannot_reach_the_registry_is_a_registry_error(
     with pytest.raises(RegistryError, match="unreachable"):
         await client.hard_delete_entry("e1", rollback_uncommitted=True)
 
+
+
+def test_a_row_codes_the_registry_own_failure_not_a_refusal_of_the_item():
+    """The Registry answers 200 with one row per item, so its own failed
+    write looks like a refused item. The codes that settled an item are the
+    refusal; a fault code, or a code naming no decision, leaves the item
+    unsettled and is the outage a retry can change."""
+    for row in (
+        {"status": "error", "error_code": "internal_error"},
+        {"status": "error", "error_code": "internal_error",
+         "details": {"rule": "batch_stopped", "failed_index": 2}},
+        {"status": "error"},
+        {"status": "error", "error_code": "a_code_invented_later"},
+    ):
+        assert registry_row_is_outage(row), row
+    for row in (
+        {"status": "error", "error_code": "invalid_request"},
+        {"status": "error", "error_code": "invalid_entity_type"},
+        {"status": "error", "error_code": "already_exists"},
+        {"status": "error", "error_code": "not_found"},
+        {"status": "error", "error_code": "forbidden"},
+        {"status": "error", "error_code": "synonym_conflict"},
+    ):
+        assert not registry_row_is_outage(row), row
