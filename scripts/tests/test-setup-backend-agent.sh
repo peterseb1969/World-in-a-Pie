@@ -11,7 +11,8 @@
 #                     folding enablement into the one run (no --enable-kb)
 #   • kb.json preserved — a re-sync WITHOUT --kb does not rewrite an existing kb.json
 #   • removed flags — --refresh / --enable-kb are gone → unknown-option error (CASE-537)
-#   • CASE-539 guard — the podman key-resolution line stays lockstep with the app scaffold
+#   • CASE-539 guard — both scaffolds parse the printed podman `.Labels`
+#     string the same way (podman 5 map form and podman 6 k=v form)
 #
 # In-situ model: the backend scaffold has NO target-dir arg — it writes into the
 # WIP_ROOT it self-locates from its own path. So each scenario runs a COPY of the
@@ -133,13 +134,39 @@ check "--refresh rejected (non-zero + Unknown option)" "[ $? -ne 0 ] && grep -q 
 run "$E" "$WORK/e2.log" --enable-kb
 check "--enable-kb rejected (non-zero + Unknown option)" "[ $? -ne 0 ] && grep -q 'Unknown option' '$WORK/e2.log'"
 
-# ── Scenario F: CASE-539 lockstep (both scaffolds share the byte-identical line) ─
-echo "Scenario F — CASE-539 podman line is lockstep with the app scaffold"
-# shellcheck disable=SC2034  # both vars are read inside the eval'd check strings below
-BE_LINE="$(grep -oE "podman ps --format '\{\{\.Labels\}\}'.*sort -u \|\| true" "$SRC" || true)"
-APP_LINE="$(grep -oE "podman ps --format '\{\{\.Labels\}\}'.*sort -u \|\| true" "$WIP_ROOT/scripts/create-app-project.sh" || true)"
-check "CASE-539 fix present in backend"  "[ -n \"\$BE_LINE\" ]"
-check "CASE-539 fix lockstep with app"   "[ \"\$BE_LINE\" = \"\$APP_LINE\" ]"
+# ── Scenario F: CASE-539 lockstep (both scaffolds detect installs the same way) ──
+echo "Scenario F — CASE-539 install detection is lockstep across the two scaffolds"
+# podman 6.0.0 prints `podman ps` `.Labels` as a comma-joined `key=value`
+# string, podman 5 as `map[key:value …]`; `{{index .Labels "…"}}` answers empty
+# on the former, which silently defeats the running-install detection. The two
+# scaffolds resolve the key file the same way, so a fix landing on one and not
+# the other is what this checks — one shared pipeline is not required (the
+# backend wants the install NAME, the app the install DIRECTORY), and the
+# backend's wraps across continuation lines while the app's stays on one.
+fold() { sed -e ':a' -e 'N' -e '$!ba' -e 's/\\\n/ /g' "$1"; }
+APP_SRC="$WIP_ROOT/scripts/create-app-project.sh"
+# shellcheck disable=SC2034  # read inside the eval'd check strings below
+BE_SCAN="$(fold "$SRC" | grep -E "\-\-format '\{\{\.Labels\}\}.*working_dir" || true)"
+# shellcheck disable=SC2034  # read inside the eval'd check strings below
+APP_SCAN="$(fold "$APP_SRC" | grep -E "\-\-format '\{\{\.Labels\}\}.*working_dir" || true)"
+# The shared part: how the printed label string is turned back into paths.
+# Beyond it the two legitimately differ — the backend wants the install NAME,
+# the app the install DIRECTORY.
+# shellcheck disable=SC2034  # read inside the eval'd check strings below
+BE_PARSE="$(printf '%s' "$BE_SCAN" | grep -oE "working_dir\[=:\][^|]*\|[[:space:]]*sed -E '[^']*'" || true)"
+# shellcheck disable=SC2034  # read inside the eval'd check strings below
+APP_PARSE="$(printf '%s' "$APP_SCAN" | grep -oE "working_dir\[=:\][^|]*\|[[:space:]]*sed -E '[^']*'" || true)"
+
+check "the .Labels scan is present in the backend scaffold" "[ -n \"\$BE_SCAN\" ]"
+check "the .Labels scan is present in the app scaffold"     "[ -n \"\$APP_SCAN\" ]"
+check "backend parses podman 5's map[key:value] form"  "printf '%s' \"\$BE_SCAN\" | grep -q 'working_dir\[=:\]'"
+check "app parses podman 5's map[key:value] form"      "printf '%s' \"\$APP_SCAN\" | grep -q 'working_dir\[=:\]'"
+check "both scaffolds parse the label string the same way" \
+      "[ -n \"\$BE_PARSE\" ] && [ \"\$BE_PARSE\" = \"\$APP_PARSE\" ]"
+check "backend keeps the .wip-deploy filter"  "printf '%s' \"\$BE_SCAN\" | grep -qF '/\.wip-deploy/'"
+check "app keeps the .wip-deploy filter"      "printf '%s' \"\$APP_SCAN\" | grep -qF '/\.wip-deploy/'"
+check "backend keeps the CASE-534 '|| true' guard" "printf '%s' \"\$BE_SCAN\" | grep -qF '|| true'"
+check "app keeps the CASE-534 '|| true' guard"     "printf '%s' \"\$APP_SCAN\" | grep -qF '|| true'"
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo ""

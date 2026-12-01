@@ -617,7 +617,10 @@ if [ -z "$WIP_API_KEY_FILE" ] && command -v podman >/dev/null 2>&1; then
     # exposes `podman ps` `.Labels` as a comma-joined string, not a map, so the
     # old `{{index .Labels "…"}}` returned empty for every container — silently
     # defeating the running-install detection. (`podman inspect` is still a map.)
-    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -o 'com\.docker\.compose\.project\.working_dir=[^,]*' | cut -d= -f2- | grep '/\.wip-deploy/' | sort -u || true)"
+    # podman 5 prints `map[key:value …]` and podman 6 `key=value,…`: accept both
+    # separators and drop a trailing `]`, the same way setup-backend-agent.sh
+    # does, or the detection is dead on a podman 5 host.
+    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^, ]*' | sed -E 's/^[^=:]*[=:]//; s/\]$//' | grep '/\.wip-deploy/' | sort -u || true)"
     if [ "$(printf '%s\n' "$_wip_dirs" | grep -c .)" -eq 1 ] && [ -f "$_wip_dirs/secrets/api-key" ]; then
         WIP_API_KEY_FILE="$_wip_dirs/secrets/api-key"
         echo "   Detected running WIP install: $WIP_API_KEY_FILE"
