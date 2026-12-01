@@ -3010,9 +3010,13 @@ do not line up with the target's.
   be placed as well.
 - **Archive versions no document pins** (the source's retired history) are
   reported as history, never compared or added.
-- **Refused** for a template both sides share (a merge from the same install,
-  where versions already line up), and for a template whose identity fields,
-  usage or `versioned` differ (a different template, not a version of it).
+- **A template both sides hold that one install minted** (its `template_id`
+  equals the target's template of the same value) is matched by
+  `(value, version)` like without the option: its versions are coordinates on
+  the same entity and already line up, so an archive mixing such a template
+  with another install's is aligned template by template. **Refused** is a
+  template whose identity fields, usage or `versioned` differ (a different
+  template, not a version of it).
 - **Surfaces:** both restore routes (`align_templates` form field and request
   field), the MCP `start_restore` tool, `@wip/client` 0.85.0
   (`startRestore(…, { align_templates })`), and
