@@ -373,6 +373,13 @@ export interface IntegrityCheckResult {
   services_incomplete: string[]
   /** Services whose scan the request's limit cut short (the window was checked). Absent from older servers. */
   services_truncated?: string[]
+  /**
+   * Checks the stores report that the request switched off
+   * (`check_term_refs=false`), by the check names the stores' summaries use.
+   * A record of the request, not a finding: it changes no status and joins no
+   * `services_*` list. Absent from older servers.
+   */
+  checks_disabled?: string[]
   summary: IntegritySummary
   issues: IntegrityIssue[]
 }

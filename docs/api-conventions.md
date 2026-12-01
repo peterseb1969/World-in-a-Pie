@@ -718,6 +718,21 @@ unscanned — so a reader holding one answer can tell *not asked* from *not
 scanned* from *could not look*, which is the distinction that decides whether a
 clean-looking result is trustworthy.
 
+**And the answer says what was not asked.** The distinction needs something in the
+response to carry it, so a scan echoes the checks its request disabled:
+`summary.checks_disabled` on a Document-Store scan, and on a namespace validation
+job's record (`result.summary.checks_disabled`), naming them by the same `<check>`
+vocabulary `checks_not_run` uses (`term_reference`, `identity_hash`).
+Reporting-Sync's aggregate mirrors what its stores report in `checks_disabled`.
+`healthy` with `checks_disabled: ["term_reference"]` therefore reads: nothing was
+found among what this run looked at, and term references were not among it — which
+is not the same statement a full scan makes with the same verdict. It is a record
+of the request, never a finding: it changes no status and joins no
+`services_*` list, which stay about what could not be checked. A `limit` is
+carried by `truncated` / `services_truncated` instead, since that already says
+where the scan stopped. Template-Store's scan takes no check flag, so it never
+reports a disabled check.
+
 **Readers fold a verdict whatever status it arrives on.** Never discard a
 parseable body because the status was not 200: during a rolling upgrade a store
 may still answer a partial scan at 503, and its findings are exactly what the
