@@ -85,6 +85,42 @@ describe('a timed-out attempt on a floor-carrying call is not retried', () => {
   })
 })
 
+// A connection can break mid-call without the timer firing — a proxy reload, a
+// replaced container. That surfaces as a plain error (undici's "fetch failed", a
+// reset), not an AbortError, so the timeout branch above does not catch it. The
+// server does not learn the client left, so a floored call must not re-issue it
+// either: the same rule as a timeout, reached by the other kind of failure.
+describe('a broken connection on a floor-carrying call is not retried either', () => {
+  let calls: number
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    calls = 0
+    vi.stubGlobal('fetch', vi.fn(() => {
+      calls += 1
+      return Promise.reject(new TypeError('fetch failed'))
+    }))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it.each(FLOORED)('%s (%s) gives up after one attempt', async (_m, _label, call) => {
+    const { error } = await settle(call(newClient()), 60_000)
+    expect(error).toBeInstanceOf(WipNetworkError)
+    expect(error).toHaveProperty('message', 'fetch failed')
+    expect(calls).toBe(1)
+  })
+
+  it('the same failure on a call with no floor keeps the retry policy: three attempts', async () => {
+    const { error } = await settle(newClient().reporting.getSyncStatus(), 60_000)
+    expect(error).toBeInstanceOf(WipNetworkError)
+    expect(error).toHaveProperty('message', 'fetch failed')
+    expect(calls).toBe(3)
+  })
+})
+
 describe('a floor only rules out the timeout retry', () => {
   afterEach(() => {
     vi.useRealTimers()

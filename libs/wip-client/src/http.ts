@@ -136,8 +136,9 @@ export class FetchTransport {
     // A call carrying minTimeout is one the server may run long (an export, an
     // integrity scan). Its work does not stop when the client stops waiting, so
     // asking again would run the same server-side work a second time: the floor
-    // is the whole call's budget, one attempt gets all of it, and a timeout is
-    // final. A 502/503/504 — nothing ran — is still retried.
+    // is the whole call's budget, one attempt gets all of it, and an attempt
+    // that ends without an answer — a timeout, or a connection that broke
+    // mid-call — is final. A 502/503/504 — nothing ran — is still retried.
     const floored = options?.minTimeout !== undefined
     const maxAttempts = isRetryable ? this.retry.maxRetries + 1 : 1
     let lastError: Error | undefined
@@ -215,7 +216,10 @@ export class FetchTransport {
           err instanceof Error ? err.message : 'Network error',
           err instanceof Error ? err : undefined,
         )
-        if (attempt < maxAttempts - 1) continue
+        // A connection that broke mid-call is the same case as a timeout: the
+        // server may still be running the work, so a floored call does not
+        // re-issue it.
+        if (!floored && attempt < maxAttempts - 1) continue
         throw lastError
       } finally {
         clearTimeout(timeoutId)
