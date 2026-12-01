@@ -4517,7 +4517,10 @@ class TemplateService:
         re-checked, so a template stays updatable after its writer loses read
         on a namespace it already references.
 
-        Raises TemplateError on a violation.
+        Raises TemplateError on a violation. A Registry that could not be asked
+        raises RegistryUnavailableError instead: isolation unknown is a refusal
+        too, but the platform's outage error is what lets the write report it as
+        the outage it is and latch it for the rest of its batch.
         """
         carried = (
             TemplateService._stored_reference_ids(previous) if previous is not None else set()
@@ -4538,9 +4541,9 @@ class TemplateService:
                 if ids else {}
             )
         except (RegistryError, httpx.HTTPError) as e:
-            raise TemplateError(
+            raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",
-                "registry_error", rule="unreachable",
+                "reference namespace lookup",
             ) from e
         ns_map = TemplateService._placed_or_refuse(ids, {**ns_map, **(known_namespaces or {})})
         if extends_namespace is None and extends_template_id:
@@ -4555,10 +4558,9 @@ class TemplateService:
             )
         except ReferenceValidationError as e:
             raise TemplateError(f"Cross-namespace reference violation: {e.violations}", "cross_namespace_reference") from e
-        except RegistryUnavailableError as e:
-            # Isolation cannot be checked, so the write is refused rather
-            # than let through unchecked.
-            raise TemplateError(str(e), "registry_error", rule="unreachable") from e
+        # A RegistryUnavailableError from the check propagates: the write is
+        # refused because isolation could not be read, and it is named as the
+        # dependency outage rather than as a fault of this definition.
 
     @staticmethod
     async def _validate_pinned_versions(
