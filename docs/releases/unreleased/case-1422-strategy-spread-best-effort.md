@@ -1,0 +1,24 @@
+---
+section: fixes
+cases: [1422]
+---
+
+### A template write keeps its answer when the sync_strategy spread fails
+
+`reporting.sync_strategy` is one value per template, so a write that sets it —
+in place on one version, or on a new version — also spreads it to the template's
+other versions. That spread ran after the write had landed and before the version
+event, and a failure there was reported as the write's own: the item came back
+`error` (`internal_error`) for a change that had already been stored, and
+`TEMPLATE_UPDATED` was never published, so reporting never heard about the
+change.
+
+The spread is now best-effort. The write keeps its answer — `updated`, with its
+event published — and the failed spread is a warning on the item naming the
+template, the version that holds the strategy and the store error behind it.
+What the failure leaves behind is the disagreement itself: versions of one
+template can then run different strategies until the strategy is set again, and
+nothing else repairs them. Any later write naming `reporting` does, including a
+repeat of the config the template already holds: that item still answers
+`unchanged` (the request changed nothing) and says what it aligned
+(`sync_strategy 'latest_only' was applied to 1 other version(s) of 'X'`).
