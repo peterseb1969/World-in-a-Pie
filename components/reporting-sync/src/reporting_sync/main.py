@@ -1896,6 +1896,16 @@ class AggregatedIntegrityResult(BaseModel):
             "the window was checked, the rest was not scanned"
         ),
     )
+    checks_disabled: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Checks the stores report that the request switched off "
+            "(check_term_refs=false), by the check names the stores' summaries "
+            "use. What the caller did not ask for is not an unchecked check: it "
+            "changes no verdict and appears in no services_* list — but the run "
+            "covered less than a full scan, and the answer says so"
+        ),
+    )
     summary: IntegritySummary = Field(default_factory=IntegritySummary)
     issues: list[IntegrityIssue] = Field(default_factory=list)
 
@@ -2051,6 +2061,17 @@ def _fold_document_store(
     return incomplete, truncated, issues
 
 
+def _store_disabled_checks(body: dict[str, Any]) -> list[str]:
+    """What this store's answer says the caller switched off.
+
+    The store owns the naming — it lists the checks it did not do because it was
+    told not to — and the aggregate mirrors them, deduped in scan order. A run
+    the operator aimed at a subset then reads differently from one that scanned
+    everything, in this answer and in whatever keeps it.
+    """
+    return [str(check) for check in body.get("summary", {}).get("checks_disabled") or []]
+
+
 @router.get("/health/integrity", dependencies=[_PRIVILEGED], response_model=AggregatedIntegrityResult)
 async def aggregated_integrity_check(
     template_status: str | None = None,
@@ -2077,7 +2098,9 @@ async def aggregated_integrity_check(
         document_status: Filter documents by status ('active', 'inactive')
         template_limit: Maximum templates to check (default 0 = unbounded / full scan)
         document_limit: Maximum documents to check (default 0 = unbounded / full scan)
-        check_term_refs: Whether to check term references in documents (default true)
+        check_term_refs: Whether to check term references in documents (default
+            true). Off, the answer names it in `checks_disabled` — the run
+            covered less than a full scan, and says so.
         recent_first: Scan the most-recently-updated documents first (default false)
 
     Returns:
@@ -2110,6 +2133,7 @@ async def aggregated_integrity_check(
     services_unavailable: list[str] = []
     services_incomplete: list[str] = []
     services_truncated: list[str] = []
+    checks_disabled: list[str] = []
     all_issues: list[IntegrityIssue] = []
     summary = IntegritySummary()
 
@@ -2124,6 +2148,9 @@ async def aggregated_integrity_check(
             continue
         services_checked.append(name)
         incomplete, truncated, issues = fold(answer.body, summary)
+        for check in _store_disabled_checks(answer.body):
+            if check not in checks_disabled:
+                checks_disabled.append(check)
         # A store that answered on a failure status did not finish its scan,
         # even when its body lists no skipped check: it could say the count,
         # not the answer.
@@ -2155,6 +2182,7 @@ async def aggregated_integrity_check(
         services_unavailable=services_unavailable,
         services_incomplete=services_incomplete,
         services_truncated=services_truncated,
+        checks_disabled=checks_disabled,
         summary=summary,
         issues=all_issues,
     )
