@@ -127,6 +127,10 @@ containers and lock.
      `container.options` (and list the volume in `container.valid_volumes`),
      so job containers share one pip cache instead of downloading from
      scratch;
+   - **logs:** add `--log-driver k8s-file --log-opt max-size=10m` to
+     `container.options`, so job containers log to a capped file instead of
+     the Podman machine's journal, where CI wrote about half of a day's lines
+     (2026-12-01: 340,719 of 726,319);
    - **concurrency:** `runner.capacity: 16`, one slot per job in
      `test.yaml`. No job `needs:` another, so a push runs all of them at
      once.

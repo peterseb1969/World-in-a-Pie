@@ -298,7 +298,10 @@ thousand per 10 minutes for one stack. `wip-deploy install` prints a note
 when it finds the service at `info`; it does not change the setting, which
 the host's other installs and containers share. The script sets the service
 to `warn` with a systemd drop-in (the system unit, and the user unit when a
-systemd user manager answers). A healthcheck keeps
+systemd user manager answers). It also sends podman's events to a file
+(`events_logger = "file"`, 10 MB, in memory under `/run`): each healthcheck
+run writes a `health_status` event whatever the log level, about a third of
+a quiet host's journal. `podman events` then reads that file. A healthcheck keeps
 the level its container started with, so the script lists the containers
 still at `info`; restart them, or recreate the install. The services
 themselves no longer log successful `/ready` and `/health` probes.
