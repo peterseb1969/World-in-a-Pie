@@ -262,6 +262,30 @@ def test_write_baseline_is_refused_when_a_lib_was_not_checked(tmp_path, monkeypa
     assert json.loads(baseline.read_text()) == {"fakelib": {"tests/a.test.ts": {"TS2339": 1}}}
 
 
+def test_write_baseline_is_refused_over_a_lib_subset(tmp_path, monkeypatch, fake_lib):
+    """A partial run would rewrite the file with one lib's entries and lose
+    every other lib's backlog."""
+    monkeypatch.setattr(ck, "run_typecheck", lambda lib_dir: "")
+    baseline = tmp_path / "baseline.json"
+    assert ck.main(["--root", str(tmp_path), "--baseline", str(baseline), "--lib", "fakelib", "--write-baseline"]) == 1
+    assert not baseline.exists()
+
+
+def test_a_lib_without_tests_is_skipped_not_failed(tmp_path, fake_lib):
+    """The CI matrix names every lib; one without tests must pass its leg."""
+    (fake_lib / "tests").rename(fake_lib / "_unused")
+    result = ck.check_one("fakelib", {}, tmp_path)
+    assert result.problems == [] and result.skipped
+    assert ck.report([result]) == 0
+
+
+def test_a_named_leg_does_not_call_its_siblings_stale():
+    """wip-proxy is named by the matrix leg that has no tests, and the two
+    libs it does not check are in the baseline: naming one lib must not make
+    the run report the other two as vanished."""
+    assert ck.stale_entries(json.loads(BASELINE.read_text()), ck.discover_libs(REPO)) == []
+
+
 # --------------------------------------------------------------------------
 # The real repo: the gate is wired, and the committed baseline is honest.
 # --------------------------------------------------------------------------

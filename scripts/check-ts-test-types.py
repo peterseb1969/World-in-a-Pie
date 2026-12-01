@@ -91,6 +91,7 @@ class LibResult:
     test_files: list[str] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)
     drift: list[str] = field(default_factory=list)
+    skipped: bool = False
 
     @property
     def problems(self) -> list[str]:
@@ -274,6 +275,15 @@ def load_baseline(path: Path) -> dict[str, Counted]:
 def check_one(name: str, baseline: dict[str, Counted], root: Path) -> LibResult:
     lib_dir = root / "libs" / name
     lib = LibResult(name=name)
+    if not (lib_dir / "package.json").is_file():
+        lib.blocked.append(f"{name}: libs/{name} has no package.json")
+        return lib
+    on_disk = on_disk_test_files(lib_dir)
+    if not on_disk:
+        # Naming a lib that has no tests is not a failure: the CI matrix runs
+        # this over every lib, and wip-proxy has none yet.
+        lib.skipped = True
+        return lib
     lib.blocked.extend(config_problems(lib_dir))
     if lib.blocked:
         return lib
@@ -283,9 +293,9 @@ def check_one(name: str, baseline: dict[str, Counted], root: Path) -> LibResult:
         lib.blocked.append(f"{name}: {exc}")
         return lib
     lib.errors, parsed, orphans = parse_output(output, lib_dir.resolve())
-    lib.test_files = [name for name in parsed if name.startswith(TEST_PREFIX)]
+    lib.test_files = [path for path in parsed if path.startswith(TEST_PREFIX)]
     lib.blocked.extend(f"{name}: {line}" for line in orphans)
-    lib.blocked.extend(coverage_problems(lib, on_disk_test_files(lib_dir)))
+    lib.blocked.extend(coverage_problems(lib, on_disk))
     lib.drift.extend(compare(name, lib.errors, baseline.get(name, {})))
     return lib
 
@@ -322,7 +332,10 @@ def report(results: list[LibResult]) -> int:
         for problem in lib.problems:
             print(problem)
     for lib in results:
-        print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
+        if lib.skipped:
+            print(f"{lib.name}: no tests to type-check")
+        else:
+            print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
     if any(lib.problems for lib in results):
         print(
             "fix the errors, or --write-baseline to record new counts — only for an "
@@ -333,6 +346,18 @@ def report(results: list[LibResult]) -> int:
     return 0
 
 
+def stale_entries(baseline: dict[str, Counted], discovered: list[str]) -> list[LibResult]:
+    """Baseline entries for libs that no longer have any tests to check.
+
+    Judged against what is on disk, not against the libs this invocation was
+    asked about, so the per-lib CI leg does not report its siblings stale.
+    """
+    return [
+        LibResult(name=name, blocked=[f"{name}: in the baseline but has no tests/ to check"])
+        for name in sorted(set(baseline) - set(discovered))
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lib", action="append", dest="libs", metavar="NAME")
@@ -341,16 +366,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=REPO)
     args = ap.parse_args(argv)
 
+    if args.write_baseline and args.libs:
+        print("--write-baseline has to run over every lib; with --lib the file loses the others")
+        return 1
     root = args.root.resolve()
-    names = args.libs or discover_libs(root)
+    discovered = discover_libs(root)
+    names = args.libs or discovered
     if not names:
         print("no TypeScript lib with tests found under libs/ — nothing to check")
         return 0
     baseline = load_baseline(args.baseline)
     results = [check_one(name, baseline, root) for name in names]
-    stale = sorted(set(baseline) - set(names))
-    for name in stale:
-        results.append(LibResult(name=name, blocked=[f"{name}: in the baseline but has no tests/ to check"]))
+    results.extend(stale_entries(baseline, discovered))
     if args.write_baseline:
         return write_baseline(args.baseline, results, baseline)
     return report(results)
