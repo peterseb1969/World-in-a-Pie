@@ -2999,8 +2999,15 @@ do not line up with the target's.
 - **Documents are re-pinned** to the target version their version mapped
   onto. A document with any version row that maps nowhere is not merged and
   is listed on the job (`result.namespaces.<ns>.template_alignment
-  .unplaceable_documents`); reshape those with `wip-archive migrate`,
-  re-export and merge again.
+  .unplaceable_documents`). What places them is a version of the TARGET that
+  can take the archive's documents: post the target's template again with the
+  archive's field definitions, dry-run until `unplaceable_count` is 0, merge
+  with `align_templates`, then deactivate that version — the recipe in
+  `docs/design/restore-modes-merge-and-new-namespace.md`. Running
+  `wip-archive migrate` on the source first is what does not work for a
+  `versioned: true` template: each document keeps its superseded row pinned
+  to the old version, so the export carries that older shape too and it must
+  be placed as well.
 - **Archive versions no document pins** (the source's retired history) are
   reported as history, never compared or added.
 - **Refused** for a template both sides share (a merge from the same install,
