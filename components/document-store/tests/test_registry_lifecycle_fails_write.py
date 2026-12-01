@@ -5,11 +5,17 @@ revives it. Each asks the Registry first: when it does not answer, or
 refuses, document-store writes nothing and the item is an error
 (registry_error; rule registry_unavailable for an outage), alone and in a
 batch — the batch's other items stand. When the document write fails after
-the Registry recorded the change, the change is undone.
+the Registry recorded the change, the change is undone — unless the document
+came back anyway, when the Registry is right as it is. A failed revival
+leaves its own stamp on the deleted head: the repair gives stamps back only
+for a row this write took from active.
 """
+
+from datetime import datetime
 
 import pytest
 from httpx import AsyncClient
+from pymongo.errors import AutoReconnect
 
 from document_store.models.document import Document, DocumentStatus
 from document_store.services import document_service
@@ -217,11 +223,11 @@ async def test_a_failed_revival_write_undoes_the_registry_change(
 
 
 # The repair that gives an entity its active version back after a failed
-# successor insert must only restore a row this write took from active. A
-# revival "retires" the deleted head, which was already inactive; putting it
-# back would undelete the document while the caller is told the write
-# failed, and the Registry entry the revival recorded would stay revived.
-# Only the insert fails here, so the repair runs as in production.
+# successor insert must only do so for an entity this write took an active row
+# from. A revival "retires" the deleted head, which was already inactive;
+# putting it back would undelete the document while the caller is told the
+# write failed, and the Registry entry the revival recorded would stay
+# revived. Only the insert fails here, so the repair runs as in production.
 
 
 async def _failing_insert(self, *args, **kwargs):
@@ -250,8 +256,6 @@ async def test_a_failed_revival_insert_leaves_the_document_deleted(
 
 
 async def _lost_connection(self, *args, **kwargs):
-    from pymongo.errors import AutoReconnect
-
     raise AutoReconnect("connection lost")
 
 
@@ -274,6 +278,64 @@ async def test_a_failed_bulk_revival_leaves_the_document_deleted(
     assert results[0]["status"] == "error", resp.text
     assert not await _active(document_id)
     assert registry.calls["deactivate"] == [[document_id]]
+
+
+# A revival stamps the deleted head with its own actor and time on the way to
+# its successor version (_retire_as_read), and the repair has no stamp of that
+# row to give back: _retired_stamps is empty for a row that was already
+# inactive. So a failed revival leaves the attempt's stamps on a head that is
+# still deleted. Accepted: the status is what carries the deletion, and the
+# machine stamps report the write that last ran on the row. The delete's
+# free-text note survives, because the retire step writes no note.
+
+
+async def _row(document_id: str, version: int = 1) -> dict:
+    row = await Document.get_motor_collection().find_one(
+        {"document_id": document_id, "version": version},
+    )
+    assert row is not None, f"no version {version} of {document_id}"
+    return row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+async def test_a_failed_revival_leaves_its_stamp_on_the_deleted_head(
+    client: AsyncClient, auth_headers: dict, registry, monkeypatch, bulk: bool,
+):
+    national_id = "720000051" if not bulk else "720000052"
+    [created] = await _post(client, auth_headers, national_id)
+    document_id = created["document_id"]
+    # What this caller's identity stamps a row with, so the head's stamp after
+    # the failed revival can be told from the delete's.
+    actor = (await _row(document_id))["updated_by"]
+    await _delete(client, auth_headers, document_id)
+    delete_at = datetime(2020, 1, 1)  # a row read back raw carries naive UTC
+    await Document.get_motor_collection().update_one(
+        {"_id": (await _row(document_id))["_id"]},
+        {"$set": {"updated_at": delete_at, "updated_by": "the-deleter",
+                  "actor_note": "deleted on purpose"}},
+    )
+    registry.calls["deactivate"].clear()
+
+    monkeypatch.setattr(DocumentService, "_insert_with_retry", _lost_connection)
+    if bulk:
+        resp = await client.post(URL, headers=auth_headers, json=[
+            {"namespace": "wip", "template_id": PERSON, "data": _person(national_id)},
+            {"namespace": "wip", "template_id": PERSON, "data": _person(national_id[:-1] + "9")},
+        ])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["results"][0]["status"] == "error", resp.text
+    else:
+        with pytest.raises(AutoReconnect):
+            await _post(client, auth_headers, national_id)
+
+    head = await _row(document_id)
+    assert head["status"] == DocumentStatus.INACTIVE.value
+    assert head["updated_by"] == actor
+    assert head["updated_at"] > delete_at
+    assert head["actor_note"] == "deleted on purpose"
+    assert registry.calls == {"reactivate": [[document_id]], "deactivate": [[document_id]]}
+    assert await Document.find({"document_id": document_id}).count() == 1
 
 
 def _rejecting(monkeypatch, registry, verb, *, only: str | None = None):
@@ -345,12 +407,14 @@ async def test_a_failed_revival_gives_back_a_concurrent_head_its_retry_retired(
     up front is in ``prior``. When a concurrent writer stores an active
     version in the slot first, the duplicate-key retry retires that row; if
     the retried insert then fails, the repair must give that row back, with
-    its own stamps, rather than leave the document with no active version."""
+    its own stamps, rather than leave the document with no active version.
+
+    And the Registry half: the document came back, so the revival the Registry
+    recorded is true and the undo must leave the entry alone — retiring it
+    would leave an active document with a retired entry."""
     from unittest.mock import patch
 
     from bson import ObjectId
-    from pymongo.errors import AutoReconnect
-
 
     document_id = await _deleted(client, auth_headers, registry, "720000041")
     coll = Document.get_motor_collection()
@@ -375,3 +439,4 @@ async def test_a_failed_revival_gives_back_a_concurrent_head_its_retry_retired(
     active = [r for r in rows if r["status"] == DocumentStatus.ACTIVE.value]
     assert len(active) == 1, [(r["version"], r["status"]) for r in rows]
     assert active[0]["updated_by"] == "concurrent-writer"
+    assert registry.calls == {"reactivate": [[document_id]], "deactivate": []}
