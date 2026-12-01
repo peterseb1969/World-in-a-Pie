@@ -135,7 +135,7 @@ async def test_an_item_the_registry_refused_is_an_answer_not_an_outage(httpx_moc
     class a caller would retry."""
     from wip_auth.registry_client import RegistryError, RegistryUnavailableError
 
-    for code in ("invalid_request", "already_exists", "not_found", "forbidden"):
+    for code in ("invalid_request", "already_exists", "not_found", "concurrency_conflict"):
         _answer(httpx_mock, {"index": 0, "status": "error", "error_code": code, "error": "no"})
         client = RegistryClientBase(base_url=BASE, api_key="k")
         with pytest.raises(RegistryError) as failed:

@@ -89,7 +89,8 @@ def test_a_row_codes_the_registry_own_failure_not_a_refusal_of_the_item():
         {"status": "error", "error_code": "invalid_entity_type"},
         {"status": "error", "error_code": "already_exists"},
         {"status": "error", "error_code": "not_found"},
-        {"status": "error", "error_code": "forbidden"},
+        {"status": "error", "error_code": "ambiguous"},
+        {"status": "error", "error_code": "concurrency_conflict"},
         {"status": "error", "error_code": "synonym_conflict"},
     ):
         assert not registry_row_is_outage(row), row

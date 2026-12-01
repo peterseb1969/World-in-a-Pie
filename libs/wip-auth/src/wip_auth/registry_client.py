@@ -145,12 +145,13 @@ class RegistryUnavailableError(DependencyUnavailableError):
 
 # What an error row can be coded with when the Registry understood the
 # request and settled this item: its key is taken, nothing matches it, the
-# caller may not have it. A definite answer about the item. Anything else it
-# reports with ``status: "error"`` is the Registry's own work failing — the
-# insert of a new entry, a step an earlier item stopped — and says nothing
-# about the item.
+# value names several entries, a stamp the caller carried is stale. A
+# definite answer about the item, which a retry would meet again. Anything
+# else the Registry reports with ``status: "error"`` is its own work failing
+# — the insert of a new entry, a step an earlier item stopped — and says
+# nothing about the item.
 _ITEM_ANSWER_CODES = frozenset({
-    "already_exists", "not_found", "forbidden", "name_collision", "synonym_conflict",
+    "already_exists", "ambiguous", "concurrency_conflict", "not_found", "synonym_conflict",
 })
 
 
@@ -637,7 +638,7 @@ class RegistryClientBase:
         if response.status_code != 200:
             raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
         namespaces: dict[str, str] = {}
-        failed: list[tuple[str, str]] = []
+        failed: list[tuple[str, str, dict[str, Any]]] = []
         for r in response.json().get("results", []):
             if r.get("status") == "error":
                 failed.append(_failed_lookup_item(r, entry_ids))
