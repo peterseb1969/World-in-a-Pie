@@ -422,7 +422,9 @@ section: action-required
   an entity view's is its version tables' summed instead of scanning the view;
   other views are not counted. An uncounted relation has `row_count: null`
   and a `row_count_note`.
-- **Schema:** integer fields are `BIGINT` (document-store accepts any int);
+- **Schema:** integer fields are `BIGINT` (MongoDB's ceiling — a whole
+  number outside 64 bits is refused at validation, on the JSON API and on
+  import, so nothing wider reaches a version table);
   existing int4 integer columns are widened on every version table at their
   next sync, unless a view outside the registered reporting views depends on
   them (the log then warns `… stay int4: …`; drop or register that view and
@@ -496,9 +498,13 @@ section: action-required
     is not given;
   - each search query and the wait for a reader connection are bounded
     (30 s).
-- **`/health/integrity` is `incomplete`** (new status, and
-  `services_incomplete`) when a service could not run some checks or its scan
-  was cut short by the limit. It read `healthy`.
+- **`/health/integrity` is `incomplete`** (new status) when a service could
+  not run some checks or its scan was cut short by the limit. It read
+  `healthy`. Which of the two it was is now visible: a service that answered
+  and could not run every check is listed in `services_incomplete`, one whose
+  scan the request's limit cut short in `services_truncated` (everything in
+  the window was checked, the rest was not scanned). The overall `status` is
+  `incomplete` either way.
 - **Metrics:** `/metrics/consumer` answers 503 when the consumer cannot be
   read (it answered 200 `null`). `ConsumerInfo.delivered_messages` is the
   consumer's delivered count (it was a stream position), `last_delivered` is
@@ -618,9 +624,10 @@ section: action-required
   tool cannot check. The repo root comes from `WIP_REPO_ROOT` or the repo
   wip-deploy runs from, not the app checkout you run it in.
 - **`export-ca`** refuses a wip-caddy that does not mount this install's
-  Caddyfile (another install on the host), bounds every podman call at
-  30 s, and prints trust commands with the absolute path, the macOS login
-  keychain's real path and a `.crt` name `update-ca-certificates` picks up.
+  Caddyfile (another install on the host), bounds every container-runtime
+  call at 30 s (podman, else docker, as the apply path chooses), and prints
+  trust commands with the absolute path, the macOS login keychain's real path
+  and a `.crt` name `update-ca-certificates` picks up.
 
 ### wip-auth: every permission is the Registry's answer to the request at hand
 
@@ -1674,7 +1681,7 @@ and document-store now follow it too, through one shared rule in wip-auth.
 ### Activation stays in its namespace; a template reference whose namespace cannot be learned is refused
 
 - **Cascading activation stays in its namespace.** `POST /api/template-store/templates/{id}/activate` used to activate every draft its template referenced, in any namespace. A key with write on one namespace could activate another namespace's draft by referencing that draft's id from a draft of its own. Only drafts of the namespace being activated are now activated together. A reference to a draft elsewhere is checked like any other reference, and refused because the template it names is not active.
-- **Unplaceable references are refused.** The inbound reference gate and the outbound isolation check let a referenced id through when the Registry could not say which namespace it belongs to; that is any entry that is not active. Both now refuse it (`reference_violation`, rule `unresolved_reference`). The drafts being activated together are placed from the activation set itself.
+- **Unplaceable references are refused.** The inbound reference gate and the outbound isolation check let a referenced id through when the Registry could not say which namespace it belongs to. The Registry places an id only through an active entry, so what reached that skip was an entry soft-deleted or removed at the Registry, or an id several entries hold — not a retired term or file, whose entry stays active and is placed. Both now refuse it (`reference_violation`, rule `unresolved_reference`). The drafts being activated together are placed from the activation set itself.
 
 ### Template cascade reaches only the parent's own children, as the caller may change them, and writes each child whole
 
@@ -2026,7 +2033,7 @@ to `REPORT` could be attached to any template's document. Now:
   to**, not the latest, so a retired old version is reported for the
   documents that use it.
 
-### Backups leave out inactive template versions nothing needs; a merge does not refuse over a template's status; `@wip/client` 0.94.0
+### Backups leave out inactive template versions nothing needs; a merge does not refuse over a retirement, but a draft still refuses; `@wip/client` 0.94.0
 
 **Backup** (`POST /api/document-store/backup/namespaces/{namespace}/backup`,
 the Console, MCP `start_backup`) used to carry every template version. It
@@ -2047,11 +2054,16 @@ it. A version is still carried when:
 many versions it left out. The retired `include_inactive` flag still answers
 400.
 
-**Merge** no longer refuses a template over its status alone. An archive
-version that is inactive where the target's is active (or the reverse), with
-the same schema, is the same definition. The target keeps its own status,
-and the difference is reported among the fields where the target's value
-won. A schema difference still refuses.
+**Merge** no longer refuses a template or a terminology over a retirement. An
+archive version that is inactive where the target's is active (or the reverse),
+with the same schema, is the same definition: retiring says nothing about what
+a definition accepts, and the target keeps its own standing, since
+deactivating it is an operator's decision. The difference is reported among
+the fields where the target's value won. A schema difference still refuses —
+and so does a draft on either side. A draft is not a retirement: it marks a
+definition that was never activated, never reference-validated and not usable
+by documents, so against an active definition on the other side it is a real
+difference, and the pair is refused.
 
 Neither change makes a merge of two archives with drifted **versioned**
 bootstrap templates work on its own: `migrate` leaves each document's
@@ -2401,8 +2413,13 @@ ambiguous. They no longer can:
   The ranges hold whatever the algorithm: an in-range field of another
   algorithm (`pad` on uuid7) is accepted and has no effect, an out-of-range
   one is refused.
-- **`/entries/reactivate`** is documented as what it is: it reclaims synonyms
-  and does not change the entry's status.
+- **`/entries/reactivate`** is synonym-level, like `/deactivate`: the entry's
+  own status is untouched (a retired entity's entry stays active throughout).
+  Each inactive synonym is claimed again where its key is free, and the status
+  is `reactivated` when any was reclaimed and `unchanged` when none was — so a
+  repeated call answers `unchanged`. A synonym another entity took meanwhile
+  stays inactive and is named with its holder, with "the other synonyms were
+  reclaimed without it" added only when some were.
 - **Versions:** registry, def-store, template-store and document-store serve
   one version, their `__version__`, at `/`, in build metadata and in OpenAPI
   (registry 0.4.0, the three stores 0.2.0). `/` used to report a different
@@ -2502,7 +2519,13 @@ boolean column failed every row, and an XLSX date cell (read as
   its code, instead of a bare 500.
 - **A cell its field's type cannot read fails its row**, reported in
   `errors` with the field and column (`age (column 'age'): 'thirty' is not an
-  integer`), like any validation failure; the other rows import.
+  integer`), like any validation failure; the other rows import. The two
+  numerals that did not behave like that now do: a whole number outside
+  64 bits, which the integer and number validators refuse (`maximum` /
+  `minimum`) on the JSON API as on import — it used to pass validation and
+  fail at storage after the Registry had allocated the document's id — and a
+  cell of more than 4300 digits, which Python refuses to convert and used to
+  end the whole import with a bare 500.
 - **`/import/preview`** builds only the five rows it shows and counts the
   rest, instead of holding the whole file as rows.
 
@@ -2992,13 +3015,24 @@ do not line up with the target's.
 - **Documents are re-pinned** to the target version their version mapped
   onto. A document with any version row that maps nowhere is not merged and
   is listed on the job (`result.namespaces.<ns>.template_alignment
-  .unplaceable_documents`); reshape those with `wip-archive migrate`,
-  re-export and merge again.
+  .unplaceable_documents`). What places them is a version of the TARGET that
+  can take the archive's documents: post the target's template again with the
+  archive's field definitions, dry-run until `unplaceable_count` is 0, merge
+  with `align_templates`, then deactivate that version — the recipe in
+  `docs/design/restore-modes-merge-and-new-namespace.md`. Running
+  `wip-archive migrate` on the source first is what does not work for a
+  `versioned: true` template: each document keeps its superseded row pinned
+  to the old version, so the export carries that older shape too and it must
+  be placed as well.
 - **Archive versions no document pins** (the source's retired history) are
   reported as history, never compared or added.
-- **Refused** for a template both sides share (a merge from the same install,
-  where versions already line up), and for a template whose identity fields,
-  usage or `versioned` differ (a different template, not a version of it).
+- **A template both sides hold that one install minted** (its `template_id`
+  equals the target's template of the same value) is matched by
+  `(value, version)` like without the option: its versions are coordinates on
+  the same entity and already line up, so an archive mixing such a template
+  with another install's is aligned template by template. **Refused** is a
+  template whose identity fields, usage or `versioned` differ (a different
+  template, not a version of it).
 - **Surfaces:** both restore routes (`align_templates` form field and request
   field), the MCP `start_restore` tool, `@wip/client` 0.85.0
   (`startRestore(…, { align_templates })`), and
@@ -3234,13 +3268,16 @@ unknown `<label>.<hostname>`, whether anyone attached an app or not.
   carry app origins.** `aa.localhost` and `localhost` are different sites, so
   the browser didn't send WIP's `SameSite=Lax` login cookie from the app's
   renewal frame: every renewal read as a logout and the app reloaded every
-  five minutes. The deployer now refuses `subdomain` for such a hostname
-  (`install --app-origins subdomain`, `redeploy --app-origins subdomain`),
-  and a new install with one defaults to `path`. An install already saved
-  that way still loads and warns on every verb: switch back with
-  `wip-deploy redeploy --name <install> --app-origins path`, or re-install
-  with a dotted hostname. For app origins locally use `--hostname
-  wip.localhost`.
+  five minutes. Apps are served on origins of their own, so a hostname that
+  cannot carry them is refused, not warned about. An install that serves apps
+  (one with an app enabled, or running the app edge) fails spec validation
+  with such a hostname: `install` refuses it, and the verbs of a saved
+  install read its spec first and refuse there, naming the hostname and why.
+  There is no other mode to fall back to — `install` and `redeploy` take no
+  `--app-origins`, and loading an install saved before this change drops
+  `network.app_origins` from its spec (deployer-state version 3). The remedy
+  is the hostname: re-install with `--hostname wip.localhost`, since every
+  `*.localhost` resolves to this machine. The dev target defaults to it.
 - **`wip_session` is `Secure`** whenever WIP's public URL is https (every
   install the deployer renders). Before, browsers stored it without the
   flag.
@@ -3320,12 +3357,12 @@ server log.
 - **`wip-archive` 0.25.0:** `ArchiveWriter.discard_blob(file_id)` drops a blob
   written earlier.
 
-### Apps on origins of their own: `network.app_origins`, the new default; `@wip/react` 0.26.0
+### Apps on origins of their own: each app at the root of `https://<label>.<hostname>/`; `@wip/react` 0.26.0
 
 Served under `/apps/<name>` on WIP's origin, every app received the visitor's
 session cookie, and an app's JavaScript could call any other app as the
-visitor. With `network.app_origins: subdomain` each app is served at
-`https://<label>.<hostname>[:port]/apps/<label>/` with a session of its own:
+visitor. Each app is now served at `https://<label>.<hostname>[:port]/`, at
+the root of its own origin, with a session of its own:
 
 - **The gateway hands each app origin its own session.** `/auth/app-login` on
   WIP's origin mints a one-time code (30 s, single use, bound to the app);
@@ -3334,10 +3371,10 @@ visitor. With `network.app_origins: subdomain` each app is served at
   `APP_SESSION_MAX_AGE`). `/auth/verify` on an app origin accepts only that
   app's session, so an app's server cannot replay a visitor's session at
   another app. Logging in once still covers every app; Dex is unchanged.
-- **wip-caddy** serves each deployer app on its own site, attached apps on a
+- **wip-caddy** serves each deployer app on its own site and attached apps on a
   catch-all site handed to the app edge (certificates on demand, only for
-  names the edge confirms), and answers `/apps/<label>/…` on WIP's origin
-  with 301 to the app's origin.
+  names the edge confirms). WIP's own origin serves nothing under `/apps/`:
+  those URLs answer 404, with no redirect.
 - **`@wip/react` 0.26.0:** `WipProvider` renews the app session in the
   background (`useAppSessionRenewal`), so a long-open app's `fetch` calls keep
   working; a page reload signs in again when the WIP login has ended.
@@ -3347,16 +3384,18 @@ visitor. With `network.app_origins: subdomain` each app is served at
   self-signed `wip-tls` without it is refused with the remedy (delete it and
   apply again); with `tls external`, the operator's certificate must cover
   `*.<hostname>`.
-- **Defaults:** new installs use `subdomain` on every target. An existing
-  install keeps its mode: switch with `wip-deploy redeploy --name <install>
-  --app-origins subdomain`.
-- **Action required for `subdomain`:**
+- **App origins are the only mode:** there is no `network.app_origins` setting
+  and no `--app-origins` flag to switch between modes; an install saved while
+  the setting existed moves to app origins on its next apply.
+- **Action required:**
   - `*.<hostname>` must resolve to the install (nothing to do for
-    `localhost`);
-  - apps must keep every browser request under their base path (the app
-    contract's rule) and should move to `@wip/react` 0.26.0;
+    `localhost`), and the hostname must be dotted — `localhost` alone or an
+    IP address is refused;
+  - apps are built and mounted at `/` (the app contract's rule) and should
+    move to `@wip/react` 0.26.0;
   - non-browser clients of app URLs (a CLI posting to an app's `server-api`)
-    must use the app's origin: a `POST` does not follow the 301.
+    must use the app's origin: WIP's origin has no `/apps/<label>/` path to
+    redirect from.
 - `tls letsencrypt` with attached apps (on-demand certificates from a public
   CA) has not been tried yet.
 
@@ -3384,7 +3423,7 @@ visitor. With `network.app_origins: subdomain` each app is served at
 - **Attachment upstream hosts follow the app edge's rule.** The Registry
   accepted any host and the edge refused all but letters, digits, dots and
   hyphens, so an upstream like `http://my_app:3000` read `served: true`
-  while `/apps/<name>` answered 404. An empty or over-long label
+  while the app's own origin answered nothing. An empty or over-long label
   (`a..b.example`) made the whole bulk write fail with 500 after earlier
   items were written. Now the host must be an IP literal or RFC 1123 DNS
   name, at both ends; a refused one fails its own item (`validation_failed`,
@@ -5977,21 +6016,22 @@ written only when `.githooks/post-commit` is absent, and runs only when
 `core.hooksPath` is `.githooks` — a clone with its own hooks path gets no
 entries until it calls `.claude/scripts/log-commit.py` from its own hook.
 
-### Query-preset production images build for their base path and pass the healthcheck
+### Query-preset production images pass the healthcheck
 
-The `--preset query` production `Dockerfile` declared no `VITE_BASE_PATH`
-ARG, so the `--build-arg VITE_BASE_PATH=/apps/<slug>/` its CI workflow
-passes never reached `vite build`: the SPA built with base `/` and a
-deployed app's assets 404. Its `node:22-slim` runtime also had neither
-`curl` nor `wget`, so the deployer's HTTP healthcheck probe exited 127 and
-the app reported permanently unhealthy. The scaffold's `Dockerfile` now
-declares the ARG and installs `wget` in the runtime stage.
+The `--preset query` production `Dockerfile`'s `node:22-slim` runtime had
+neither `curl` nor `wget`, so the deployer's HTTP healthcheck probe exited
+127 and the app reported permanently unhealthy while it served fine. The
+scaffold's `Dockerfile` installs `wget` in the runtime stage.
 
 **Action:** the scaffold creates this file only for a new app, and a
-refresh does not rewrite it. In an existing query-preset app, add
-`ARG VITE_BASE_PATH=/` plus `ENV VITE_BASE_PATH=${VITE_BASE_PATH}` before
-`npm run build`, and install `wget` (or `curl`) in the runtime stage — or
-copy both from `scripts/scaffold-query/Dockerfile`.
+refresh does not rewrite it. In an existing query-preset app, install
+`wget` (or `curl`) in the runtime stage, or copy it from
+`scripts/scaffold-query/Dockerfile`.
+
+The base-path half of this entry no longer applies: an app is served at the
+root of its own origin, so it builds and mounts at `/` and takes no base
+path — the scaffold's `Dockerfile` declares no `VITE_BASE_PATH` and its CI
+passes none.
 
 ### App guidance matches the platform again
 
@@ -6738,7 +6778,7 @@ A manifest route can now declare `allowed_groups`:
 
 ```yaml
 routes:
-  - {path: /apps/rc, auth_required: true, allowed_groups: [wip-admins]}
+  - {path: /, auth_required: true, allowed_groups: [wip-admins]}
 ```
 
 The deployer renders the list into that route's verify URL (Caddy
