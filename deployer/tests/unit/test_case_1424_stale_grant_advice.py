@@ -3,7 +3,9 @@
 Provenance: CASE-1424 (D11). `add-app --privileged` has no negation and only
 ever widens the grant, so re-adding an app cannot take it back; the refusal for
 a grant the app's manifest no longer asks for therefore has to name the
-remove-and-re-add itself, spelled as the operator has to type it.
+remove-and-re-add itself, spelled as the operator has to type it — and say what
+that sequence takes with it, since removing the app drops the whole reference
+this install's own configuration for the app sits on.
 """
 
 from __future__ import annotations
@@ -104,6 +106,35 @@ def test_the_re_add_is_named_without_the_flag() -> None:
     the app ungranted — and the refusal says why the sequence is needed."""
     assert "--privileged" not in _named_commands()[-1]
     assert "only grants" in _stale_grant_message()
+
+
+# ── what the named sequence takes with it ────────────────────────────────────
+
+
+def test_the_refusal_says_the_app_key_is_replaced() -> None:
+    """`remove-app` takes `app-<name>` out of the key file and deletes it from
+    the store, so the Registry revokes the old value and the re-add mints a new
+    one. An operator told only to remove and re-add would not expect the app's
+    credential to change."""
+    assert "key is replaced" in _stale_grant_message()
+
+
+def test_the_refusal_names_the_install_only_configuration_that_goes() -> None:
+    """`namespaces` and `namespace_access` live on the AppRef the removal drops,
+    with the image-tag override and the dev source binding, and `add-app` puts
+    back a bare reference: the advice has to say these are named again."""
+    message = _stale_grant_message()
+    for what in ("app-namespace", "--tag", "dev source"):
+        assert what in message, f"{what} goes with the removal; the advice names it"
+    assert "named again" in message
+
+
+def test_the_collateral_is_named_by_calls_that_exist() -> None:
+    """The verb and the flag the collateral is named by exist, so re-applying is
+    something the operator can type."""
+    group: Any = get_command(typer_app)
+    assert "app-namespace" in group.commands
+    assert "--tag" in _options(_verb("add-app"))
 
 
 # ── why a sequence, and not a flag ───────────────────────────────────────────
