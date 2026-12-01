@@ -684,8 +684,9 @@ class RestoreRequester(NamedTuple):
       the Registry validates itself); ``{}`` when auth is off. Held in
       memory for the run, never written to the job record. None when the
       requester's credential cannot be passed on (a login a gateway
-      forwarded, whose request carries the gateway's key): such a restore
-      cannot create or configure a namespace.
+      forwarded: the gateway hands on identity headers and no key, and the
+      request arrived under the app's own key, which is not the requester's
+      to lend): such a restore cannot create or configure a namespace.
     - ``platform_admin``: whether the requester is in the platform admin
       groups — the restore then applies the archive's namespace settings.
     - ``actor``: who the requester is, sent with the upsert as a note. The
