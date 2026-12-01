@@ -1647,9 +1647,9 @@ class TemplateService:
         return old.model_dump(exclude=exclude) == new.model_dump(exclude=exclude)
 
     @staticmethod
-    async def _one_sync_strategy(template: Template) -> None:
+    async def _one_sync_strategy(template: Template) -> int:
         """Give every version of the template the sync_strategy ``template``
-        (just written) has.
+        (just written) has; return how many of the other versions that took.
 
         The strategy is one value per template, not per version: reporting-
         sync keeps one live row per document across the version tables, and
@@ -1662,15 +1662,60 @@ class TemplateService:
         default = ReportingConfig().sync_strategy
         others = {"template_id": template.template_id, "version": {"$ne": template.version}}
         collection = Template.get_motor_collection()
-        await collection.update_many(
+        aligned = await collection.update_many(
             {**others, "reporting": {"$ne": None}, "reporting.sync_strategy": {"$ne": strategy}},
             {"$set": {"reporting.sync_strategy": strategy}},
         )
+        changed = aligned.modified_count
         if strategy != default:
-            await collection.update_many(
+            given = await collection.update_many(
                 {**others, "reporting": None},
                 {"$set": {"reporting": ReportingConfig(sync_strategy=strategy).model_dump()}},
             )
+            changed += given.modified_count
+        return changed
+
+    @staticmethod
+    async def _propagate_sync_strategy(
+        template: Template, *, report_aligned: bool = False,
+    ) -> list[str]:
+        """``_one_sync_strategy`` as a best-effort step, returning what the
+        caller of the write must know.
+
+        The spread runs after the write that set the strategy has landed, so a
+        failure here cannot unsay that write: the answer stays the write's own —
+        changed, with its event published — and carries this warning instead of
+        failing. The versions can then disagree until a write sets the strategy
+        again, which is what the warning names; the spread is idempotent, so any
+        write naming the strategy closes the gap.
+
+        ``report_aligned`` adds a note when the spread did change versions: on a
+        request that asked for nothing (a repeat of the stored config), the
+        aligned siblings are the only thing that happened, and the answer says
+        so.
+        """
+        try:
+            aligned = await TemplateService._one_sync_strategy(template)
+        except Exception as exc:  # the write above landed; this spread did not
+            logger.exception(
+                "sync_strategy propagation failed for %s v%s",
+                template.template_id,
+                template.version,
+            )
+            strategy = (template.reporting or ReportingConfig()).sync_strategy
+            return [
+                f"sync_strategy {strategy!r} is set on version {template.version} of "
+                f"'{template.value}' but could not be propagated to its other versions "
+                f"({type(exc).__name__}: {exc}): they may still disagree. A later write "
+                "that sets the strategy propagates it again."
+            ]
+        if report_aligned and aligned:
+            strategy = (template.reporting or ReportingConfig()).sync_strategy
+            return [
+                f"sync_strategy {strategy!r} was applied to {aligned} other version(s) "
+                f"of '{template.value}'; the versions of a template carry one strategy."
+            ]
+        return []
 
     @staticmethod
     async def _parent_change(
@@ -1920,6 +1965,14 @@ class TemplateService:
 
         # Check if anything has actually changed
         if not await TemplateService._template_has_changed(original, request):
+            # A request that names the strategy still gets it enforced for the
+            # whole template: the spread is idempotent, and this is the repair
+            # for versions an earlier failed spread left disagreeing. The answer
+            # says what it aligned, since the request itself changed nothing.
+            warnings = (
+                await TemplateService._propagate_sync_strategy(original, report_aligned=True)
+                if request.reporting is not None else []
+            )
             # No changes - return current template info
             return TemplateUpdateResponse(
                 template_id=original.template_id,
@@ -1927,7 +1980,8 @@ class TemplateService:
                 version=original.version,
                 is_new_version=False,
                 changed=False,
-                previous_version=None
+                previous_version=None,
+                warnings=warnings,
             )
 
         # Reporting config is operational metadata, not document schema.
@@ -1945,7 +1999,7 @@ class TemplateService:
             original.updated_at = datetime.now(UTC)
             original.updated_by = actor
             await original.save()
-            await TemplateService._one_sync_strategy(original)
+            warnings = await TemplateService._propagate_sync_strategy(original)
             await publish_template_event(
                 EventType.TEMPLATE_UPDATED,
                 TemplateService._template_to_event_payload(original),
@@ -1959,6 +2013,7 @@ class TemplateService:
                 is_new_version=False,
                 changed=True,
                 previous_version=None,
+                warnings=warnings,
             )
 
         # The template's name IS its identity — a rename is a fork (a new
@@ -2174,7 +2229,7 @@ class TemplateService:
             original.template_id, change=revives, retired=False, actor=actor,
         ) as lifecycle_warnings:
             await new_template.insert()
-        await TemplateService._one_sync_strategy(new_template)
+        strategy_warnings = await TemplateService._propagate_sync_strategy(new_template)
 
         # Publish template updated event — skip for drafts, as create does
         if new_template.status != "draft":
@@ -2191,7 +2246,7 @@ class TemplateService:
             is_new_version=True,
             changed=True,
             previous_version=original.version,
-            warnings=lifecycle_warnings,
+            warnings=[*lifecycle_warnings, *strategy_warnings],
         )
 
     @staticmethod
@@ -3137,6 +3192,7 @@ class TemplateService:
                         version=existing.version,
                         is_new_version=False if changed else None,
                         details=diff,
+                        warnings=update_resp.warnings if update_resp else [],
                     ))
             except ValueError as e:
                 results.append(BulkResultItem(
