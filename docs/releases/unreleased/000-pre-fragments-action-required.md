@@ -2402,8 +2402,14 @@ ambiguous. They no longer can:
   The ranges hold whatever the algorithm: an in-range field of another
   algorithm (`pad` on uuid7) is accepted and has no effect, an out-of-range
   one is refused.
-- **`/entries/reactivate`** is documented as what it is: it reclaims synonyms
-  and does not change the entry's status.
+- **`/entries/reactivate`** is synonym-level, like `/deactivate`: the entry's
+  own status is untouched (a retired entity's entry stays active throughout).
+  It reports `reactivated` only when a synonym was claimed again, and
+  `unchanged` when nothing was — so a repeated call answers `unchanged`, with
+  the same warning while another entry keeps a key. A synonym another entity
+  took meanwhile stays inactive and is named with its holder; the phrase
+  "the other synonyms were reclaimed without it" is added only when some
+  were.
 - **Versions:** registry, def-store, template-store and document-store serve
   one version, their `__version__`, at `/`, in build metadata and in OpenAPI
   (registry 0.4.0, the three stores 0.2.0). `/` used to report a different
