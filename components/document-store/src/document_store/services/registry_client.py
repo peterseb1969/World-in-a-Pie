@@ -464,7 +464,9 @@ class RegistryClient(RegistryClientBase):
         )
         if failure is not None:
             message = f"{failure.reason} (document {document_id})"
-            raise RegistryUnreachableError(message) if failure.outage else RegistryError(message)
+            if failure.outage:
+                raise RegistryUnreachableError(message)
+            raise RegistryError(message)
 
     async def register_auto_synonyms_per_item(
         self,
