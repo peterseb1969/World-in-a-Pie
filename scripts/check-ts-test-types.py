@@ -13,9 +13,10 @@ field the client's own types declare under another name: an upload read as
 incoming-references lookup read as ``references`` where the response type has
 ``entity``.
 
-Lifting the exclusion in one step is not possible: the two libs carry 64 real
-errors, all of them fixes to test code, and CI cannot go red for a week while
-they are worked through. So this check lands the gate with a committed
+Lifting the exclusion in one step is not possible. The two libs carried 64
+errors: 21 went with a ``@types/node`` dev dependency (the tests that read the
+sources and READMEs through ``node:`` modules), and the other 43 are fixes to
+test code, which CI cannot stay red for while they are worked through. So this check lands the gate with a committed
 baseline, in the same shape as ``check-complexity-ratchet.py`` — which caps
 existing complexity and refuses new complexity rather than demanding a clean
 slate. Per-file counts, not per-lib totals: a per-lib total lets one fix
@@ -104,8 +105,11 @@ class LibResult:
 
 def discover_libs(root: Path) -> list[str]:
     """Libs whose tests must be type-checked: a package.json and ts files
-    under ``tests/``. A lib without tests (wip-proxy) has nothing to gate;
-    the day it grows a test, this picks it up and demands the wiring too."""
+    under ``tests/``, the directory a lib's own tsconfig excludes. A lib with
+    no ``tests/`` (wip-proxy keeps its tests beside the sources in ``src/``,
+    which its tsconfig includes, so ``npm run typecheck`` already checks them)
+    has nothing for this gate; the day it grows a ``tests/``, this picks it up
+    and demands the wiring too."""
     libs_dir = root / "libs"
     names = []
     for lib in sorted(libs_dir.iterdir()) if libs_dir.is_dir() else []:
@@ -280,8 +284,9 @@ def check_one(name: str, baseline: dict[str, Counted], root: Path) -> LibResult:
         return lib
     on_disk = on_disk_test_files(lib_dir)
     if not on_disk:
-        # Naming a lib that has no tests is not a failure: the CI matrix runs
-        # this over every lib, and wip-proxy has none yet.
+        # Naming a lib with no tests/ is not a failure: the CI matrix runs
+        # this over every lib, and wip-proxy's tests live in src/, which its
+        # own tsconfig (and so `npm run typecheck`) already covers.
         lib.skipped = True
         return lib
     lib.blocked.extend(config_problems(lib_dir))
@@ -333,7 +338,7 @@ def report(results: list[LibResult]) -> int:
             print(problem)
     for lib in results:
         if lib.skipped:
-            print(f"{lib.name}: no tests to type-check")
+            print(f"{lib.name}: no tests/ directory, nothing for this gate")
         else:
             print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
     if any(lib.problems for lib in results):

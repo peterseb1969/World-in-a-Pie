@@ -280,7 +280,7 @@ def test_a_lib_without_tests_is_skipped_not_failed(tmp_path, fake_lib):
 
 
 def test_a_named_leg_does_not_call_its_siblings_stale():
-    """wip-proxy is named by the matrix leg that has no tests, and the two
+    """wip-proxy is named by the matrix leg that has no tests/, and the two
     libs it does not check are in the baseline: naming one lib must not make
     the run report the other two as vanished."""
     assert ck.stale_entries(json.loads(BASELINE.read_text()), ck.discover_libs(REPO)) == []
@@ -307,7 +307,11 @@ def test_committed_baseline_holds_the_known_backlog():
     baseline = json.loads(BASELINE.read_text())
     assert set(baseline) == set(ck.discover_libs(REPO))
     totals = {lib: sum(n for codes in files.values() for n in codes.values()) for lib, files in baseline.items()}
-    assert totals == {"wip-client": 41, "wip-react": 23}
+    # A ceiling, not the exact count: the baseline only shrinks as the backlog
+    # is fixed, and a total above what the gate landed with means someone
+    # rewrote it to admit new errors.
+    landed = {"wip-client": 28, "wip-react": 15}
+    assert all(totals[lib] <= landed[lib] for lib in totals), totals
     for lib, files in baseline.items():
         for path, codes in files.items():
             assert path.startswith("tests/"), f"{lib}: {path} is not a test file"
