@@ -1,5 +1,5 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-docs/wip-deployable-app-contract.md sha256:a00820fcfbaa290f reviewed:dda7e850
+docs/wip-deployable-app-contract.md sha256:4b7dd12f2b329785 reviewed:92c5088b
 deployer/src/wip_deploy/spec/app.py sha256:bc5db4b05ddda681 reviewed:9f761e23
 -->
 # WIP ship card — making the app deployable
@@ -30,7 +30,7 @@ Before features: healthy under `wip-deploy` on the first try, SPA at its origin'
 - [ ] `spec.env.required`: `WIP_BASE_URL` `{from_component: router}`; `PORT`, `NODE_ENV` (`production`) as `{literal: ...}`; no `APP_BASE_PATH` / `VITE_BASE_PATH` (refused). No `WIP_API_KEY`: own key, scoped by `spec.namespaces` + `spec.namespace_access`.
 - [ ] Uses MCP: optional `MCP_URL` `{literal: "http://wip-router:8080/mcp"}`.
 - [ ] Outside-service key: OPTIONAL var, `{from_secret: <name>, supplied_by: operator}`; operator places `~/.wip-deploy/<install>/secrets/<name>`. No other owner's secret name, never `api-key` (admins: `privileged_key` + `--privileged-app`).
-- [ ] `spec.routes`: `{path: /, auth_required: true}`; restrict users with `allowed_groups: [...]` on the route, not in-app `ALLOWED_GROUPS`.
+- [ ] `spec.routes`: `{path: /, auth_required: true}`; `allowed_groups` gates who opens the app; write routes check `X-WIP-Groups` (none = deny).
 - [ ] `spec.healthcheck.endpoint: /api/health`, answerable without WIP reachable; `liveness_endpoint` (k8s) if it checks a dependency.
 - [ ] NATS only via `spec.nats_client.roles`, raw subjects rejected. `event-subscriber`, `replay-subscriber`, Mongo `read-all`: `privileged_key` only.
 - [ ] `metadata.name`, `spec.image`, `app_metadata` (`label` names the origin): copy an existing `apps/*/wip-app.yaml`.
