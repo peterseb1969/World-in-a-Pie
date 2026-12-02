@@ -6832,7 +6832,12 @@ class DirectRestoreEngine:
                 f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
                 "Merging them would import references that resolve to nothing. "
                 "Include the missing entities in the archive, or merge the "
-                "namespace that holds them first."
+                "namespace that holds them first. One of them may be an edge "
+                "document that drop_unresolved_edges left out because its "
+                "endpoint is not on this install, though it is in the archive "
+                "(referents.dropped_edges on the job lists each): then merge "
+                "without the documents that reference it, or bring its "
+                "endpoint onto this install first."
             )
 
     def _enforce_merge_gates(
