@@ -130,9 +130,12 @@ class TemplateBulkResultItem(BulkResultItemBase):
     warnings: list[str] = Field(
         default_factory=list,
         description=(
-            "What the write did not do, without refusing it: a template revived "
-            "without a synonym another entity took meanwhile, as the Registry "
-            "reports it."
+            "What the write did not do, or did beyond what the request asked, "
+            "without refusing it: a template revived without a synonym another "
+            "entity took meanwhile, as the Registry reports it; a sync_strategy "
+            "that did not reach every version of the template, leaving the "
+            "versions free to disagree; the strategy applied to the template's "
+            "other versions on an item whose own request changed nothing."
         ),
     )
 
