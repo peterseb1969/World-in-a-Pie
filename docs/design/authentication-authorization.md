@@ -15,22 +15,24 @@ This was the single most important gap: the door. The edge now answers "who are 
 | Layer | Status | Notes |
 |-------|--------|-------|
 | Service auth (API keys) | **Implemented** | Every backend HTTP service validates `X-API-Key`; reporting-sync and ingest-gateway joined in Phase 2b. Still open on deployed installs: the MCP server's network transport (CASE-857) and NATS (CASE-852) |
-| Console auth (OIDC) | Working | Client-side via `oidc-client-ts` + Dex, sends JWT to WIP services |
+| Caller auth with its own JWT | Working | A caller that ran its own Dex login can send that JWT and is authenticated as the user (`jwt` / `gateway_oidc`). No app in the constellation does this — react-console is gateway-managed and calls the services with the install's privileged key |
 | App auth | **Phase 1 done** | App-side OIDC via `openid-client` + `express-session`, opt-in via `OIDC_ISSUER` |
 | Namespace permissions | Designed, not enforced | `namespace-authorization.md` — grants exist, `check_namespace_permission()` exists, routes don't call it |
 | User management | Static Dex config | No self-service, no dynamic user creation |
-| Per-user audit trail | **Not built for app traffic** | A request through an app carries the app's key, so `created_by`/`updated_by` read `apikey:app-<name>`. `TrustedHeaderProvider` does set `identity_string` to the user's email, but only for a caller that holds a privileged key itself and asserts an identity, or presents its own JWT — the Console, not an app |
+| Per-user audit trail | **Not built for app traffic** | A request through an app carries the app's key, so `created_by`/`updated_by` read `apikey:app-<name>`. `TrustedHeaderProvider` does set `identity_string` to the user's email, but only for a caller that holds a privileged key itself and asserts an identity, or presents its own JWT — an app's own key is neither |
 | Constellation / multi-app isolation | Not designed | Apps share one user pool, one Dex |
 
 ### How authentication works today
 
 ```
-Console user  ──oidc-client-ts──►  Dex  ──JWT──►  WIP Services     ✅ user identity
+Own-JWT caller  ──Dex login──►  Dex  ──Bearer JWT──►  WIP Services   ✅ user identity
 App user      ──browser──►  edge (gateway verifies the login) ──►  App  ──►  @wip/proxy  ──app's API key──►  WIP Services  ⚠️ app identity
 Script/CLI    ──API key──────────────────────────────────►  WIP Services  ✅ service identity
 ```
 
 The middle line says who reaches a service for traffic that came through an app: the app, under its own key. The edge learns the user, and stops there — it hands the app `X-WIP-User` and `X-WIP-Groups`, and `@wip/proxy` sends WIP the app's key and nothing that identifies a person.
+
+The first line names a mechanism, not a shipped caller: nothing in the constellation carries a user JWT to the services. The console that does ship, react-console, is gateway-managed like any Shape A app and reaches the services with a key — the install's privileged key, since it declares `privileged_key: true`.
 
 **Key finding (2026-03-31):** The original design assumed Caddy had a `caddy-security` OIDC plugin. It does not. The Console handles OIDC entirely client-side (`oidc-client-ts` in Vue, talks to Dex directly, sends Bearer JWT to WIP). Caddy is stock `caddy:2-alpine` — a plain reverse proxy with no auth plugins. Phase 1 was redesigned to use app-side OIDC instead.
 
@@ -49,7 +51,9 @@ app, and tells the app who they are.
   Client-sent identity headers are dropped in every mode; the `forwardIdentity` option
   that once copied them was removed in 0.9.0.
 - The app's key is `admin` on every namespace the app owns, plus whatever its
-  `namespace_access` declares.
+  `namespace_access` declares. An app declaring `privileged_key: true` holds the install's
+  master key instead — unrestricted on every namespace, and recorded as `apikey:legacy`
+  (`wip-deployable-app-contract.md`, "Your app runs with a key of its own").
 
 So everything that key may do in those namespaces — writes and deletes included — is
 available to every user the app lets in. Only the app's own checks narrow it further.
@@ -623,8 +627,8 @@ Findings outside Phase 2b that the rollout surfaced:
 
 | Traffic | `created_by` / `changed_by` records |
 |---------|-------------------------------------|
-| Console user (own Dex JWT), a privileged key asserting `X-WIP-User`, a script's key | the email, or `apikey:<name>` for the script |
-| Anything through an app, gateway-protected routes included | `apikey:app-<name>` |
+| A caller presenting its own Dex JWT (`jwt` / `gateway_oidc`), a privileged key asserting `X-WIP-User`, a script's key | the email, or `apikey:<name>` for the script |
+| Anything through an app, gateway-protected routes included | `apikey:app-<name>`, or `apikey:legacy` for an app declaring `privileged_key: true` (it runs on the install's master key) |
 
 **Prerequisite:** the caller presenting a user credential to the service.
 
@@ -649,7 +653,7 @@ service** — which app traffic does not provide:
 | All services use `get_identity_string()` for `created_by`/`updated_by` | **Verified** — document-store, template-store, def-store all consistent |
 | NATS events carry user identity in `changed_by` | **Verified** — all 3 service NATS clients pass `changed_by=actor` |
 | reporting-sync preserves identity in PostgreSQL | **Verified** — transformer extracts `created_by`/`updated_by`, worker maps `changed_by` |
-| Console shows actual user in audit columns | **Already works** — `VersionHistory.vue` displays `created_by` as-is; with gateway_oidc this shows email |
+| A console showing the actual user in an audit column | **Historical (2026-04-01)** — that check ran against the Vue console's `VersionHistory.vue`, which displayed `created_by` as-is, so a caller with a user credential showed an email. That console was later removed: no `VersionHistory.vue` exists in this repo, and no shipped console is covered by this row |
 
 ### Audit in Events
 
