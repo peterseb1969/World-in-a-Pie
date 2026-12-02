@@ -3,7 +3,7 @@ section: fixes
 cases: [1420]
 ---
 
-### A force rebuild no longer mistakes an unreachable Template Store for "no active version"
+### A batch sync no longer mistakes an unreachable Template Store for "no active version"
 
 A batch sync that asks Template Store for a template's latest **active**
 version (asked whenever the version it holds is inactive) answered "none" in
@@ -21,3 +21,13 @@ dropped. The same holds when the latest active version exists but its resolved
 re-read (for a template that extends another) cannot be read. An honest answer
 of "no active version" is unchanged: the eager table-ensure and, for a force
 run with no documents, the drop are still skipped with that note.
+
+This is not only the force path. The lookup runs for **every** job of a
+template whose newest version is deactivated — a normal state, and the
+instance-wide listing that starts those jobs is deliberately status-free — so
+such a job now fails while Template Store cannot answer, where before it
+completed and synced its documents without creating its table up front.
+
+**Action:** none required to upgrade. A batch sync job that fails this way
+failed on an outage, not on the template: re-run it once Template Store
+answers.
