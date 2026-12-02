@@ -23,11 +23,13 @@ session (`SESSION_MAX_AGE`, 24 hours by default), and the 15-minute app-session 
 re-reads that snapshot instead of consulting Dex, so a group granted or revoked in Dex
 bites at the user's next login, or at session expiry.
 
-**Action:** if your app assumed the platform limited what its users could do, it did not.
-Check `X-WIP-Groups` yourself on every route that writes, and treat a request that arrives
-with no identity — which is what a route declared `auth_required: false` gives you — as no
-permission, not as an empty group list. To keep the person on a record, store `X-WIP-User`
-in a field of your own template. Attribution of app traffic to a user, and rules applied per
-record inside WIP, are not built: whether they become platform features is open, and
-`docs/design/authentication-authorization.md` ("Who authorizes an app user") records the
-reasoning and what reopening it would take.
+**Action:** if your app assumed the platform limited what its users could do, it did
+not. Check `X-WIP-Groups` yourself on every route that writes with your app's own key,
+and treat a request that arrives with no identity — which is what a route declared
+`auth_required: false` gives you — as no permission, not as an empty group list. A route
+that writes with the *caller's* key is the exception: there the caller's key and its
+grants are the permission, and the platform checks them. To keep the person on a record,
+store `X-WIP-User` in a field of your own template. Attribution of app traffic to a
+user, and rules applied per record inside WIP, are not built: whether they become
+platform features is open, and `docs/design/authentication-authorization.md` ("Who
+authorizes an app user") records the reasoning and what reopening it would take.
