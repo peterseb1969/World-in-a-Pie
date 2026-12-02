@@ -14,8 +14,9 @@ event, and a failure there was reported as the write's own: the item came back
 change.
 
 The spread is now best-effort. The write keeps its answer — `updated`, with its
-event published — and the failed spread is a warning on the item naming the
-template, the version that holds the strategy and the store error behind it.
+event published unless the template is a draft — and the failed spread is a
+warning on the item naming the template, the version that holds the strategy and
+the store error behind it.
 What the failure leaves behind is the disagreement itself: versions of one
 template can then run different strategies until the strategy is set again, and
 nothing else repairs them. Any later write naming `reporting` does, on either
@@ -26,4 +27,6 @@ and says what it aligned
 (`sync_strategy 'latest_only' was applied to 1 other version(s) of 'X'`). The
 versions it aligned are announced like any other write: their change stamp moves
 and one `TEMPLATE_UPDATED` is published, so reporting picks the strategy up
-instead of going on with the cached one.
+instead of going on with the cached one. All of this is the active template's: a
+draft announces nothing on any of these paths, and becomes known to consumers
+when it is activated.
