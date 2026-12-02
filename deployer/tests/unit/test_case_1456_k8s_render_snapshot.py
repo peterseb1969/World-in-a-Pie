@@ -34,6 +34,10 @@ def test_a_directory_named_yaml_is_not_snapshotted(tmp_path: Path) -> None:
 
     snapshot = _snapshot_k8s_render(tmp_path, tree)
 
-    assert snapshot[Path("configmaps.yaml")][0] == b"kind: ConfigMap\nmetadata: {name: old}\n"
-    assert snapshot[Path("services/registry.yaml")][0].startswith(b"kind: Deployment\n")
+    held_configmaps = snapshot[Path("configmaps.yaml")]
+    held_registry = snapshot[Path("services/registry.yaml")]
+    assert held_configmaps is not None
+    assert held_configmaps[0] == b"kind: ConfigMap\nmetadata: {name: old}\n"
+    assert held_registry is not None
+    assert held_registry[0].startswith(b"kind: Deployment\n")
     assert Path("monitoring.yaml") not in snapshot
