@@ -640,7 +640,7 @@ Where an endpoint has a value-based fallback, resolution is **best-effort** abou
 - Existing code using canonical UUIDs continues to work unchanged
 - Invalid synonyms are caught by downstream validation (e.g., "template not found"), not by the resolve layer
 
-It is never best-effort about an **outage**. If the Registry does not answer (unreachable, timed out, or an error status) while an identifier is being resolved, nothing is answered as "not found", nothing is passed on unresolved, and nothing is cached. Registry down means WIP down. How the refusal reads depends on when the dependency was asked, not where the identifier sits. A request's own identifiers are resolved, and the caller's permissions checked, before any item is written: those in the path or query, and each item's identity id (`template_id`, `document_id`, `id`), which every store resolves for the whole batch in one pre-pass. An outage there fails the whole request with **503** and `error_code: "registry_unavailable"`, and nothing is written. Work done for one item *while it is written* refuses only that item, inside the 200, and the items before it stand: Registry work (recording its entry or synonyms, a referrer read check, a reference gate's isolation lookup) answers `error_code: "registry_error"`, and a peer store that did not answer — def-store for a term value, template-store for a nested, referenced or inherited template — answers `dependency_unavailable` with `details.dependency`. Both stores add `details.rule: "registry_unavailable"` where they can tell an outage from a refusal, so a dependency that went silent is never read as the caller's own request being rejected, and a dependency that stops answering part-way is remembered for the rest of the batch, so the items after it are refused with the same outage instead of each paying another timeout. That is what makes **a 503 mean nothing was written** on every bulk write: once a batch has written anything, it answers 200 and says per item what did not happen. An identifier in the path or query that names several entities is **409** with its candidates (`detail.candidates`, `detail.total`); one inside an item of a bulk write refuses that item as `ambiguous_reference`, naming the candidates. Pick one by canonical ID or a qualified value.
+It is never best-effort about an **outage**. If the Registry does not answer (unreachable, timed out, or an error status) while an identifier is being resolved, nothing is answered as "not found", nothing is passed on unresolved, and nothing is cached. Registry down means WIP down. How the refusal reads depends on when the dependency was asked, not where the identifier sits. A request's own identifiers are resolved, and the caller's permissions checked, before any item is written: those in the path or query, and each item's identity id (`template_id`, `document_id`, `id`), which every store resolves for the whole batch in one pre-pass. An outage there fails the whole request with **503** and `error_code: "registry_unavailable"`, and nothing is written. Work done for one item *while it is written* refuses only that item, inside the 200, and the items before it stand: Registry work (recording its entry or synonyms, a referrer read check, a reference gate's isolation lookup) answers `error_code: "registry_error"`, and a peer store that did not answer while an item was written — def-store for a term value, template-store for a nested, referenced or inherited template — is refused as `dependency_unavailable` with `details.dependency` naming the peer that went silent. That code is Document-Store's, since Document-Store is the store that asks those peers; Template-Store emits no such code, and names the dependency that failed as its own: a Registry that did not answer is `registry_error` on the item, and a def-store that did not answer is the `unverifiable` finding that keeps a definition from validating or activating. Both stores add `details.rule: "registry_unavailable"` where they can tell an outage from a refusal, so a dependency that went silent is never read as the caller's own request being rejected, and a dependency that stops answering part-way is remembered for the rest of the batch, so the items after it are refused with the same outage instead of each paying another timeout. That is what makes **a 503 mean nothing was written** on every bulk write: once a batch has written anything, it answers 200 and says per item what did not happen. An identifier in the path or query that names several entities is **409** with its candidates (`detail.candidates`, `detail.total`); one inside an item of a bulk write refuses that item as `ambiguous_reference`, naming the candidates. Pick one by canonical ID or a qualified value.
 
 ### Auto-Synonyms
 
@@ -699,9 +699,12 @@ retries GETs on 502/503/504, and a scan that answered must not be re-run.
 **One status domain.** A scan's own verdict is `healthy`, `warning`, `error` or
 `incomplete`. `incomplete` says: what I looked at is as reported, and some of
 what I should have looked at I could not. A caller-supplied limit is a different
-kind of short and is said separately (`summary.truncated` on a store,
-`services_truncated` on the aggregate): everything inside the window was
-checked, the rest was never scanned.
+kind of short and is said separately: Template-Store's scan carries
+`summary.truncated`, and the aggregate names the service in
+`services_truncated`. Document-Store has no such field — the aggregate works the
+limit out for it, from `summary.documents_checked` falling short of
+`summary.total_documents`. Either way: everything inside the window was checked,
+the rest was never scanned.
 
 | Surface | the verdict | what went unchecked |
 |---|---|---|
@@ -713,17 +716,21 @@ checked, the rest was never scanned.
 `check_term_refs=false` (on a scan, or on a namespace validation job),
 `check_identity=false` (on a validation job) and a `limit` are what the caller
 asked for: they never make the verdict `incomplete`. `incomplete` fires only for
-a dependency that did not answer, and `truncated` only for a limit that left rows
-unscanned — so a reader holding one answer can tell *not asked* from *not
-scanned* from *could not look*, which is the distinction that decides whether a
-clean-looking result is trustworthy.
+a check that got no settled answer — a dependency that did not answer, or a
+reference that came back ambiguous, which Template-Store also records as skipped
+because which referent was meant is not something its scan can settle — and
+`truncated` only for a limit that left rows unscanned, so a reader holding one
+answer can tell *not asked* from *not scanned* from *could not look*, which is
+the distinction that decides whether a clean-looking result is trustworthy.
 
 **And the answer says what was not asked.** The distinction needs something in the
 response to carry it, so a scan echoes the checks its request disabled:
 `summary.checks_disabled` on a Document-Store scan, and on a namespace validation
 job's record (`result.summary.checks_disabled`), naming them by the same `<check>`
 vocabulary `checks_not_run` uses (`term_reference`, `identity_hash`).
-Reporting-Sync's aggregate mirrors what its stores report in `checks_disabled`.
+Reporting-Sync's aggregate mirrors what its stores report in `checks_disabled` —
+and a store that predates the field reports nothing, so an empty list there says
+no store named a disabled check, not that this run scanned everything.
 `healthy` with `checks_disabled: ["term_reference"]` therefore reads: nothing was
 found among what this run looked at, and term references were not among it — which
 is not the same statement a full scan makes with the same verdict. It is a record
