@@ -3695,12 +3695,14 @@ class TemplateService:
                 # Def-Store answered the service key, which sees every
                 # namespace: candidates the inbound gate refuses are not the
                 # writer's to see, and none left reads as a terminology that
-                # does not exist.
+                # does not exist. Nothing listed is judged the same way — with
+                # no candidates to check, def-store's own message, written for
+                # the service key, cannot be shown to the writer.
                 visible = [
                     c for c in e.candidates
                     if not await gate.refuses(c.get("namespace"), c.get("entry_id"))
                 ]
-                if e.candidates and not visible:
+                if not visible:
                     _error(field, "invalid_reference", f"Terminology '{ref}' not found or inactive")
                 elif len(visible) == len(e.candidates):
                     _error(field, "ambiguous_reference", str(e))

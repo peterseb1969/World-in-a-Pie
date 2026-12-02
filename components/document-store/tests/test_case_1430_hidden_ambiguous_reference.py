@@ -102,15 +102,15 @@ CANDIDATES = [
 ]
 
 
-def _def_store(candidates: list[dict]):  # type: ignore[no-untyped-def]
+def _def_store(candidates: list[dict], *, structured: bool = True):  # type: ignore[no-untyped-def]
     def answer(request: httpx.Request) -> httpx.Response:
         if "NOPE" in request.url.path:
             return httpx.Response(404, json={"detail": "Terminology not found"})
         message = "terminology identifier is ambiguous: " + ", ".join(c["entry_id"] for c in candidates)
-        return httpx.Response(409, json={"detail": {
-            "error": "ambiguous", "error_code": "ambiguous_reference",
-            "message": message, "candidates": candidates,
-        }})
+        detail: dict = {"error": "ambiguous", "error_code": "ambiguous_reference", "message": message}
+        if structured:
+            detail["candidates"] = candidates
+        return httpx.Response(409, json={"detail": detail})
     return answer
 
 
@@ -118,11 +118,13 @@ async def _hidden_refused(namespace: str | None, entity_id: str | None) -> bool:
     return namespace == "hidden"
 
 
-async def _resolve_terminology(value: str, candidates: list[dict]) -> ValidationResult:
+async def _resolve_terminology(
+    value: str, candidates: list[dict], *, structured: bool = True,
+) -> ValidationResult:
     client = DefStoreClient(base_url="http://def-store", api_key="k")
     result = ValidationResult()
     with patch("document_store.services.def_store_client.get_def_store_transport",
-               return_value=httpx.MockTransport(_def_store(candidates))), \
+               return_value=httpx.MockTransport(_def_store(candidates, structured=structured))), \
          patch.object(vs, "get_def_store_client", return_value=client), \
          patch.object(vs, "gate_refuses", side_effect=_hidden_refused):
         await ValidationService()._resolve_terminology_reference(value, result, "vocab", namespace="appns")
@@ -177,3 +179,64 @@ async def test_a_target_template_ambiguity_names_only_visible_candidates() -> No
     with pytest.raises(AmbiguousIdentifierError) as raised:
         await _allowed(CANDIDATES)
     assert [c["entry_id"] for c in raised.value.candidates] == ["T-SEEN"]
+
+
+# A 409 that lists no candidates cannot be narrowed: every count check passes
+# trivially on two empty lists, and what is left is def-store's own message,
+# written for the service key that sees every namespace. It reads as a miss.
+
+
+@pytest.mark.asyncio
+async def test_an_ambiguity_that_lists_no_candidates_reads_as_missing() -> None:
+    hidden = await _resolve_terminology("hidden:SHADE", CANDIDATES[:2], structured=False)
+    unknown = await _resolve_terminology("hidden:NOPE", CANDIDATES[:2], structured=False)
+    assert [e["code"] for e in hidden.errors] == ["invalid_terminology_reference"], hidden.errors
+    assert json.dumps(hidden.errors).replace("SHADE", "<V>") == json.dumps(unknown.errors).replace("NOPE", "<V>")
+    assert "T-HIDDEN" not in json.dumps(hidden.errors)
+
+
+# ── business keys: the matches are the candidates, gated like any other ──
+
+MATCHES = [("DOC-HIDDEN", "MOLECULE"), ("DOC-SEEN", "EXPERIMENT")]
+IDENTITIES = {"MOLECULE": ["molecule_id"], "EXPERIMENT": ["experiment_id"]}
+
+
+def _gate_dropping(*dropped: str):  # type: ignore[no-untyped-def]
+    async def gate(candidates: list[dict], id_key: str, namespace: str | None = None) -> list[dict]:
+        return [c for c in candidates if c.get(id_key) not in dropped]
+    return gate
+
+
+async def _business_key(dropped: tuple[str, ...]) -> tuple:  # type: ignore[no-untyped-def]
+    with patch.object(ValidationService, "_match_business_key",
+                     AsyncMock(return_value=(IDENTITIES, MATCHES))), \
+         patch.object(vs, "_gate_candidates", _gate_dropping(*dropped)):
+        return await ValidationService()._resolve_business_key_reference(
+            {"molecule_id": "MOL-1"}, ["wip:MOLECULE", "wip:EXPERIMENT"], "appns", None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_business_key_names_only_the_matches_the_writer_may_reference() -> None:
+    doc, error = await _business_key(("DOC-HIDDEN",))
+    assert doc is None, "a lone survivor is never picked for the writer"
+    assert error["code"] == "ambiguous_reference"
+    assert [c["document_id"] for c in error["details"]["candidates"]] == ["DOC-SEEN"]
+    assert "DOC-HIDDEN" not in json.dumps(error)
+    assert "several" not in error["message"], "the answer counts nothing it will not show"
+
+
+@pytest.mark.asyncio
+async def test_a_business_key_whose_matches_are_all_refused_reads_as_matching_nothing() -> None:
+    assert await _business_key(("DOC-HIDDEN", "DOC-SEEN")) == (None, None)
+
+
+def test_an_ambiguity_narrowed_to_one_candidate_claims_no_more_than_it_lists() -> None:
+    result = ValidationResult()
+    vs._report_ambiguous_document(
+        result, "wip:MOLECULE", "ref", ["wip:MOLECULE"],
+        [{"document_id": "DOC-SEEN", "template_value": "MOLECULE"}],
+    )
+    [error] = result.errors
+    assert error["code"] == "ambiguous_reference"
+    assert "several" not in error["message"], error["message"]
