@@ -253,6 +253,7 @@ export interface BatchSyncRequest {
   template_value?: string
   force?: boolean
   page_size?: number
+  namespace?: string
 }
 
 export interface BatchSyncJob {
@@ -336,6 +337,9 @@ export interface CsvExportQuery {
   params?: unknown[]
   timeout_seconds?: number
   filename?: string
+  /** Run with this namespace's schema first on the search path, so unqualified
+   * table names resolve there (as in `runQuery`). */
+  namespace?: string
 }
 
 // ── Integrity & References ──
@@ -536,6 +540,10 @@ export interface SearchResponse {
   results: Record<string, SearchTypeResults>
   /** Sum of per-type totals across all visited types. */
   total: number
+  /** Echo of the requested `template` when it matched no reporting table: "this
+   * type is not a thing here", which an empty result alone cannot tell apart
+   * from "this type has nothing". */
+  unmatched_template?: string | null
 }
 
 export interface ActivityItem {
@@ -597,6 +605,8 @@ export interface EntityDetails {
   valid_refs: number
   broken_refs: number
   inactive_refs: number
+  /** The namespace the entity lives in. */
+  namespace?: string | null
 }
 
 export interface EntityReferencesResponse {

@@ -190,6 +190,9 @@ export interface NamespaceIntegritySummary {
    * status `incomplete` — but the run covered less than a full scan.
    */
   checks_disabled: string[]
+  /** Document ids held in more than one namespace, one per id. A document id is
+   * unique install-wide, so any is corruption. */
+  duplicate_document_ids?: number
 }
 
 /**
