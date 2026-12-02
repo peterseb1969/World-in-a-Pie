@@ -502,8 +502,10 @@ async def _drop_batches(batch_ids: list[str]) -> None:
 
 def _lock_fields(journal: DeletionJournal) -> dict[str, Any]:
     """What a deletion writes as it takes the lock: the status, its time, and
-    the journal that owns it. The stamp is what every later step, undo and
-    resume reads to tell its own lock from a namespace holding the name."""
+    the journal that owns it. The stamp is what the three checks that act on
+    the lock read back — each step's guard against a namespace created again,
+    the undo's unlock, and resume's live-name check — to tell this deletion's
+    own lock from one another deletion holds on the name."""
     return {
         "status": "locked",
         "updated_at": datetime.now(UTC),
@@ -1174,10 +1176,11 @@ class NamespaceDeletionService:
 
         # Lock the namespace, in one conditional update: two deletions that
         # both read it unlocked cannot both take the lock. The lock names the
-        # journal that owns it, so every later step, undo and refusal reads who
-        # holds the name instead of inferring it from the namespace id. Nothing
-        # written means another deletion locked it (409) or has already removed
-        # it (404): a namespace that is gone is not answered as in progress.
+        # journal that owns it, so each later step, the undo and the resume read
+        # who holds the lock instead of inferring it from the namespace id.
+        # Nothing written means another deletion locked it (409) or has already
+        # removed it (404): a namespace that is gone is not answered as in
+        # progress.
         prior_status = ns.status
         if not await set_unless_locked(ns, _lock_fields(journal)):
             await _discard_lost_lock(prefix, journal)
