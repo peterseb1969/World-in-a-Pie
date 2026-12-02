@@ -363,6 +363,9 @@ async def test_the_startup_grant_loop_does_not_wait_out_a_long_held_lock(pg_pool
         async with pg_pool.acquire() as conn:
             await conn.execute(f'CREATE SCHEMA "{later}" AUTHORIZATION "{spec.owner}"')
             await conn.execute(f'REVOKE USAGE ON SCHEMA "{later}" FROM "{spec.reader}"')
+            # The fixture granted USAGE on NS; taking it back first is what makes
+            # the skip observable as "not granted" rather than "grants unchanged".
+            await conn.execute(f'REVOKE USAGE ON SCHEMA "{NS}" FROM "{spec.reader}"')
         trx = holder.transaction()
         await trx.start()
         await holder.execute("SELECT pg_advisory_xact_lock(hashtext($1))", f"wip-ns:{NS}")
@@ -371,6 +374,7 @@ async def test_the_startup_grant_loop_does_not_wait_out_a_long_held_lock(pg_pool
             report = await asyncio.wait_for(provision_roles(conn, spec), 10)
 
         assert report.schemas_skipped == [NS]
+        assert not await _usage(pg_pool, spec.reader)
         async with pg_pool.acquire() as conn:
             assert await conn.fetchval("SELECT has_schema_privilege($1, $2, 'USAGE')", spec.reader, later)
         await trx.rollback()
