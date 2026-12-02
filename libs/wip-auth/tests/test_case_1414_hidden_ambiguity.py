@@ -9,8 +9,11 @@ door helper now drops the candidates the caller cannot read and answers an
 ambiguity left with none as the miss.
 
 Also pins SubmittedIds: a bulk error result names the ids as submitted.
+And that a bulk door logs the miss an all-hidden ambiguity leaves behind: an
+unlogged miss is invisible to an operator tracing an under-registered value.
 """
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -135,6 +138,38 @@ async def test_the_bulk_doors_keep_a_visible_ambiguity(httpx_mock):
     _answer(httpx_mock, "open", "open")
     items = [{"template_id": "COLOR"}]
     assert list(await resolve_bulk_ids(items, "template_id", "template", "open", bypass_cache=True)) == [0]
+
+
+@pytest.mark.asyncio
+async def test_the_bulk_string_door_logs_the_miss_an_hidden_ambiguity_leaves(httpx_mock, caplog):
+    _answer(httpx_mock, "hidden", "hidden")
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert await resolve_bulk_ids(
+            [{"template_id": "COLOR"}], "template_id", "template", "hidden", bypass_cache=True,
+        ) == {}
+    assert "COLOR" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_bulk_field_door_logs_the_miss_an_hidden_ambiguity_leaves(httpx_mock, caplog):
+    _answer(httpx_mock, "hidden", "hidden")
+    items = [SimpleNamespace(source_term_id="red", source_terminology="hidden:COLORS")]
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert await resolve_bulk_ids(
+            items, "source_term_id", "term", "hidden",
+            terminology_field="source_terminology", bypass_cache=True,
+        ) == {}
+    assert "red" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_ambiguity_the_caller_can_read_is_not_logged_as_a_miss(httpx_mock, caplog):
+    _answer(httpx_mock, "open", "open")
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert list(await resolve_bulk_ids(
+            [{"template_id": "COLOR"}], "template_id", "template", "open", bypass_cache=True,
+        )) == [0]
+    assert "COLOR" not in caplog.text
 
 
 def test_every_error_result_names_the_ids_as_submitted():

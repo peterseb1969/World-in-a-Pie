@@ -135,7 +135,11 @@ item updates or deletes, a term relation's source or target) names it by a
 key several entities carry is answered error_code ambiguous_reference, and
 the request still answers 200. details.candidates lists the bearers (at most
 10); details.total and details.truncated say when there are more. Address it
-by canonical ID or a qualified value. The identifier is resolved in the
+by canonical ID or a qualified value. Those candidates are only the bearers
+your key can read: a value whose every bearer sits in a namespace you cannot
+read is not ambiguous to you — it is passed through unresolved and the door
+answers it as naming nothing, like a value no entity bears. The identifier is
+resolved in the
 item's namespace: with none known (no namespace given, a key not scoped to
 one) it is passed through as sent and a value reads as not_found. A term
 name inside a document's data follows the term rule instead (wip://data-model):

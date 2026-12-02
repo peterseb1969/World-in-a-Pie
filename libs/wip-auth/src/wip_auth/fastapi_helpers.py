@@ -202,9 +202,14 @@ async def resolve_or_404(
         Canonical entity ID.
 
     Raises:
-        HTTPException(404): When the identifier cannot be resolved.
-        HTTPException(409): When the identifier names several entities;
-            the detail carries the candidates.
+        HTTPException(404): When the identifier cannot be resolved, or when it
+            names several entities and the caller can read none of their
+            namespaces: an ambiguity among entities the caller may not see
+            answers as the miss it must read as, because naming its candidates
+            would confirm they exist.
+        HTTPException(409): When the identifier names several entities and the
+            caller can read at least one of them; the detail carries those
+            candidates.
         RegistryUnavailableError: When the Registry does not answer —
             setup_auth's handler answers 503.
         HTTPException(422): When ``strict`` and the identifier is a non-UUID
@@ -511,7 +516,11 @@ async def resolve_bulk_ids(
     picked, and is returned: the items it was found on, by their position in
     ``items``. The door holds those items out of its write and answers each
     as ambiguous, naming the candidates (``AmbiguousItems``); passed on, the
-    store would report the value as not found.
+    store would report the value as not found. Candidates in a namespace the
+    caller cannot read are dropped from that list, and an ambiguity left with
+    none is not returned at all: the item is passed on unresolved and logged,
+    the miss it must read as, since naming those candidates would confirm the
+    entities exist.
 
     Args:
         items: List of request items (Pydantic models or dicts).
@@ -617,7 +626,9 @@ async def _resolve_string_door(
     """resolve_bulk_ids' string door: one batched, deduped resolve per
     namespace. Non-strict — a miss leaves the item's id untouched (the
     downstream service reports it per item in the BulkResponse), fallback
-    door included. Returns the ambiguous items by index."""
+    door included. Returns the ambiguous items by index; an ambiguity among
+    entities the caller cannot read is not one of them, but a miss, logged as
+    such."""
     ids_by_ns: dict[str, list[str]] = {}
     for _index, _item, raw_id, item_ns in string_door:
         ids_by_ns.setdefault(item_ns, []).append(raw_id)
@@ -645,6 +656,13 @@ async def _resolve_string_door(
                 visible_by_key[key] = await _visible_ambiguity(error)
             if (visible := visible_by_key[key]) is not None:
                 ambiguous[index] = visible
+            elif key not in warned:
+                warned.add(key)
+                logger.warning(
+                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
+                    "it is hidden from the caller, so it passes through as a miss",
+                    entity_type, raw_id, item_ns,
+                )
         elif (item_ns, raw_id) not in warned:
             warned.add((item_ns, raw_id))
             logger.warning(
@@ -663,7 +681,8 @@ async def _resolve_field_door(
     """resolve_bulk_ids' field door: per item — the structured tuple door
     has no batch Registry endpoint yet. If a profile ever shows it hot on a
     bulk path, batching it is a Registry endpoint addition, not a loop
-    change. Returns the ambiguous items by index."""
+    change. Returns the ambiguous items by index, an ambiguity among entities
+    the caller cannot read excluded and logged as the miss it is."""
     ambiguous: dict[int, AmbiguousEntityError] = {}
     for index, item, raw_id, item_ns, item_terminology in field_door:
         try:
@@ -678,6 +697,12 @@ async def _resolve_field_door(
             # the miss it must read as.
             if (visible := await _visible_ambiguity(error)) is not None:
                 ambiguous[index] = visible
+            else:
+                logger.warning(
+                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
+                    "it is hidden from the caller, so it passes through as a miss",
+                    entity_type, raw_id, item_ns,
+                )
         except EntityNotFoundError:
             logger.warning(
                 "Could not resolve %s '%s' in namespace '%s' — passing through",
