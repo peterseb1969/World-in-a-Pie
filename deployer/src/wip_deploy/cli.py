@@ -2669,7 +2669,7 @@ def _apply_and_persist_mutation(
     re-run of the verb could not remove the container; only a full
     `redeploy` or `install` did.
     """
-    _validate_or_exit(deployment, components, apps_list)
+    _validate_or_exit(deployment, components, apps_list, install_dir=target_dir)
     _refuse_sourceless_dev_apps(deployment)
 
     _select_cluster_or_exit(deployment, mutating=True)
@@ -7294,21 +7294,40 @@ def _warn_unmatched_tag_overrides(
 
 
 def _validate_or_exit(
-    deployment: Deployment, components: list[Component], apps_list: list[App]
+    deployment: Deployment,
+    components: list[Component],
+    apps_list: list[App],
+    install_dir: Path | None = None,
 ) -> None:
+    """Print the validation report and stop on it.
+
+    `install_dir` is the directory the failing verb was pointed at. A refusal
+    that spells its fixes with `--name <install>` would have those commands
+    resolve to `~/.wip-deploy/<install>/`, which is not this install when it
+    lives elsewhere — so the same line says what to pass instead.
+    """
     report = validate_all(deployment, components, apps_list)
-    if not report.ok:
+    if report.ok:
+        return
+    typer.echo(
+        typer.style(
+            f"✗ Validation failed ({len(report.errors)} error(s)):",
+            fg=typer.colors.RED,
+            bold=True,
+        ),
+        err=True,
+    )
+    for err in report.errors:
+        typer.echo(f"  - {err}", err=True)
+    name = deployment.metadata.name
+    if install_dir is not None and install_dir != _default_install_dir(name):
         typer.echo(
-            typer.style(
-                f"✗ Validation failed ({len(report.errors)} error(s)):",
-                fg=typer.colors.RED,
-                bold=True,
-            ),
+            f"  this install lives at {install_dir}, not where its name points: "
+            f"where a command above says `--name {name}`, pass "
+            f"`--install-dir {install_dir}`.",
             err=True,
         )
-        for err in report.errors:
-            typer.echo(f"  - {err}", err=True)
-        raise typer.Exit(1)
+    raise typer.Exit(1)
 
 
 def _run_preflight_or_exit(deployment: Deployment, install_dir: Path) -> None:
