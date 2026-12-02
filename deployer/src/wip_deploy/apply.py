@@ -71,15 +71,17 @@ class ApplyError(Exception):
     """Anything that went wrong during apply.
 
     `mutated` is True when the failure happened AFTER the apply started
-    changing the running deployment (compose up / kubectl apply began) —
-    from that point on, the previously persisted deployer-state no longer
-    describes reality, and callers must persist the new spec even though
-    the apply failed (CASE-455: a health-timeout after a full container
-    recreate left state saying `compose` while the running stack was
-    `dev`; every state-reading verb then reasoned from fiction).
+    changing the running deployment — from that point on, the previously
+    persisted deployer-state no longer describes reality, and callers must
+    persist the new spec even though the apply failed (CASE-455: a
+    health-timeout after a full container recreate left state saying
+    `compose` while the running stack was `dev`; every state-reading verb
+    then reasoned from fiction).
     Pre-mutation failures (render errors, missing binaries, build
     failures) keep `mutated=False` — there the old state is still the
     truthful last-known-good.
+    Neither half of the line is a position any more: each apply step decides
+    its own failures by evidence, as the two paragraphs below describe.
 
     On compose, a failure raised by `compose up` itself is decided by evidence
     rather than by position (CASE-1228 item 5b): the install's containers are
@@ -89,6 +91,15 @@ class ApplyError(Exception):
     health timeout) changes the install in ways container identity cannot see and
     keeps the blanket stamp, as does every case where the runtime could not be
     asked; the flag is True there.
+
+    On k8s, a failure raised by the `kubectl apply` step itself is decided the
+    same way, by evidence — kubectl's own output (CASE-1413): the step counts
+    as a change only when that output names an object created, configured,
+    pruned or server-side applied. A step refused before landing anything (a
+    manifest over quota, one holding an immutable field, one an admission
+    webhook rejects) leaves the cluster as the previous spec describes it, and
+    the old state stays truthful. Everything past the apply step — a rollout
+    that never completed, a post-install hook — keeps the blanket stamp.
     """
 
     def __init__(self, message: str, *, mutated: bool = False):
@@ -1726,14 +1737,19 @@ def apply_k8s(
     apply's prune, so verbs that remove resources must pass None — volume
     claims excepted, since no apply deletes one.
 
-    The install dir follows the spec the CLI keeps. A failure that left the
-    cluster where it was (``ApplyError.mutated`` False: the TLS pre-flight,
-    or an apply step kubectl reports changed nothing), an interrupt or an
+    The install dir follows the spec the CLI keeps. A failure the deployer
+    counts as no change (``ApplyError.mutated`` False: the TLS pre-flight,
+    or an apply step kubectl reports landed no object), an interrupt or an
     unexpected exception keeps the previous spec, so the previous render is
     put back: the dir is what an operator inspects and may apply by hand
     (`kubectl apply -R -f <install dir>`), and must not hold what the spec
     refused. A failure that moved the cluster keeps the new render, which
     matches the spec the CLI then persists.
+
+    Counted as no change is not the same as the cluster being untouched: the
+    TLS pre-flight can create the namespace and the TLS Secret and still raise
+    with the flag unset. What the flag decides is which spec the CLI keeps,
+    and with it which render the install dir ends up holding.
     """
     if not shutil.which("kubectl"):
         raise ApplyError("kubectl not on PATH")
@@ -1802,10 +1818,11 @@ def _apply_k8s(
         )
 
     # A failure of the apply step itself is judged by what kubectl reports it
-    # changed (see _KubectlApplies): an unreachable API server or a refused
-    # object changes nothing, and the CLI must keep the previous spec then.
-    # Everything after the apply step is post-mutation (CASE-455); it is
-    # stamped so the CLI persists the applied spec.
+    # changed (see _KubectlApplies): a refused object — over quota, holding an
+    # immutable field, rejected by an admission webhook — changes nothing, and
+    # the CLI must keep the previous spec then. Everything after the apply step
+    # is post-mutation (CASE-455); it is stamped so the CLI persists the
+    # applied spec.
     if services_scope is not None:
         _kubectl_apply_scoped(install_dir, ns, services_scope)
     else:

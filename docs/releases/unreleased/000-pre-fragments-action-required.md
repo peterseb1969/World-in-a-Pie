@@ -108,9 +108,9 @@ section: action-required
   containers (name + id, since a recreate keeps the name and moves the id) are
   compared with how they stood before the wipe — moved → the new spec is
   persisted as CASE-455 requires, identical → the previous state stays as the
-  truthful last-known-good, runtime unaskable → persisted, as before. k8s
-  applies are unchanged: `kubectl apply` lands objects as it walks them, so a
-  mid-apply failure genuinely is a change.
+  truthful last-known-good, runtime unaskable → persisted, as before. k8s kept
+  the positional rule until CASE-1413 judged its apply step by kubectl's output:
+  a step whose output names no landed object is no change there either.
 - **A cluster that could not be asked is no longer read as a cluster with no
   Secret.** The kubectl failure check accepted the bare words `not found`, which
   client-side errors also print — a kubeconfig whose exec credential plugin is
