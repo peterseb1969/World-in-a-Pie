@@ -293,7 +293,8 @@ def _render_compose_yaml(
     if volumes:
         top["volumes"] = volumes
 
-    return yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    rendered: str = yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    return rendered
 
 
 def _workload_hash(

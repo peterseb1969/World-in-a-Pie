@@ -1,16 +1,16 @@
 ---
 section: operational
-cases: [1438]
+cases: [1438, 1459]
 ---
 
 ### CI type-checks the Python it tests, and a type error fails the push
 
 The repo configured mypy (`pyproject.toml`, `[tool.mypy]`) but no gate ran it,
 so type errors collected on develop unnoticed: 42 across wip-auth and five
-services, one of them a real crash (below). They are cleared, and the source
-trees of wip-auth, registry, def-store, template-store, document-store,
-reporting-sync, ingest-gateway, mcp-server and auth-gateway are now held at
-zero errors.
+services, one of them a real crash (below), and 45 in the deployer. They are
+cleared, and the source trees of wip-auth, registry, def-store, template-store,
+document-store, reporting-sync, ingest-gateway, mcp-server, auth-gateway and
+the deployer are now held at zero errors.
 
 `scripts/check-types.sh <name>` is the gate: the repo's mypy config and mypy
 pinned to 2.4.0, since the gate compares output and a mypy release changes what
@@ -19,7 +19,7 @@ component's requirements, so calls into wip-auth are checked against the
 library in the same checkout. `scripts/wip-test.sh <component>` runs it after a
 whole-suite run of a gated component, so a green local run is green in CI; a
 run of chosen tests skips it. `./scripts/check-types.sh --list` names the gated
-trees. The deployer's source is not gated yet.
+trees.
 
 **Action:** none for operators. A contributor whose venv has another mypy is
 told to install 2.4.0.

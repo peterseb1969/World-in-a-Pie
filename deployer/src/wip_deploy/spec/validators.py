@@ -199,7 +199,7 @@ def _spec_context_paths() -> set[str]:
         for f in dataclasses.fields(cls):
             hint = hints[f.name]
             path = f"{prefix}{f.name}"
-            if dataclasses.is_dataclass(hint):
+            if isinstance(hint, type) and dataclasses.is_dataclass(hint):
                 walk(hint, f"{path}.")
             else:
                 paths.add(path)
@@ -589,9 +589,9 @@ def _validate_app_operator_secrets(
     # a name used twice, which _validate_app_key_names reports by name.
     for key in (*deployment.spec.auth.api_keys, APP_EDGE_KEY, CANARY_KEY):
         owners[key.secret_name] = "an API key of this install"
-    for c in deployment.spec.auth.connectors:
-        if c.secret_key:
-            owners[c.secret_name] = f"Dex connector {c.id!r}"
+    for connector in deployment.spec.auth.connectors:
+        if connector.secret_key:
+            owners[connector.secret_name] = f"Dex connector {connector.id!r}"
     for c in components:
         for ev in (*c.spec.env.required, *c.spec.env.optional):
             # A component's operator-supplied secret is the operator's, shared
@@ -599,9 +599,9 @@ def _validate_app_operator_secrets(
             if ev.source.from_secret is not None and ev.source.supplied_by != "operator":
                 owners.setdefault(ev.source.from_secret, f"component {c.metadata.name!r}")
     for a in apps:
-        key = app_api_key(a)
-        if key is not None:
-            owners[key.secret_name] = f"app {a.metadata.name!r}'s own key"
+        app_key = app_api_key(a)
+        if app_key is not None:
+            owners[app_key.secret_name] = f"app {a.metadata.name!r}'s own key"
         for ev in (*a.spec.env.required, *a.spec.env.optional):
             if ev.source.from_secret is not None and ev.source.supplied_by != "operator":
                 owners.setdefault(ev.source.from_secret, f"app {a.metadata.name!r}")

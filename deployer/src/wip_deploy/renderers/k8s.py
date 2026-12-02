@@ -1176,7 +1176,8 @@ def _render_public_caddy(caddyfile: str, deployment: Deployment, ns: str) -> str
 
 
 def _dump(obj: dict[str, Any]) -> str:
-    return yaml.safe_dump(obj, sort_keys=False, default_flow_style=False)
+    rendered: str = yaml.safe_dump(obj, sort_keys=False, default_flow_style=False)
+    return rendered
 
 
 def _dump_multi(docs: list[dict[str, Any]]) -> str:

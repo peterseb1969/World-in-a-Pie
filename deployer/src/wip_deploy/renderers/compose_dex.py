@@ -78,7 +78,8 @@ def render_dex_config(dex: DexConfig, secrets: ResolvedSecrets) -> str:
         "staticPasswords": _render_static_passwords(dex, secrets),
         "connectors": _render_connectors(dex, secrets),
     }
-    return yaml.safe_dump(body, sort_keys=False)
+    rendered: str = yaml.safe_dump(body, sort_keys=False)
+    return rendered
 
 
 def _render_connectors(

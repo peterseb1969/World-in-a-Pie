@@ -550,6 +550,13 @@ jobs:
           pip install -e deployer
           pip install pytest pytest-asyncio
 
+      # The gate: no mypy error in the deployer's source, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . .venv/bin/activate
+          scripts/check-types.sh --install deployer
+
       - name: Run tests
         run: |
           . .venv/bin/activate

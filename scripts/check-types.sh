@@ -30,6 +30,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 gated_path() {
     case "$1" in
         wip-auth) echo "libs/wip-auth/src" ;;
+        deployer) echo "deployer/src" ;;
         registry | def-store | template-store | document-store | reporting-sync \
             | ingest-gateway | mcp-server | auth-gateway) echo "components/$1/src" ;;
         *) return 1 ;;
@@ -37,7 +38,7 @@ gated_path() {
 }
 
 GATED=(wip-auth registry def-store template-store document-store reporting-sync
-       ingest-gateway mcp-server auth-gateway)
+       ingest-gateway mcp-server auth-gateway deployer)
 
 # The repo's venv, where CI and wip-test.sh both install a component's
 # requirements; PYTHON overrides it.
