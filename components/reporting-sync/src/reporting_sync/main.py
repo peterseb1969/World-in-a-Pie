@@ -512,7 +512,8 @@ _BACKFILL_MAX_DELAY = 60.0
 # real gap. An attempt that reached more rows than any earlier one is progress and
 # starts the count over, because rows are landing and the tables are not a gap
 # anyone should be told to rebuild. The retries go on in both cases; only the
-# claim ends — the rule the closure maintainer applies to its own rebuild retries
+# claim ends — the same bound the closure maintainer puts on its rebuild retries,
+# where one is as good as no progress because a rebuild is one transaction
 # (term_closure.REPORTED_AS_GAP_AFTER_FAILURES).
 _BACKFILL_CLAIM_LIMIT = 5
 _backfill_sleep = asyncio.sleep  # replaced in tests
