@@ -2498,11 +2498,12 @@ def _alignment_rows(
 
 def _alignment_outcome(version: Any, held_rows: int) -> str:
     """What alignment did with one archive version: ``mapped`` onto a target
-    version; ``refused`` (arriving documents use a version that cannot be
-    merged, which refuses the merge); ``unplaced`` (used, but no target
-    version takes it: its documents are left out); ``held`` (used only by
-    documents the target already holds, so not decided); ``history`` (used
-    by nothing that arrives, so not decided)."""
+    version; ``refused`` (a version in scope — pinned by arriving rows, or
+    named by a version they pin — that cannot be merged at all, which refuses
+    the merge); ``unplaced`` (used, but no target version takes it: its
+    documents are left out); ``held`` (used only by documents the target
+    already holds, so not decided); ``history`` (used by nothing that arrives,
+    so not decided)."""
     if version.refused:
         return "refused"
     if version.target_version is not None:
@@ -6440,8 +6441,12 @@ class DirectRestoreEngine:
                 "warning",
                 f"[{namespace}] {report['unplaceable_count']} document(s) not merged: "
                 "a version they pin maps onto no target version. They are listed "
-                "on the job (template_alignment.unplaceable_documents); reshape "
-                "them with wip-toolkit migrate, export again and merge again.",
+                "on the job (template_alignment.unplaceable_documents). Migrating "
+                "them and exporting again does not help: a migrated document's "
+                "superseded rows still pin the old version, which then has to map "
+                "too. Give the target a version whose schema can take them, merge "
+                "again with align_templates, then retire that version "
+                "(docs/design/restore-modes-merge-and-new-namespace.md).",
             )
 
     def _emit_kept(self, namespace: str, notes: list[Any], phase: str) -> None:
