@@ -182,6 +182,11 @@ jobs:
         working-directory: components/${{ matrix.component }}
         run: |
           . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          # Each service's spec gate compares the OpenAPI document its app
+          # builds with schemas/<service>.json, fetched from an image built
+          # under the same pins: install FastAPI and pydantic at those
+          # versions, not at PyPI's newest.
+          export PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-api.txt"
           pip install -r requirements.txt
           # Transport injection: component tests import registry.main in-process
           pip install -r ../registry/requirements.txt
@@ -287,6 +292,8 @@ jobs:
         working-directory: components/reporting-sync
         run: |
           . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          # The spec gate's pins, as in test-services.
+          export PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-api.txt"
           pip install -r requirements.txt
           # pytest-httpx: the startup-backfill tests mock the services' HTTP calls.
           pip install pytest pytest-asyncio httpx pytest-httpx

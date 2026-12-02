@@ -16,7 +16,10 @@
 # are named per install (`<install>_wip-<svc>`); the install is this
 # clone's (.claude/wip-install, written by setup-backend-agent.sh), else
 # `default`. That install must mount THIS clone's source, or the specs
-# describe another checkout's code. Override with CONTAINER_PREFIX:
+# describe another checkout's code. Its images must also be built under
+# the current constraints-api.txt (the FastAPI/pydantic pins CI tests with):
+# after a pin bump, rebuild them before running this. Override with
+# CONTAINER_PREFIX:
 #
 #     CONTAINER_PREFIX=tc01_wip- ./scripts/update-schemas.sh
 #

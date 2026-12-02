@@ -183,6 +183,32 @@ class TestBuildContext:
         assert "COPY wip-auth /tmp/wip-auth" in dockerfile
         assert "pip install --no-cache-dir /tmp/wip-auth" in dockerfile
 
+    def test_spec_gated_services_build_under_the_api_constraints(
+        self, tmp_path: Path, real_discovery: Discovery
+    ) -> None:
+        """The five services whose specs are committed under schemas/
+        install FastAPI and pydantic under the repo's constraints-api.txt
+        (their Dockerfiles COPY it). The file lives at the repo root, so
+        the dev render must place it in each build context, or the build
+        fails on the COPY."""
+        d = _dev_deployment(modules=["reporting-sync"])
+        s = _secrets(tmp_path, d, real_discovery)
+        tree = render_dev_simple(
+            d, real_discovery.components, real_discovery.apps, s,
+            repo_root=REPO_ROOT,
+        )
+        pins = (REPO_ROOT / "constraints-api.txt").read_text()
+        for name in ("registry", "def-store", "template-store", "document-store", "reporting-sync"):
+            ctx = f"build-contexts/{name}"
+            dockerfile = tree.files[Path(f"{ctx}/Dockerfile")].content
+            assert "COPY constraints-api.txt ." in dockerfile, name
+            assert "ENV PIP_CONSTRAINT=/app/constraints-api.txt" in dockerfile, name
+            # before the requirements install, so it constrains that install
+            assert dockerfile.index("PIP_CONSTRAINT") < dockerfile.index(
+                "pip install --no-cache-dir -r requirements-docker.txt"
+            ), name
+            assert tree.files[Path(f"{ctx}/constraints-api.txt")].content == pins, name
+
     def test_router_caddyfile_rendered_and_mounted(
         self, tmp_path: Path, real_discovery: Discovery
     ) -> None:

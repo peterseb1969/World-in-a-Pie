@@ -80,6 +80,11 @@ fi
 # shellcheck disable=SC1091
 source "$REPO_ROOT/.venv/bin/activate"
 
+# The FastAPI/pydantic pins the service images and CI install under
+# (constraints-api.txt): the services' spec gates compare the OpenAPI
+# document built here with schemas/, which came from those images.
+export PIP_CONSTRAINT="$REPO_ROOT/constraints-api.txt"
+
 # --- Test-container provisioning (CASE-320) ---
 #
 # Component conftests connect to test-only services. These are SEPARATE
@@ -389,10 +394,17 @@ _pip_check_tripwire() {
     fi
 }
 
+# A marker holds the checksum of the constraints its deps were installed
+# under, so a changed pin provisions the component again instead of leaving
+# the venv on the versions it had.
+_deps_stamp() {
+    cksum < "$PIP_CONSTRAINT"
+}
+
 _ensure_component_test_deps() {
     local name="$1" dir="$2"
     local marker="$REPO_ROOT/.venv/.wip-test-deps-$name"
-    [[ -f "$marker" ]] && return 0
+    [[ -f "$marker" && "$(cat "$marker")" == "$(_deps_stamp)" ]] && return 0
     # wip-auth is a lib with its own CI recipe: the [dev] extra (carries
     # pytest-httpx for the registry-client mocks) + registry deps for the
     # transport-injection tests.
@@ -400,7 +412,7 @@ _ensure_component_test_deps() {
         echo "  Provisioning wip-auth test deps (CI recipe, one-time)..."
         if pip install -q -e "$REPO_ROOT/libs/wip-auth[dev]" \
             && (grep -v '^\-e' "$REPO_ROOT/components/registry/requirements.txt" | pip install -q -r /dev/stdin); then
-            touch "$marker"
+            _deps_stamp > "$marker"
         else
             echo "  WARNING: wip-auth test-dep provisioning failed — imports may error below." >&2
         fi
@@ -420,7 +432,7 @@ _ensure_component_test_deps() {
             (cd "$REPO_ROOT/components/$c" && pip install -q -r requirements.txt) || ok=0
         done
         if (( ok )); then
-            touch "$marker"
+            _deps_stamp > "$marker"
         else
             echo "  WARNING: wip-toolkit test-dep provisioning failed — imports may error below." >&2
         fi
@@ -433,14 +445,14 @@ _ensure_component_test_deps() {
     # the install below failed on the missing file and, the marker never
     # being written, warned on every run.
     if [[ ! -f "$dir/requirements.txt" ]]; then
-        touch "$marker"
+        _deps_stamp > "$marker"
         return 0
     fi
     echo "  Provisioning $name test deps (CI recipe, one-time)..."
     if (cd "$dir" && pip install -q -r requirements.txt) \
         && (cd "$REPO_ROOT/components/registry" && pip install -q -r requirements.txt) \
         && pip install -q pytest-asyncio pytest-xdist httpx pytest-httpx; then
-        touch "$marker"
+        _deps_stamp > "$marker"
     else
         echo "  WARNING: test-dep provisioning failed — imports may error below." >&2
         echo "           Manual recipe: pip install -r $dir/requirements.txt \\" >&2
