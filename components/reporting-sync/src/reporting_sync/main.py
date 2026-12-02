@@ -503,13 +503,18 @@ async def _retire_archived_status(pool: asyncpg.Pool) -> None:
 # overall deadline — a step that cannot complete keeps trying until it does.
 _BACKFILL_FIRST_DELAY = 5.0
 _BACKFILL_MAX_DELAY = 60.0
-# How long one step may report itself as progress: after this many failed
-# attempts in a row it releases its definitions scope. A source that has not
-# answered five times is an outage of that source, and holding the scope for it
-# would tell every namespace in the install that its reporting is still being
-# written, which stops every check that could name a real gap. The retries go
-# on; only the claim ends — the rule the closure maintainer applies to its own
-# rebuild retries (term_closure.REPORTED_AS_GAP_AFTER_FAILURES).
+# How long one step may report itself as progress: after this many attempts in a
+# row that got no further than the ones before it, it releases its definitions
+# scope. A source that has not answered five times is an outage of that source,
+# and a listing that stops reaching more rows is a fault retrying will not heal;
+# holding the scope through either would tell every namespace in the install that
+# its reporting is still being written, which stops every check that could name a
+# real gap. An attempt that reached more rows than any earlier one is progress and
+# starts the count over, because rows are landing and the tables are not a gap
+# anyone should be told to rebuild. The retries go on in both cases; only the
+# claim ends — the same bound the closure maintainer puts on its rebuild retries,
+# where one is as good as no progress because a rebuild is one transaction
+# (term_closure.REPORTED_AS_GAP_AFTER_FAILURES).
 _BACKFILL_CLAIM_LIMIT = 5
 _backfill_sleep = asyncio.sleep  # replaced in tests
 
@@ -521,6 +526,18 @@ async def _source_healthy(base_url: str) -> bool:
             return (await client.get(f"{base_url}/health")).status_code == 200
     except httpx.HTTPError:
         return False
+
+
+def _reached_more_rows(total: Any, best: int) -> int | None:
+    """An attempt's row count, when it got further than any attempt before it.
+
+    A sweep reports how many rows it got through, so a larger count means its
+    listing advanced. A listing that fails at the same point every attempt
+    reports the same count and re-upserts what is already there: rows are not
+    landing, and calling that progress would hold the instance-wide claim for the
+    life of a fault retrying cannot heal.
+    """
+    return total if isinstance(total, int) and total > best else None
 
 
 async def _backfill_until_complete(
@@ -540,22 +557,28 @@ async def _backfill_until_complete(
     While the step has attempts left to claim (`claim` is its definitions
     scope, held across the wait as well as the write), the tables hold what the
     attempts so far wrote and no listing has been proved complete, so a parity
-    check landing there has to hear "still syncing", not a proven gap. Past
-    `_BACKFILL_CLAIM_LIMIT` failed attempts in a row the claim is dropped:
-    a step that cannot reach its source is not progress, and claiming it for
-    the life of the outage holds the whole instance's reporting open and
-    silences every check that could name a gap. Retrying continues either way.
+    check landing there has to hear "still syncing", not a proven gap. An
+    attempt that reached more rows than any earlier one is progress and restarts
+    the count: the sweep is filling the tables, and calling that state a gap the
+    operator should rebuild would drop rows a sync is writing. Past
+    `_BACKFILL_CLAIM_LIMIT` attempts in a row that got no further the claim is
+    dropped: a step that cannot reach its source, or whose listing is stuck at
+    one page, is not progress, and claiming it for the life of the fault holds
+    the whole instance's reporting open and silences every check that could name
+    a gap. Retrying continues either way.
     """
     delay = _BACKFILL_FIRST_DELAY
     attempt = 0
-    failures = 0
+    stalls = 0
+    best_total = 0
     while True:
         attempt += 1
         async with contextlib.AsyncExitStack() as held:
-            if claim is not None and failures < _BACKFILL_CLAIM_LIMIT:
+            if claim is not None and stalls < _BACKFILL_CLAIM_LIMIT:
                 await held.enter_async_context(claim())
             if not await _source_healthy(source_url):
                 outcome = f"{source_url} not healthy"
+                total = None
             else:
                 try:
                     result = await sync()
@@ -565,13 +588,19 @@ async def _backfill_until_complete(
                     logger.info(f"Initial {label} sync complete (attempt {attempt}): {result}")
                     return
                 outcome = f"listing incomplete: {result}"
-            failures += 1
-            if failures == _BACKFILL_CLAIM_LIMIT:
-                logger.warning(
-                    f"Initial {label} sync has failed {failures} times in a row: it stops "
-                    "reporting itself as progress, so parity checks run against what the "
-                    "tables hold; retrying continues"
-                )
+                total = result.get("total")
+            further = _reached_more_rows(total, best_total)
+            if further is not None:
+                best_total = further
+                stalls = 0
+            else:
+                stalls += 1
+                if stalls == _BACKFILL_CLAIM_LIMIT:
+                    logger.warning(
+                        f"Initial {label} sync has made no progress in {stalls} attempts "
+                        "in a row: it stops reporting itself as progress, so parity "
+                        "checks run against what the tables hold; retrying continues"
+                    )
             logger.warning(
                 f"Initial {label} sync not complete (attempt {attempt}, {outcome}); "
                 f"retrying in {delay:.0f}s"
@@ -595,11 +624,12 @@ async def _initial_metadata_sync(batch_sync_service: BatchSyncService) -> None:
 
     A step holds the definitions scope while it still claims progress — across
     its waits included, since between two attempts the tables hold what the
-    attempts so far wrote and no parity check may read that as a proven gap.
-    Once a step cannot reach its source, that claim ends after a bounded number
-    of attempts (see _BACKFILL_CLAIM_LIMIT): the outage is one source's, and the
-    instance-wide scope it would otherwise hold keeps every namespace's parity
-    check from answering.
+    attempts so far wrote and no parity check may read that as a proven gap. A
+    step that gets further with each attempt keeps that claim, however many
+    attempts it takes; once a step stops reaching more rows than before, the
+    claim ends after a bounded number of attempts (see _BACKFILL_CLAIM_LIMIT):
+    the fault is one source's, and the instance-wide scope it would otherwise
+    hold keeps every namespace's parity check from answering.
     """
     async def step(label: str, source_url: str, sweep: Callable[[], Awaitable[dict[str, Any]]]) -> None:
         await _backfill_until_complete(
