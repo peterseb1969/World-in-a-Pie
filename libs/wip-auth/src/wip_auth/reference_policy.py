@@ -68,14 +68,18 @@ def inbound_open(target_ns: str, target_config: dict[str, Any]) -> bool:
 
 
 async def caller_can_read(target_ns: str, identity: UserIdentity | None = None) -> bool:
-    """Can the writing caller read ``target_ns``?
+    """Can the writing caller read ``target_ns``, for the inbound gate?
 
     With no identity in the request context nothing vouches for the write,
-    so the answer is no. Every writer gets the Registry's answer. A platform
-    administrator (wip-admins) has read everywhere except a namespace locked
-    for deletion, where a reference would outlive the namespace the deletion
-    is removing. A service key (wip-services) has no such standing: it reads
-    what its grants give it, like any other key.
+    so the answer is no. Every writer gets the Registry's per-namespace
+    answer. A platform administrator (wip-admins) has read everywhere except a
+    namespace locked for deletion, where a reference would outlive the
+    namespace the deletion is removing. A service key (wip-services) has no
+    such standing at this gate: it reads what its grants give it, like any
+    other key, so a service that must reference into a closed namespace needs
+    a read grant there. The Registry's own resolution doors widen a
+    privileged key across namespaces; a store writing a reference does not
+    borrow that.
     """
     identity = identity if identity is not None else get_current_identity()
     if identity is None:
