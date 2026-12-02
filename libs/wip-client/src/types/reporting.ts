@@ -405,6 +405,13 @@ export interface TemplateParity {
   table_present: boolean
   missing_columns: string[]
   bookkeeping_row: boolean
+  /**
+   * False for a `sync_strategy: all_versions` template: its expected row count
+   * is not derivable from one query, so `expected_documents` and `actual_rows`
+   * stay null and its rows are never compared against its documents. While the
+   * namespace's batch sync is running, one such template keeps the namespace's
+   * parity `verdict` open — that sync may still have the whole table to write.
+   */
   counts_comparable: boolean
   expected_documents: number | null
   actual_rows: number | null
@@ -476,9 +483,14 @@ export interface NamespaceParityResult {
   /** The answer to branch on, computed by reporting-sync over the tables it
    * owns: `verified` — every check ran and found nothing missing; `failed` — a
    * check proved rows or tables missing; `unverified` — nothing could be
-   * settled, because a store did not answer, this namespace's batch sync is
-   * still running, or there was nothing to check. A check that could not run is
-   * never reported as a clean one. */
+   * settled, because a store did not answer, there was nothing to check, or a
+   * batch sync is still running while something is left for it to settle: a gap
+   * the check found, rows it never counted (`counts_included: false`), or a
+   * template whose rows could not be compared against its documents
+   * (`counts_comparable: false`). A sync re-running over a layer whose rows
+   * were counted and already match writes only what is there, and does not hold
+   * the verdict open. A check that could not run is never reported as a clean
+   * one. */
   verdict: 'verified' | 'failed' | 'unverified'
   /** What stands behind `verdict`, one entry per finding. */
   reasons: ParityReason[]

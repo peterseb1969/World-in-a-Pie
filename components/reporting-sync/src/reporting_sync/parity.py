@@ -15,8 +15,12 @@ The answer is one of three verdicts (``verdict``), each with the per-surface
 findings that produced it (``reasons``): ``verified`` — every check ran and
 found nothing missing; ``failed`` — a check found rows or tables absent, so the
 namespace needs the batch sync it names; ``unverified`` — nothing could be
-settled: a store did not answer, the namespace's sync is still running, or
-there was nothing to check. The counters (``structural_issues``,
+settled: a store did not answer, there was nothing to check, or the
+namespace's sync is still running while something is left for it to settle (a
+gap the check found, rows it never counted, or a template whose rows were not
+comparable — see ``counts_comparable`` below). A sync in flight over a layer
+whose rows were counted and already match has nothing left to write, and does
+not hold the verdict open. The counters (``structural_issues``,
 ``count_mismatches``, ``derived_issues``) and ``ok`` stay what they were: what
 ran and whether it was clean. A verdict goes further and refuses to call a
 check it could not run a clean one.

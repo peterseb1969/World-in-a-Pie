@@ -43,7 +43,9 @@ same three values, computed by reporting-sync and recorded as given:
 `gaps` list is now `reasons`, carrying reporting-sync's findings with a
 `detail` line each. An answer that cannot be trusted is never reported as a
 clean one: a namespace whose template list could not be read, or whose batch
-sync is still running, is `unverified` rather than a zero-finding pass.
+sync is still running while something is left for it to settle — a gap the
+check found, rows it never counted, or a template whose rows could not be
+compared — is `unverified` rather than a zero-finding pass.
 
 **Action:** scripts reading `reporting_verification.status` (or the `gaps`
 field) must map `incomplete`/`unavailable`/`not_checked` onto `failed` or
