@@ -23,8 +23,12 @@ SERVICES_GROUP: Final = "wip-services"
 # Groups whose callers act for the platform rather than for one namespace:
 # their keys are never scoped (namespaces=None, see privileged_scope_error),
 # and they pass the platform-level gates (system endpoints, reserved
-# synonyms, stack-wide backup). Not a permission on namespace data: that is
-# the Registry's answer per request.
+# synonyms, stack-wide backup). Membership is not a permission on a
+# namespace's data: the stores ask the Registry per namespace, and that
+# answer gives admin everywhere to wip-admins alone, leaving a wip-services
+# key with its grants. The one widening is inside the Registry, at its own
+# identity doors (entries, search, synonyms), where either group reaches
+# every namespace not locked for deletion.
 PRIVILEGED_GROUPS: Final = frozenset({ADMIN_GROUP, SERVICES_GROUP})
 
 
