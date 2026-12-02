@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history: the complexity ratchet compares the whole push, whose
-          # first commit can be any number of commits back.
+          # Full history: the changed-files gates below compare the whole push,
+          # whose first commit can be any number of commits back.
           fetch-depth: 0
 
       - name: Set up Python venv
@@ -27,23 +27,29 @@ jobs:
           # shift across releases, and the ratchet compares counts.
           pip install ruff shellcheck-py radon==6.0.1
 
-      - name: Complexity ratchet (changed files only)
+      - name: Lint base
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          . .venv/bin/activate
-          # A push is ratcheted as a whole, from the commit the branch was at
-          # before it: comparing only the tip with its parent let a C+ block
-          # added by an earlier commit of the same push through. A new branch
-          # (all-zero before), a pull request, or a before commit no longer in
-          # the history (a force push) falls back to the tip's parent.
+          # The base every changed-files gate below diffs against. A push is
+          # taken as a whole, from the commit the branch was at before it:
+          # comparing only the tip with its parent let a finding added by an
+          # earlier commit of the same push through. A new branch (all-zero
+          # before), a pull request, or a before commit no longer in the
+          # history (a force push) falls back to the tip's parent.
           BASE=HEAD~1
           if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
               && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
             BASE="$PUSH_BEFORE"
           fi
-          echo "ratchet base: $BASE"
-          python3 scripts/check-complexity-ratchet.py --base "$BASE" --head HEAD
+          echo "lint base: $BASE"
+          echo "LINT_BASE=$BASE" >> $GITHUB_ENV
+
+      - name: Complexity ratchet (changed files only)
+        run: |
+          . .venv/bin/activate
+          echo "ratchet base: $LINT_BASE"
+          python3 scripts/check-complexity-ratchet.py --base "$LINT_BASE" --head HEAD
 
       - name: Release-note fragments
         run: |
@@ -60,7 +66,7 @@ jobs:
       - name: Ruff (changed files only)
         run: |
           . .venv/bin/activate
-          CHANGED_PY=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.py')
+          CHANGED_PY=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.py')
           if [ -n "$CHANGED_PY" ]; then
             echo "$CHANGED_PY" | xargs ruff check --config pyproject.toml --output-format=github
           else
@@ -72,7 +78,7 @@ jobs:
           . .venv/bin/activate
           # scripts/git-hooks/ holds the hooks a clone runs; they carry no .sh
           # suffix, so the name pattern below would leave them unchecked.
-          CHANGED_SH=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.sh' 'scripts/git-hooks/')
+          CHANGED_SH=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.sh' 'scripts/git-hooks/')
           if [ -n "$CHANGED_SH" ]; then
             echo "$CHANGED_SH" | xargs shellcheck
           else
@@ -83,7 +89,7 @@ jobs:
         run: |
           . .venv/bin/activate
           pip install bandit
-          CHANGED_PY=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.py')
+          CHANGED_PY=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.py')
           if [ -n "$CHANGED_PY" ]; then
             # Fails on any medium+ finding. Accepted ones are marked in place
             # with "# nosec <test-id>" and the reason they are safe.
