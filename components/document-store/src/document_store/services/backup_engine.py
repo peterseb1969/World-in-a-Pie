@@ -2485,10 +2485,11 @@ def _alignment_rows(
     """Per (template, version) of the alignment: the documents with a row
     the merge writes pinned to it, and how many of those rows fill each
     field the target version lacks. A held document writes no row, and a
-    head-only one only its head row (appended on top of the target's copy);
-    the rows not written are counted per version into ``held_rows`` when
-    given. A dropped document (left out of the merge) is not counted at
-    all."""
+    head-only one only its head row — appended on top of the target's head on
+    a ``versioned: true`` template, replacing its single row on a
+    ``versioned: false`` one. The rows not written are counted per version
+    into ``held_rows`` when given. A dropped document (left out of the merge)
+    is not counted at all."""
     rows_per_version: dict[tuple[str, int], list[str]] = {}
     carrying: dict[tuple[str, int], dict[str, int]] = {}
     for chain in chains:
@@ -5051,10 +5052,12 @@ class DirectRestoreEngine:
         stay active.
 
         ``align_templates`` matches templates by value instead of by
-        ``(value, version)``: each archive version maps onto the target
-        version whose schema can take its documents, documents are re-pinned
-        accordingly, and a document whose versions map nowhere is listed and
-        left out (docs/design/merge-template-version-alignment.md).
+        ``(value, version)``. Only the versions the arriving documents use are
+        decided (with the versions those name); the rest are history, never
+        judged. Each decided version maps onto the target version whose schema
+        can take its documents, documents are re-pinned accordingly, and a
+        document whose versions map nowhere is listed and left out
+        (docs/design/merge-template-version-alignment.md).
 
         The merge writes each archived namespace back to itself, except where
         it is redirected: ``target_namespace`` sends a single-namespace
@@ -5377,16 +5380,17 @@ class DirectRestoreEngine:
         already holds writes nothing under ``on_clash=skip``, nor when its copy
         is identical, nor under ``newer`` when the archive's copy is not the
         newer one: its rows pin nothing and it is never left out, the target
-        keeps its own copy. Under ``overwrite`` or ``newer`` a held document
-        the archive wins writes only its head row, appended on top of the
-        target's, so only that row pins a version. Which documents the target
-        holds is what pass 2 finds, files and documents matched to a fixed
-        point (_held_documents), so an identity fed by another archived
-        document or a file is compared by the id it has on the target.
-        ``dropped`` are documents the merge leaves out before this (edges to
-        an endpoint this install lacks): they write nothing and count
-        nowhere. With ``skip_documents`` no document arrives: every version
-        is history.
+        keeps its own copy. Under ``overwrite`` or ``newer`` a clash the
+        archive wins writes only its head row — appended on top of the
+        target's head on a ``versioned: true`` template, replacing its single
+        row in place on a ``versioned: false`` one — so only that row pins a
+        version. Which documents the target holds is what pass 2 finds, files
+        and documents matched to a fixed point (_held_documents), so an
+        identity fed by another archived document or a file is compared by the
+        id it has on the target. ``dropped`` are documents the merge leaves
+        out before this (edges to an endpoint this install lacks): they write
+        nothing and count nowhere. With ``skip_documents`` no document arrives:
+        every version is history.
 
         Leaving a document out moves it out of the target's held set as well,
         so the settling runs to a fixed point (_leave_out_unplaceable)."""
@@ -5549,7 +5553,9 @@ class DirectRestoreEngine:
         ``overwrite`` / ``newer`` the ones the archive does not win
         (_archive_wins: an identical copy, or under ``newer`` a copy that is
         not strictly newer). ``head_only`` are the clashes the archive wins:
-        only their head row is appended. The mapping covers every clash under
+        only their head row is written, appended as a new version on a
+        ``versioned: true`` template and replaced in place on a
+        ``versioned: false`` one. The mapping covers every clash under
         another id — the id the target's copy survives under, which is what a
         reference to the archived document has to name."""
         probe_entities = {
@@ -6387,10 +6393,16 @@ class DirectRestoreEngine:
         holds only if those fields are empty in every arriving row pinned to
         it. Then every document with a row pinned to a version that maps
         nowhere is unplaceable: a document is placed whole or not at all.
-        ``held`` are documents that will not arrive (the target holds them
-        and the clash policy skips them): their rows are counted as held.
-        ``dropped`` are documents the merge leaves out for another reason
-        (an unresolved edge): their rows are not counted at all.
+        ``held`` are documents the merge writes nothing for: every clash under
+        ``skip``, and under ``overwrite`` / ``newer`` those the archive does
+        not win (_archive_wins: an identical copy, or under ``newer`` a copy
+        that is not strictly newer). Their rows count as held. ``head_only``
+        are the clashes the archive wins: only their head row is written,
+        appended as a new version on a ``versioned: true`` template and
+        replaced in place on a ``versioned: false`` one, so only that row pins
+        a version and the rest of the chain counts as held rows. ``dropped``
+        are documents the merge leaves out for another reason (an unresolved
+        edge): their rows are not counted at all.
         Returns the documents that pin a version mapping nowhere, by id, each
         with the version it names and why that version has no place, and the
         report for the job.
@@ -7206,7 +7218,12 @@ class DirectRestoreEngine:
     ) -> bool:
         """Replace the single row of a versioned:false document in place, only
         if it still holds the revision the merge read. False when another
-        write landed on it meanwhile (or it is gone): nothing is replaced."""
+        write landed on it meanwhile (or it is gone): nothing is replaced and
+        the target's row stands. The alignment was settled before this write,
+        on the row it counted as written, so the template version that row
+        pins can still read ``mapped`` in its report when the replace is
+        refused; the refusal is tallied as ``changed_meanwhile`` and warned
+        about."""
         row["version"] = target_head.get("version", 1)
         # Replacing the row in place is a write like any other: its
         # if_match token moves on, so a writer still holding the old
