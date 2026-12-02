@@ -88,7 +88,7 @@ async def test_a_failed_spread_reports_the_write_that_landed(client: AsyncClient
     item = resp.json()["results"][0]
     assert item["status"] == "updated", item
     assert not item.get("error_code"), item
-    assert [w for w in item["warnings"] if "could not be propagated" in w], item
+    assert [w for w in item["warnings"] if "may not have reached all" in w], item
     # The in-place change stands; only the sibling is left behind.
     assert await _strategies(tid) == {1: "all_versions", 2: "latest_only"}
 
@@ -131,7 +131,7 @@ async def test_a_failed_spread_on_a_new_version_still_versions_and_publishes(
     item = result["results"][0]
     assert item["status"] == "updated", item
     assert item["is_new_version"] is True
-    assert [w for w in item["warnings"] if "could not be propagated" in w], item
+    assert [w for w in item["warnings"] if "may not have reached all" in w], item
     assert publish.await_args.args[0] == EventType.TEMPLATE_UPDATED
     assert await _strategies(first["id"]) == {1: "latest_only", 2: "all_versions"}
 
@@ -310,3 +310,30 @@ async def test_the_same_in_place_reporting_change_on_an_active_template_announce
     assert item["status"] == "updated", item
     publish.assert_awaited_once()
     assert publish.await_args.args[0] == EventType.TEMPLATE_UPDATED
+
+
+@pytest.mark.asyncio
+async def test_the_failure_warning_claims_only_what_it_knows(
+    client: AsyncClient, auth_headers: dict,
+):
+    """The spread is two writes — align the siblings that carry a reporting
+    config, then give the strategy to the versions that carry none — so a failure
+    can leave the first one landed. The warning cannot claim none of it spread."""
+    tid = await _two_versions(client, auth_headers, "SPREAD12_1422")
+
+    with (
+        patch("template_store.services.template_service.TemplateService._one_sync_strategy",
+              new=AsyncMock(side_effect=_SPREAD_DOWN)),
+        patch(_PUBLISH, new=AsyncMock()),
+    ):
+        resp = await client.put(TEMPLATES, headers=auth_headers, json=[
+            {"template_id": tid, "reporting": {"sync_strategy": "latest_only"}},
+        ])
+
+    warnings = [
+        w for w in resp.json()["results"][0]["warnings"]
+        if "is set on version" in w
+    ]
+    assert len(warnings) == 1, resp.json()["results"][0]
+    assert "may not have reached all of its other versions" in warnings[0], warnings
+    assert "could not be propagated" not in warnings[0], warnings

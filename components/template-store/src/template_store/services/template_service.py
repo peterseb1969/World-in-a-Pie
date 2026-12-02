@@ -1723,8 +1723,8 @@ class TemplateService:
             )
             return [
                 f"sync_strategy {strategy!r} is set on version {template.version} of "
-                f"'{template.value}' but could not be propagated to its other versions "
-                f"({type(exc).__name__}: {exc}): they may still disagree. A later write "
+                f"'{template.value}' but may not have reached all of its other versions "
+                f"({type(exc).__name__}: {exc}): some may still disagree. A later write "
                 "that sets the strategy propagates it again."
             ]
         if not aligned or not announce_aligned:
