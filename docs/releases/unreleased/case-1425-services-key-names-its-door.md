@@ -15,12 +15,12 @@ the guide, in the two libraries' notes and in the Registry's own text:
 
 - **`wip-admins`** is admin on every namespace at every door, one locked for
   deletion excepted.
-- **`wip-services`** is unrestricted at the Registry's identity doors —
-  entries, search and synonyms, where a service resolves records belonging to
-  other namespaces and forwards no user identity of its own. Everywhere else
-  it reaches only what its grants give it, like any other key: that is every
-  store's per-namespace read and write check, and the Registry's grant and
-  `/my` doors.
+- **`wip-services`** is unrestricted at the Registry's resolution and search
+  doors — an entry or synonym read by id or key, and the Registry's own
+  search — where a service resolves records belonging to other namespaces and
+  forwards no user identity of its own. Everywhere else it reaches only what
+  its grants give it, like any other key: that is every store's per-namespace
+  read and write check, and the Registry's grant and `/my` doors.
 
 **Action:** none for the doors, which behaved this way before and behave the
 same now — nothing here widened or tightened access. If you run a service
