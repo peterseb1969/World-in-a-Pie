@@ -744,7 +744,7 @@ describe('useCreateTemplate', () => {
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
     const { result } = renderHook(() => useCreateTemplate(), { wrapper: Wrapper })
-    const data = { value: 'NEW_TPL', label: 'New', fields: [] }
+    const data = { value: 'NEW_TPL', label: 'New', namespace: 'wip', fields: [] }
     await act(async () => {
       result.current.mutate(data)
     })
@@ -848,7 +848,7 @@ describe('useCreateDocuments', () => {
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
     const { result } = renderHook(() => useCreateDocuments(), { wrapper: Wrapper })
-    const docs = [{ template_value: 'X', data: { a: 1 } }, { template_value: 'X', data: { a: 2 } }]
+    const docs = [{ template_id: 'X', namespace: 'wip', data: { a: 1 } }, { template_id: 'X', namespace: 'wip', data: { a: 2 } }]
     await act(async () => {
       result.current.mutate(docs)
     })
@@ -911,11 +911,11 @@ describe('useUpdateFileMetadata', () => {
     const { result } = renderHook(() => useUpdateFileMetadata(), { wrapper: Wrapper })
 
     await act(async () => {
-      result.current.mutate({ fileId: 'f1', data: { display_name: 'New name' } })
+      result.current.mutate({ fileId: 'f1', data: { description: 'New name' } })
     })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
-    expect(mockClient.files.updateMetadata).toHaveBeenCalledWith('f1', { display_name: 'New name' })
+    expect(mockClient.files.updateMetadata).toHaveBeenCalledWith('f1', { description: 'New name' })
   })
 })
 
@@ -959,7 +959,7 @@ describe('useAddSynonym', () => {
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
     const { result } = renderHook(() => useAddSynonym(), { wrapper: Wrapper })
-    const data = { canonical_id: 'r1', synonym: { erp_id: 'SAP-001' } }
+    const data = { target_id: 'r1', synonym_composite_key: { erp_id: 'SAP-001' } }
     await act(async () => {
       result.current.mutate(data)
     })

@@ -51,7 +51,7 @@ describe('validation errors carry the status the service answered', () => {
   it.each([400, 422])('%i', async (status) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ detail: 'bad' }, status)))
     const t = new FetchTransport({ baseUrl: 'http://localhost', retry: { maxRetries: 0 } })
-    const err = await t.request('GET', '/x').catch((e) => e)
+    const err = (await t.request('GET', '/x').catch((e: unknown) => e)) as WipValidationError
     expect(err).toBeInstanceOf(WipValidationError)
     expect(err.statusCode).toBe(status)
   })

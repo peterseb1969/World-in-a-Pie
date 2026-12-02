@@ -21,7 +21,7 @@ import {
   useDeleteTermRelations,
 } from '../src/hooks/use-mutations'
 import { wipKeys } from '../src/utils/keys'
-import type { WipClient } from '@wip/client'
+import type { Template, WipClient } from '@wip/client'
 import type { ReactNode } from 'react'
 
 // ---------------------------------------------------------------------------
@@ -259,9 +259,9 @@ describe('Query hooks', () => {
 
   describe('useTemplateByValue', () => {
     it('passes namespace to the lookup and keeps namespaces in separate cache entries', async () => {
-      mockClient.templates.getTemplateByValue.mockImplementation(
+      vi.mocked(mockClient.templates.getTemplateByValue).mockImplementation(
         async (value: string, opts?: { namespace?: string }) =>
-          ({ entity_id: `tpl-${opts?.namespace}`, value, namespace: opts?.namespace }),
+          ({ template_id: `tpl-${opts?.namespace}`, value, namespace: opts?.namespace }) as Template,
       )
       const { Wrapper, queryClient } = createWrapper(mockClient)
       const a = renderHook(() => useTemplateByValue('CASE_RECORD', { namespace: 'ns-a' }), { wrapper: Wrapper })
@@ -270,9 +270,9 @@ describe('Query hooks', () => {
       await waitFor(() => expect(a.result.current.isSuccess && b.result.current.isSuccess).toBe(true))
       expect(mockClient.templates.getTemplateByValue).toHaveBeenCalledWith('CASE_RECORD', { namespace: 'ns-a' })
       expect(mockClient.templates.getTemplateByValue).toHaveBeenCalledWith('CASE_RECORD', { namespace: 'ns-b' })
-      expect(a.result.current.data?.entity_id).toBe('tpl-ns-a')
-      expect(b.result.current.data?.entity_id).toBe('tpl-ns-b')
-      expect(queryClient.getQueryData(wipKeys.templates.byValue('CASE_RECORD', 'ns-a'))).toMatchObject({ entity_id: 'tpl-ns-a' })
+      expect(a.result.current.data?.template_id).toBe('tpl-ns-a')
+      expect(b.result.current.data?.template_id).toBe('tpl-ns-b')
+      expect(queryClient.getQueryData(wipKeys.templates.byValue('CASE_RECORD', 'ns-a'))).toMatchObject({ template_id: 'tpl-ns-a' })
     })
 
     it('without namespace sends an unscoped lookup under its own key', async () => {
@@ -348,7 +348,7 @@ describe('Query hooks', () => {
   describe('useTableView', () => {
     it('calls client.documents.getTableView with templateId and params', async () => {
       const { Wrapper } = createWrapper(mockClient)
-      const params = { status: 'active', page: 1 }
+      const params = { status: 'active' as const, page: 1 }
       const { result } = renderHook(() => useTableView('tpl1', params), { wrapper: Wrapper })
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -366,7 +366,7 @@ describe('Query hooks', () => {
 
     it('uses the tableView query key so external invalidation reaches it', async () => {
       const { Wrapper, queryClient } = createWrapper(mockClient)
-      const params = { status: 'active' }
+      const params = { status: 'active' as const }
       const { result } = renderHook(() => useTableView('tpl1', params), { wrapper: Wrapper })
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -612,19 +612,18 @@ describe('Mutation hooks', () => {
       const { result } = renderHook(() => useUploadFile(), { wrapper: Wrapper })
 
       const file = new Blob(['hello'], { type: 'text/plain' })
-      const metadata = { document_id: 'doc1' }
+      const metadata = { description: 'a note' }
       await act(() =>
-        result.current.mutateAsync({ file, filename: 'test.txt', metadata: metadata as never }),
+        result.current.mutateAsync({ file, filename: 'test.txt', metadata, namespace: 'wip' }),
       )
 
       // The hook's mutationFn destructures `{ file, filename, metadata, namespace }`
-      // and forwards all four positionally — when the caller omits namespace it
-      // arrives as `undefined`, which still appears in the spy's call record.
+      // and forwards all four positionally.
       expect(mockClient.files.uploadFile).toHaveBeenCalledWith(
         file,
         'test.txt',
         metadata,
-        undefined,
+        'wip',
       )
     })
 
@@ -634,7 +633,7 @@ describe('Mutation hooks', () => {
       const { result } = renderHook(() => useUploadFile(), { wrapper: Wrapper })
 
       const file = new Blob(['data'])
-      await act(() => result.current.mutateAsync({ file }))
+      await act(() => result.current.mutateAsync({ file, namespace: 'wip' }))
 
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: wipKeys.files.all,

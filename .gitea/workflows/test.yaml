@@ -469,8 +469,8 @@ jobs:
 
       # The libs' tsconfig.json excludes tests/, so vitest was the only thing
       # ever looking at the test sources — and it transpiles without type
-      # checking. tsconfig.test.json lifts that exclusion and the baseline file
-      # keeps the backlog that came with it from growing.
+      # checking. tsconfig.test.json lifts that exclusion, and any type error in
+      # a test fails the leg.
       - name: Type check the tests
         run: python3 scripts/check-ts-test-types.py --lib ${{ matrix.lib }}
 

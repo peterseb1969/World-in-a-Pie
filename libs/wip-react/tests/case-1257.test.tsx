@@ -99,7 +99,7 @@ describe('useFormSchema can be a pinned version', () => {
 })
 
 describe('writes refresh what they change', () => {
-  function invalidated(spy: ReturnType<typeof vi.spyOn>): unknown[][] {
+  function invalidated(spy: { mock: { calls: unknown[][] } }): unknown[][] {
     return spy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: unknown[] }).queryKey)
   }
 
@@ -134,7 +134,7 @@ describe('writes refresh what they change', () => {
     await act(async () => {
       await result.current.mutateAsync({ value: 'T', namespace: 'ns', fields: [] } as never)
     })
-    const call = spy.mock.calls.find((c: unknown[]) => (c[0] as { queryKey: unknown[] }).queryKey === wipKeys.registry.all)
+    const call = spy.mock.calls.find((c: unknown[]) => (c[0] as { queryKey: unknown }).queryKey === wipKeys.registry.all)
     expect(call?.[0]).toMatchObject({ refetchType: 'active' })
   })
 })

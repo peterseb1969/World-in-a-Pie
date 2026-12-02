@@ -61,7 +61,7 @@ describe('retiring, reactivating and removing refresh Registry listings', () => 
       await result.current.mutateAsync(variables as never)
     })
     const call = spy.mock.calls.find(
-      (c: unknown[]) => (c[0] as { queryKey: unknown[] }).queryKey === wipKeys.registry.all,
+      (c: unknown[]) => (c[0] as { queryKey: unknown }).queryKey === wipKeys.registry.all,
     )
     expect(call?.[0]).toMatchObject({ refetchType: 'active' })
   })

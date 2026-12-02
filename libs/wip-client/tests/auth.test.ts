@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { ApiKeyAuthProvider, OidcAuthProvider } from '../src/auth/index'
+import { ApiKeyAuthProvider, OidcAuthProvider, type AuthProvider } from '../src/auth/index'
 
 describe('auth providers — cacheable contract (CASE-569)', () => {
   it('ApiKeyAuthProvider is cacheable (static credential)', () => {
@@ -12,7 +12,7 @@ describe('auth providers — cacheable contract (CASE-569)', () => {
     let n = 0
     const p = new OidcAuthProvider(() => `t-${++n}`)
     // Not opted into caching — the transport must re-fetch every request.
-    expect(p.cacheable).toBeFalsy()
+    expect((p as AuthProvider).cacheable).toBeFalsy()
     expect(await p.getHeaders()).toEqual({ Authorization: 'Bearer t-1' })
     expect(await p.getHeaders()).toEqual({ Authorization: 'Bearer t-2' })
   })

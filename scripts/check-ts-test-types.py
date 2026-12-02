@@ -1,27 +1,15 @@
 #!/usr/bin/env python3
-"""Type-check the TS libs' tests, against a shrink-only baseline.
+"""Type-check the TS libs' tests: any type error in a test fails.
 
-Both libs' tsconfig.json files excluded ``tests/``, so 26 test files — more
-than a third of the two libs' TypeScript — were never type-checked: ``vitest``
-transpiles with esbuild, which strips types and reports nothing, so a test
-could call a service method with the wrong argument count, or assert a field
-the response type does not have, and stay green forever. Eight of the errors
-lifting the exclusion revealed are of the second kind, three of them against a
-field the client's own types declare under another name: an upload read as
-``url`` where ``types/file.ts`` says ``download_url``, namespace stats read as
-``total_entries`` where ``types/registry.ts`` says ``entity_counts``, an
-incoming-references lookup read as ``references`` where the response type has
-``entity``.
-
-Lifting the exclusion in one step is not possible. The two libs carried 64
-errors: 21 went with a ``@types/node`` dev dependency (the tests that read the
-sources and READMEs through ``node:`` modules), and the other 43 are fixes to
-test code, which CI cannot stay red for while they are worked through. So this check lands the gate with a committed
-baseline, in the same shape as ``check-complexity-ratchet.py`` — which caps
-existing complexity and refuses new complexity rather than demanding a clean
-slate. Per-file counts, not per-lib totals: a per-lib total lets one fix
-elsewhere pay for one new error here, which is the exact drift this is here to
-stop.
+Both libs' tsconfig.json files exclude ``tests/``, so their test files were
+never type-checked: ``vitest`` transpiles with esbuild, which strips types and
+reports nothing, so a test could call a service method with the wrong argument
+count, or assert a field the response type does not have, and stay green
+forever. Lifting the exclusion found 64 such errors, among them tests asserting
+fields the API never sent (an upload read as ``url`` where the answer has
+``download_url``, namespace stats read as ``total_entries`` where they carry
+``entity_counts``) and a test sending a backup parameter the server refuses.
+They were fixed, and each lib's ``tsconfig.test.json`` now checks its tests.
 
 Three ways this gate could pass without checking anything are closed
 explicitly, because all three are how the exclusion stayed invisible:
@@ -34,17 +22,10 @@ explicitly, because all three are how the exclusion stayed invisible:
 - a run where npm is missing reports zero errors, so a non-zero exit with no
   parseable output is an error, never a pass.
 
-Baseline entries only ever go down: a count that exceeds its entry fails as
-"grew", and a count below it fails too, with the number to write back. The
-backlog is therefore visible in the diff of every case that burns it down
-(CASE-1436), and a stale entry cannot quietly make the gate weaker than the
-code.
-
 Usage:
-    check-ts-test-types.py [--lib NAME ...] [--baseline PATH]
-                           [--write-baseline] [--root DIR]
+    check-ts-test-types.py [--lib NAME ...] [--root DIR]
 
-Exit 0 when every lib matches its baseline, 1 when any does. ``npm`` is run
+Exit 0 when every lib's tests type-check, 1 when any does not. ``npm`` is run
 in the lib directory, so the lib's own typescript version does the checking;
 install the libs first (``npm ci``), and build ``@wip/client`` before
 checking ``@wip/react``, which links it.
@@ -62,7 +43,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_BASELINE = REPO / "scripts" / "ts-test-types-baseline.json"
 TS_SUFFIXES = (".ts", ".tsx")
 TEST_PREFIX = "tests/"
 
@@ -79,24 +59,22 @@ Counted = dict[str, dict[str, int]]
 
 @dataclass
 class LibResult:
-    """What one lib's test type-check produced, and how it compares.
+    """What one lib's test type-check produced.
 
     ``blocked`` is a run that did not produce trustworthy numbers at all — the
-    config cannot see the tests, npm was missing, tsc parsed nothing. It is
-    kept apart from ``drift`` (counts that differ from the baseline) because
-    only the latter is something ``--write-baseline`` may legitimately record.
+    config cannot see the tests, npm was missing, tsc parsed nothing — and is
+    reported apart from the type errors the run did find.
     """
 
     name: str
     errors: Counted = field(default_factory=dict)
     test_files: list[str] = field(default_factory=list)
     blocked: list[str] = field(default_factory=list)
-    drift: list[str] = field(default_factory=list)
     skipped: bool = False
 
     @property
     def problems(self) -> list[str]:
-        return self.blocked + self.drift
+        return self.blocked + error_lines(self.name, self.errors)
 
     @property
     def total(self) -> int:
@@ -164,8 +142,8 @@ def config_problems(lib_dir: Path) -> list[str]:
 def run_typecheck(lib_dir: Path) -> str:
     """tsc's full output for the lib's tests, including its file list.
 
-    A non-zero exit is the normal case while the baseline holds real errors;
-    a missing npm is not, and must not read as "no errors".
+    A non-zero exit is how tsc reports type errors, which the output names;
+    a missing npm is not one, and must not read as "no errors".
     """
     try:
         proc = subprocess.run(
@@ -227,35 +205,13 @@ def listed_relative(line: str, lib_dir: Path) -> str | None:
         return None
 
 
-def count(errors: Counted, file_name: str, code: str) -> int:
-    return errors.get(file_name, {}).get(code, 0)
-
-
-def compare(lib: str, errors: Counted, baseline: Counted) -> list[str]:
-    """Refuse growth, and refuse a baseline that is looser than the code.
-
-    The second half is what makes the baseline shrink-only: without it an
-    entry could sit at a number the tree no longer reaches, and the next
-    regression up to that number would pass.
-    """
-    problems = []
-    for file_name in sorted(set(errors) | set(baseline)):
-        for code in sorted(set(errors.get(file_name, {})) | set(baseline.get(file_name, {}))):
-            now, allowed = count(errors, file_name, code), count(baseline, file_name, code)
-            if now > allowed:
-                problems.append(
-                    f"{lib}: {file_name} {code} has {now} error(s), baseline allows {allowed}"
-                )
-            elif now < allowed:
-                advice = (
-                    f"drop the {code} entry"
-                    if now == 0
-                    else f"lower the baseline to {now}"
-                )
-                problems.append(
-                    f"{lib}: {file_name} {code} is down to {now} from {allowed} — {advice}"
-                )
-    return problems
+def error_lines(lib: str, errors: Counted) -> list[str]:
+    """One line per test file and error code, with its count."""
+    return [
+        f"{lib}: {file_name} {code} has {n} error(s)"
+        for file_name in sorted(errors)
+        for code, n in sorted(errors[file_name].items())
+    ]
 
 
 def coverage_problems(lib: LibResult, on_disk: list[str]) -> list[str]:
@@ -269,14 +225,7 @@ def coverage_problems(lib: LibResult, on_disk: list[str]) -> list[str]:
     return problems
 
 
-def load_baseline(path: Path) -> dict[str, Counted]:
-    if not path.is_file():
-        return {}
-    counted: dict[str, Counted] = json.loads(path.read_text())
-    return counted
-
-
-def check_one(name: str, baseline: dict[str, Counted], root: Path) -> LibResult:
+def check_one(name: str, root: Path) -> LibResult:
     lib_dir = root / "libs" / name
     lib = LibResult(name=name)
     if not (lib_dir / "package.json").is_file():
@@ -301,34 +250,11 @@ def check_one(name: str, baseline: dict[str, Counted], root: Path) -> LibResult:
     lib.test_files = [path for path in parsed if path.startswith(TEST_PREFIX)]
     lib.blocked.extend(f"{name}: {line}" for line in orphans)
     lib.blocked.extend(coverage_problems(lib, on_disk))
-    lib.drift.extend(compare(name, lib.errors, baseline.get(name, {})))
     return lib
 
 
 def total_errors(counted: dict[str, Counted]) -> int:
     return sum(n for files in counted.values() for codes in files.values() for n in codes.values())
-
-
-def write_baseline(path: Path, results: list[LibResult], previous: dict[str, Counted]) -> int:
-    """Record today's counts, so shrinking the backlog is one command.
-
-    Refused while a lib is blocked: writing then would drop that lib's entries
-    and leave the file describing a run that never type-checked anything. The
-    new total is printed against the old one, so growth is a number a commit
-    has to account for rather than a diff line to be missed.
-    """
-    blocked = [lib for lib in results if lib.blocked]
-    if blocked:
-        for lib in blocked:
-            for problem in lib.blocked:
-                print(problem)
-        print("--write-baseline refused: not every lib was type-checked")
-        return 1
-    data = {lib.name: lib.errors for lib in results if lib.errors}
-    before, after = total_errors(previous), total_errors(data)
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    print(f"wrote {path}: {after} error(s) over {len(data)} lib(s), was {before}")
-    return 0
 
 
 def report(results: list[LibResult]) -> int:
@@ -342,50 +268,24 @@ def report(results: list[LibResult]) -> int:
         else:
             print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
     if any(lib.problems for lib in results):
-        print(
-            "fix the errors, or --write-baseline to record new counts — only for an "
-            "intended change, and a raised total belongs in the commit message"
-        )
+        print("fix them: `npm run typecheck:tests` in the lib shows each error where it is")
         return 1
-    print("test type-check matches the baseline")
+    print("the libs' tests type-check")
     return 0
-
-
-def stale_entries(baseline: dict[str, Counted], discovered: list[str]) -> list[LibResult]:
-    """Baseline entries for libs that no longer have any tests to check.
-
-    Judged against what is on disk, not against the libs this invocation was
-    asked about, so the per-lib CI leg does not report its siblings stale.
-    """
-    return [
-        LibResult(name=name, blocked=[f"{name}: in the baseline but has no tests/ to check"])
-        for name in sorted(set(baseline) - set(discovered))
-    ]
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lib", action="append", dest="libs", metavar="NAME")
-    ap.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
-    ap.add_argument("--write-baseline", action="store_true")
     ap.add_argument("--root", type=Path, default=REPO)
     args = ap.parse_args(argv)
 
-    if args.write_baseline and args.libs:
-        print("--write-baseline has to run over every lib; with --lib the file loses the others")
-        return 1
     root = args.root.resolve()
-    discovered = discover_libs(root)
-    names = args.libs or discovered
+    names = args.libs or discover_libs(root)
     if not names:
         print("no TypeScript lib with tests found under libs/ — nothing to check")
         return 0
-    baseline = load_baseline(args.baseline)
-    results = [check_one(name, baseline, root) for name in names]
-    results.extend(stale_entries(baseline, discovered))
-    if args.write_baseline:
-        return write_baseline(args.baseline, results, baseline)
-    return report(results)
+    return report([check_one(name, root) for name in names])
 
 
 if __name__ == "__main__":
