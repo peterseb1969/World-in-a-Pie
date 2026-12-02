@@ -2432,7 +2432,9 @@ class TemplateService:
 
         if template.status == "active":
             # Idempotent: already active, served like every other response.
-            return TemplateService._to_template_response(template)
+            return TemplateReactivateResponse(
+                **TemplateService._to_template_response(template).model_dump(),
+            )
 
         errors, _warnings = await TemplateService._validate_activation_set(
             [template], template.namespace

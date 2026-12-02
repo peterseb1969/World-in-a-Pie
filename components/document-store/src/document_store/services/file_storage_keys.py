@@ -143,4 +143,5 @@ async def _holds_the_files_bytes(storage: _Store, key: str, checksum: Any) -> bo
     import hashlib
 
     data = await storage.download(key)
-    return await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest()) == checksum
+    digest: str = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+    return bool(digest == checksum)

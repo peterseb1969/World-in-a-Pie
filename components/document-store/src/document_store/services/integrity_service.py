@@ -619,10 +619,10 @@ _MISSING = object()
 
 
 async def _identity_shape_for(
-    template_id: str, version: int
+    template_id: str, version: int | None
 ) -> Any:
     """The template version's (identity_fields, fields, referent_identity_paths),
-    cached. ``_MISSING`` = the store has no such version (cached); None = the
+    cached; version None is the template's latest. ``_MISSING`` = the store has no such version (cached); None = the
     store could not be asked (not cached).
 
     Both halves are needed to recompute a hash: identity_fields names the

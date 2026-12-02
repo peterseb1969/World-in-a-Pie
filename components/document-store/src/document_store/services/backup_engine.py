@@ -20,6 +20,7 @@ import logging
 import os
 import socket
 from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
@@ -757,7 +758,7 @@ def _template_index(
 
 
 def _resolve_template_ref(
-    ref: str, namespace: str,
+    ref: object, namespace: str,
     versions: dict[str, list[int]], by_value: dict[tuple[str, str], str],
 ) -> str | None:
     """The template_id a ref (``extends`` or a nested slot) names among the
@@ -1876,8 +1877,8 @@ def _would_restore(
             if not _left_out(entity_type, row, skipped, dropped)
         )
     if entry is not None:
-        return getattr(entry.counts, entity_type, 0)
-    return reader.entity_count(entity_type, namespace=src)
+        return int(getattr(entry.counts, entity_type, 0))
+    return int(reader.entity_count(entity_type, namespace=src))
 
 
 def _recorded_export_time(manifest: Any) -> datetime | None:
@@ -2448,7 +2449,7 @@ def _shared_document_id_error(mode: str, src: str, tgt: str, detail: str) -> str
 
 def _written_rows(
     chain: list[dict[str, Any]], held: set[str], head_only: set[str],
-    held_rows: dict[tuple[str, int], int] | None, dropped: set[str] = frozenset(),
+    held_rows: dict[tuple[str, int], int] | None, dropped: AbstractSet[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The rows of one archived chain the merge writes, counting the ones the
     target holds back into ``held_rows``. A dropped chain writes nothing and
@@ -6427,11 +6428,11 @@ class DirectRestoreEngine:
         unplaceable: dict[str, dict[str, Any]] = {}
         for (template_id, number), doc_ids in rows_per_version.items():
             template = alignment[template_id]
-            version = template.versions.get(number)
-            if version is not None and version.target_version is not None:
+            settled = template.versions.get(number)
+            if settled is not None and settled.target_version is not None:
                 continue
             reason = (
-                version.reason if version is not None
+                settled.reason if settled is not None
                 else "the archive does not carry this template version"
             )
             for doc_id in doc_ids:
@@ -7247,7 +7248,7 @@ class DirectRestoreEngine:
             },
             row,
         )
-        return result.matched_count > 0
+        return int(result.matched_count) > 0
 
     async def _flush_overwrites(
         self,
@@ -9015,6 +9016,7 @@ class DirectRestoreEngine:
         rows, blobs = _dry_run_blob_scope(
             set(checksums), set(reader.list_blobs()), only=only, new_ids=new_ids,
         )
+        unchecked: list[str]
         if new_ids:
             missing, unchecked = sorted(rows - blobs), []
         else:

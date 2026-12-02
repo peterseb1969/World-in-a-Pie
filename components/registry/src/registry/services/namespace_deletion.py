@@ -667,7 +667,7 @@ async def sweep_key_batches() -> int:
         "_id": {"$nin": list(referenced)},
         "created_at": {"$lt": datetime.now(UTC) - _ORPHAN_BATCH_AGE},
     })
-    return result.deleted_count
+    return int(result.deleted_count)
 
 
 def _claimed_at_creation(journal: DeletionJournal) -> None:

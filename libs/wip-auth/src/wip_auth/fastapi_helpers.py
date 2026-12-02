@@ -40,6 +40,9 @@ from .resolve import (
 
 logger = logging.getLogger(__name__)
 
+# A bulk response the answer helpers adjust in place and hand back.
+_Response = typing.TypeVar("_Response")
+
 
 async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityError | None:
     """``error`` narrowed to the candidates the caller may read; None when it
@@ -742,12 +745,13 @@ class AmbiguousItems:
         self.held = held
         self.items = [items[i] for i in self.positions]
 
-    def answer(self, response: Any) -> Any:
+    def answer(self, response: _Response) -> _Response:
         """``response`` (for ``items``) as the response for every item."""
+        answered: Any = response
         if not self.held:
             return response
-        item_model = typing.get_args(type(response).model_fields["results"].annotation)[0]
-        results = list(response.results)
+        item_model = typing.get_args(type(answered).model_fields["results"].annotation)[0]
+        results = list(answered.results)
         stopped = self._stop_at_first and any(r.status in ("error", "skipped") for r in results)
         for result in results:
             result.index = self.positions[result.index]
@@ -761,10 +765,10 @@ class AmbiguousItems:
                 item_model(index=index, status="error", **ambiguity.result_fields())
                 for index, ambiguity in self.held.items()
             ]
-            response.failed += len(self.held)
+            answered.failed += len(self.held)
         results.sort(key=lambda result: result.index)
-        response.results = results
-        response.total += len(self.held) + len(self.skipped)
+        answered.results = results
+        answered.total += len(self.held) + len(self.skipped)
         return response
 
 
@@ -793,9 +797,10 @@ class SubmittedIds:
         self._fields = fields
         self._submitted = [{field: _field_value(item, field) for field in fields} for item in items]
 
-    def answer(self, response: Any) -> Any:
+    def answer(self, response: _Response) -> _Response:
         """``response`` with each error result naming its ids as submitted."""
-        for result in response.results:
+        answered: Any = response
+        for result in answered.results:
             if getattr(result, "status", None) != "error":
                 continue
             if not 0 <= result.index < len(self._items):
