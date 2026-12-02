@@ -289,7 +289,7 @@ per host, again whenever it is recreated.
 ```bash
 scripts/podman-machine-tune.sh --measure          # read-only: journal lines per 10 min, by source
 scripts/podman-machine-tune.sh                    # podman service to --log-level=warn
-scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (SystemMaxUse)
+scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (SystemMaxUse); not needed once quiet
 ```
 
 The podman API service runs at `--log-level=info` by default, and every
@@ -307,11 +307,23 @@ place of the journal: a container keeps its driver until it is created
 again, and `podman logs` reads either. A healthcheck keeps
 the level its container started with, so the script lists the containers
 still at `info`; restart them, or recreate the install. The services
-themselves no longer log successful `/ready` and `/health` probes.
+themselves no longer log successful `/ready` and `/health` probes. The script
+asks podman what it reads after writing these settings: a podman that cannot
+read them gets them removed again, and the run fails.
 
-Size `--journal-max` from `--measure` taken after that, for the days of
-history you want to keep: at the default 4 GB and a noisy host, the journal
-can rotate an incident out within hours. A Gitea runner on the same host
+`--measure` counts the system journal, not one user's view of it. A user in
+neither the `systemd-journal` nor the `adm` group reads it with `sudo`; with
+no password-free `sudo`, `--measure` refuses rather than report a quiet host.
+
+With the sources quiet, the default journal size keeps enough history, and no
+cap is set. On the development podman machine (podman 6.1.4, 2026-12-02), after
+these settings and with the CI runner's containers on capped files: about
+5,300 to 6,100 lines per 10 minutes, down from 87,000 to 107,000 before;
+mostly `audit` (55–57%), then `kernel` and `systemd`, no podman `info` lines,
+no test or CI containers. The 4 GB default then held about 13 days (oldest
+entry 2026-11-19), when the noisy host had rotated incidents out within hours.
+A cap would only shorten that history. Use `--journal-max` where disk is
+short, sized from the journal's growth per day for the days you need. A Gitea runner on the same host
 logs every job container to the journal too; adding
 `--log-driver k8s-file --log-opt max-size=10m` to `container.options` in the
 runner's `config.yaml` keeps them out. A job's service containers take no

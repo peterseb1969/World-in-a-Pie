@@ -40,6 +40,7 @@ fixed or made configurable:
   `warn`, and the install says nothing.
 
 **Action:** run `scripts/podman-machine-tune.sh` once per podman host, then
-restart the containers it lists as still logging at `info`. Size
-`--journal-max` from `--measure` once the sources above are quiet
+restart the containers it lists as still logging at `info`. With the sources
+above quiet, the default journal size keeps about two weeks, and no
+`--journal-max` cap is needed; set one only where disk is short
 (`docs/deploy/dev/README.md`, Prerequisites; `docs/deploy/podman/README.md`).
