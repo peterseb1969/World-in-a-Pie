@@ -5456,7 +5456,10 @@ async def validate_namespace(
     it completes, and `result.status` is healthy, warning, error or
     incomplete (a check could not run because a store did not answer), with
     `result.issues` carrying a capped sample and `result.issues_truncated`
-    saying how many more there were.
+    saying how many more there were. A check these parameters switched off is
+    neither a finding nor an unchecked one: `result.summary.checks_disabled`
+    names it, so a `healthy` with a check listed there covers less than the
+    same verdict with an empty list.
 
     The identity check is the one nothing else performs. A document's identity
     hash decides whether a write becomes a new version or a new document, it
