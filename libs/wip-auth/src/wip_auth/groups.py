@@ -27,8 +27,8 @@ SERVICES_GROUP: Final = "wip-services"
 # namespace's data: the stores ask the Registry per namespace, and that
 # answer gives admin everywhere to wip-admins alone, leaving a wip-services
 # key with its grants. The one widening is inside the Registry, at its own
-# identity doors (entries, search, synonyms), where either group reaches
-# every namespace not locked for deletion.
+# resolution and search doors, where either group reaches every namespace not
+# locked for deletion.
 PRIVILEGED_GROUPS: Final = frozenset({ADMIN_GROUP, SERVICES_GROUP})
 
 
