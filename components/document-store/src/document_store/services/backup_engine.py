@@ -2512,6 +2512,34 @@ def _alignment_outcome(version: Any, held_rows: int) -> str:
     return "unplaced"
 
 
+def _rewind_alignment(plan: DefinitionsPlan, tallied: tuple[int, int, int]) -> None:
+    """Undo one settling pass's tallies, so a pass that repeats leaves the
+    plan as the last pass found it.
+
+    ``settle_alignment`` counts every version it maps and reports each field
+    the target kept, and a repeated pass produces the whole set again:
+    without rewinding, the second pass would double the count of aligned
+    versions and list the same refusals and kept fields twice."""
+    aligned, wins, refusals = tallied
+    plan.aligned = aligned
+    del plan.target_wins[wins:]
+    del plan.incompatibilities[refusals:]
+
+
+def _report_left_out(
+    report: dict[str, Any], left_out: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Put every document the alignment left out on the report, across all the
+    rounds it took: a document an earlier round removed is no longer among the
+    rows the last round counted, but it is still the one that stayed out."""
+    report["unplaceable_documents"] = list(left_out.values())[:ALIGNMENT_UNPLACEABLE_SAMPLE]
+    report["unplaceable_count"] = len(left_out)
+    report["unplaceable_truncated"] = max(
+        0, len(left_out) - ALIGNMENT_UNPLACEABLE_SAMPLE
+    )
+    return report
+
+
 def _alignment_report(
     alignment: dict[str, Any],
     rows_per_version: dict[tuple[str, int], list[str]],
@@ -2568,6 +2596,16 @@ def _pinned_versions(
         alignment, chains, held, head_only=head_only, dropped=dropped,
     )
     return set(rows_per_version)
+
+
+def _clash_identity_map(plan: Any, archived_ids: set[str]) -> dict[str, str]:
+    """Archived document id -> the target's id it clashes with, for every
+    clash the target holds under another id. The target keeping that copy is
+    true whatever the merge writes for the archived one."""
+    return {
+        old_id: new_id for old_id, new_id in plan.mapping.items()
+        if old_id in archived_ids
+    }
 
 
 def _archived_clash_ids(plan: Any, archived_ids: set[str]) -> dict[int, str]:
@@ -5333,23 +5371,21 @@ class DirectRestoreEngine:
         ``dropped`` are documents the merge leaves out before this (edges to
         an endpoint this install lacks): they write nothing and count
         nowhere. With ``skip_documents`` no document arrives: every version
-        is history."""
+        is history.
+
+        Leaving a document out moves it out of the target's held set as well,
+        so the settling runs to a fixed point (_leave_out_unplaceable)."""
         dropped = dropped or set()
         if skip_documents:
             doc_groups = {}
-        held: set[str] = set()
-        head_only: set[str] = set()
-        if not skip_documents:
-            held, head_only = await self._held_documents(
-                reader, manifest, targets, src, tgt, archive_entities, doc_groups,
-                remapper, redirects, on_clash=on_clash,
-            )
-        pinned = await self._off_loop(
-            _pinned_versions, definitions.alignment, reader, src, doc_groups, held,
-            head_only, dropped,
+        tallied = (
+            definitions.aligned, len(definitions.target_wins), len(definitions.incompatibilities),
         )
-        kept_before = len(definitions.target_wins)
-        planner.settle_alignment(definitions, pinned)
+        doc_groups, left_out, report = await self._leave_out_unplaceable(
+            definitions, planner, reader, manifest, targets, src, tgt,
+            archive_entities, doc_groups, remapper, redirects,
+            on_clash=on_clash, dropped=dropped, tallied=tallied,
+        )
         phase = "phase_dry_run" if dry_run else "phase_definitions"
         if definitions.aligned:
             self._emit(
@@ -5357,11 +5393,8 @@ class DirectRestoreEngine:
                 f"[{tgt}] templates: {definitions.aligned} version(s) aligned onto "
                 "a target version",
             )
-        self._emit_kept(tgt, definitions.target_wins[kept_before:], phase)
-        unplaceable, report = await self._off_loop(
-            self._settle_alignment,
-            definitions.alignment, reader, src, doc_groups, held, head_only, dropped,
-        )
+        self._emit_kept(tgt, definitions.target_wins[tallied[1]:], phase)
+        report = _report_left_out(report, left_out)
         self._emit_alignment(tgt, report, dry_run=dry_run)
         self._enforce_definitions_gate(tgt, definitions, alignment_report=report)
         remapper.version_map = {
@@ -5369,9 +5402,107 @@ class DirectRestoreEngine:
             for archive_id, alignment in definitions.alignment.items()
             for version, target_version in alignment.version_map().items()
         }
-        if unplaceable:
-            doc_groups = _drop_merge_rows(archive_entities, doc_groups, unplaceable)
-        return doc_groups, report, unplaceable
+        return doc_groups, report, set(left_out)
+
+    async def _leave_out_unplaceable(
+        self,
+        definitions: DefinitionsPlan,
+        planner: DefinitionsPlanner,
+        reader: ArchiveReader,
+        manifest: Any,
+        targets: list[tuple[str, str]],
+        src: str,
+        tgt: str,
+        archive_entities: dict[str, list[dict[str, Any]]],
+        doc_groups: dict[str, list[dict[str, Any]]] | None,
+        remapper: _AligningRemapper,
+        redirects: dict[str, str],
+        *,
+        on_clash: str,
+        dropped: set[str],
+        tallied: tuple[int, int, int],
+    ) -> tuple[dict[str, list[dict[str, Any]]] | None, dict[str, dict[str, Any]], dict[str, Any]]:
+        """Settle the versions, and take back the rows that no target version
+        can take, until a settling pass leaves nothing new out.
+
+        A document identified through another archived document is matched only
+        while that other document arrives. So a pass that leaves a document out
+        unholds the document identified through it, which then pins a version
+        the first pass never counted. Each pass hands the held probe the rows
+        the merge still writes, which is what pass 2 receives, so the probe
+        cannot plan a document the merge will not write. Only rows leave, none
+        return, so the passes end.
+
+        A document the target holds keeps the identity it holds it under even
+        when its own row stays out: the target still has that copy, and a
+        reference naming the archived document resolves to it rather than
+        making the referencing document a second copy.
+
+        Returns the rows pass 2 gets, and every document left out with the
+        version it named and why that version has no place, and the report of
+        the last pass."""
+        # The rows the versions are judged on: what arrives, less what a clash
+        # policy holds back. A document a pass leaves out keeps counting here —
+        # its head row is the row no target version would take, which is why it
+        # stayed out — while pass 2 receives the rows without it.
+        arriving = doc_groups
+        judged_head_only: set[str] = set()
+        left_out: dict[str, dict[str, Any]] = {}
+        while True:
+            held, head_only, mapped = await self._held_documents(
+                reader, manifest, targets, src, tgt, archive_entities, doc_groups,
+                remapper, redirects, on_clash=on_clash,
+            )
+            judged_head_only |= head_only
+            unplaced, report = await self._settle_versions(
+                definitions, planner, reader, src, arriving, held,
+                head_only | (judged_head_only & left_out.keys()), dropped,
+                rewound=bool(left_out), tallied=tallied,
+            )
+            new = set(unplaced) - left_out.keys()
+            if not new:
+                break
+            for doc_id in new:
+                target_id = mapped.get(doc_id)
+                if target_id is not None:
+                    remapper.add_document_mapping(doc_id, target_id)
+            left_out.update({doc_id: unplaced[doc_id] for doc_id in new})
+            doc_groups = _drop_merge_rows(archive_entities, doc_groups, new)
+        return doc_groups, left_out, report
+
+    async def _settle_versions(
+        self,
+        definitions: DefinitionsPlan,
+        planner: DefinitionsPlanner,
+        reader: ArchiveReader,
+        src: str,
+        arriving: dict[str, list[dict[str, Any]]] | None,
+        held: set[str],
+        head_only: set[str],
+        dropped: set[str],
+        *,
+        rewound: bool,
+        tallied: tuple[int, int, int],
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        """One settling pass: the versions the arriving rows pin, decided
+        against the target, and the documents among those rows whose pin has
+        no place.
+
+        ``rewound`` is a repeat pass: it re-decides every version the first
+        pass decided along with the new ones, so it starts from the tallies
+        this plan had before any settling, and the plan ends holding exactly
+        what this pass found."""
+        pinned = await self._off_loop(
+            _pinned_versions, definitions.alignment, reader, src, arriving, held,
+            head_only, dropped,
+        )
+        if rewound:
+            _rewind_alignment(definitions, tallied)
+        planner.settle_alignment(definitions, pinned)
+        return await self._off_loop(
+            self._settle_alignment,
+            definitions.alignment, reader, src, arriving, held, head_only, dropped,
+        )
 
     async def _held_documents(
         self,
@@ -5386,9 +5517,10 @@ class DirectRestoreEngine:
         redirects: dict[str, str],
         *,
         on_clash: str,
-    ) -> tuple[set[str], set[str]]:
+    ) -> tuple[set[str], set[str], dict[str, str]]:
         """The archived documents the target already holds, as pass 2 finds
-        them, split by what the merge writes for each: (held, head_only).
+        them, split by what the merge writes for each: (held, head_only), with
+        the id each archived document the target holds it under.
 
         Files, then documents, are planned against the target until no new
         mapping appears, on copies, so nothing here reaches the real pass 2.
@@ -5402,14 +5534,16 @@ class DirectRestoreEngine:
         ``overwrite`` / ``newer`` the ones the archive does not win
         (_archive_wins: an identical copy, or under ``newer`` a copy that is
         not strictly newer). ``head_only`` are the clashes the archive wins:
-        only their head row is appended."""
+        only their head row is appended. The mapping covers every clash under
+        another id — the id the target's copy survives under, which is what a
+        reference to the archived document has to name."""
         probe_entities = {
             entity_type: archive_entities[entity_type]
             for entity_type in ("files", "documents")
             if archive_entities.get(entity_type) is not None
         }
         if not probe_entities.get("documents"):
-            return set(), set()
+            return set(), set(), {}
         archived_ids = {
             str(row.get("document_id")) for row in probe_entities["documents"]
         }
@@ -5420,10 +5554,11 @@ class DirectRestoreEngine:
         )
         plan = built.get("documents")
         if plan is None or not plan.clashes:
-            return set(), set()
+            return set(), set(), {}
         archive_id_of = _archived_clash_ids(plan, archived_ids)
+        held_map = _clash_identity_map(plan, archived_ids)
         if on_clash == "skip":
-            return set(archive_id_of.values()), set()
+            return set(archive_id_of.values()), set(), held_map
         heads = await self._off_loop(
             _archived_heads, reader, src, probe_groups, probe_remapper,
             set(archive_id_of.values()),
@@ -5432,7 +5567,10 @@ class DirectRestoreEngine:
         full_heads = await self._full_target_heads(
             self._mongo[db_name][coll_name], tgt, plan.clashes,
         )
-        return self._split_by_policy(plan.clashes, archive_id_of, heads, full_heads, on_clash)
+        held, head_only = self._split_by_policy(
+            plan.clashes, archive_id_of, heads, full_heads, on_clash,
+        )
+        return held, head_only, held_map
 
     def _split_by_policy(
         self,
@@ -6227,7 +6365,7 @@ class DirectRestoreEngine:
         held: set[str] | None = None,
         head_only: set[str] | None = None,
         dropped: set[str] | None = None,
-    ) -> tuple[set[str], dict[str, Any]]:
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """Finish the template alignment against the arriving documents.
 
         A version mapped onto a target version that lacks some of its fields
@@ -6238,7 +6376,9 @@ class DirectRestoreEngine:
         and the clash policy skips them): their rows are counted as held.
         ``dropped`` are documents the merge leaves out for another reason
         (an unresolved edge): their rows are not counted at all.
-        Returns the unplaceable document ids and the report for the job.
+        Returns the documents that pin a version mapping nowhere, by id, each
+        with the version it names and why that version has no place, and the
+        report for the job.
         """
         chains: Any = (
             doc_groups.values() if doc_groups is not None else iter_chains(reader, src)
@@ -6274,7 +6414,7 @@ class DirectRestoreEngine:
                 entry["versions"][str(number)] = reason
 
         report = _alignment_report(alignment, rows_per_version, unplaceable, held, held_rows)
-        return set(unplaceable), report
+        return unplaceable, report
 
     def _emit_alignment(
         self, namespace: str, report: dict[str, Any], *, dry_run: bool
