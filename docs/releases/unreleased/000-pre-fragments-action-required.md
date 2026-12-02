@@ -2064,10 +2064,11 @@ with the same schema, is the same definition: retiring says nothing about what
 a definition accepts, and the target keeps its own standing, since
 deactivating it is an operator's decision. The difference is reported among
 the fields where the target's value won. A schema difference still refuses —
-and so does a draft on either side. A draft is not a retirement: it marks a
-definition that was never activated, never reference-validated and not usable
-by documents, so against an active definition on the other side it is a real
-difference, and the pair is refused.
+and so does a draft on either side (a template draft: a terminology has no
+draft state). A draft is not a retirement: it marks a definition that was never
+activated, never reference-validated and not usable by documents, so whatever
+the other side's status is — active or inactive — it is a real difference, and
+the pair is refused.
 
 Neither change makes a merge of two archives with drifted **versioned**
 bootstrap templates work on its own: `migrate` leaves each document's
