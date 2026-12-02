@@ -1980,21 +1980,35 @@ def _resync_command(namespace: str, verdict: str) -> str:
     return f"POST /api/reporting-sync/sync/batch?namespace={namespace}{force}"
 
 
-def _parity_rows(parity: dict[str, Any]) -> int:
-    """The rows the namespace's reporting tables hold, document tables and
-    the term tables alike: the signal that a sync landing its pages is making
-    progress. The definitions sweep writes only term tables, so counting the
-    document tables alone read it as stalled."""
+def _parity_surface_rows(parity: dict[str, Any], surface: str) -> int:
+    """The rows this answer counted on one surface: ``templates`` (document
+    tables) or ``derived_tables`` (the term tables)."""
     return sum(
         int(t.get("actual_rows") or 0)
-        for key in ("templates", "derived_tables")
-        for t in parity.get(key) or []
+        for t in parity.get(surface) or []
         if isinstance(t, dict)
     )
 
 
+def _parity_rows(parity: dict[str, Any]) -> int:
+    """The rows the namespace's reporting tables hold, document tables and
+    the term tables alike: the signal that a sync landing its pages is making
+    progress. The definitions sweep writes only term tables, so counting the
+    document tables alone read it as stalled.
+
+    Only the document tables have an expectation here (``_parity_expected``),
+    and it is in documents, so this sum is for stall detection and never for a
+    progress line of its own against that expectation."""
+    return _parity_surface_rows(parity, "templates") + _parity_surface_rows(
+        parity, "derived_tables"
+    )
+
+
 def _parity_expected(parity: dict[str, Any]) -> int:
-    """The rows reporting expects for the namespace."""
+    """The document rows reporting expects for the namespace. The term tables
+    are not in it: their counts are in terms and closure rows, not documents,
+    and an all_versions template contributes nothing (both of its counts are
+    null)."""
     return sum(
         int(t.get("expected_documents") or 0) for t in parity.get("templates") or []
     )
@@ -8292,10 +8306,13 @@ class DirectRestoreEngine:
             rows = _parity_rows(parity)
             if rows != last_rows:
                 last_rows, last_change = rows, now
+                doc_rows = _parity_surface_rows(parity, "templates")
+                term_rows = _parity_surface_rows(parity, "derived_tables")
                 self._emit(
                     "phase_reporting_parity",
-                    f"[{namespace}] reporting catching up: {rows} of "
-                    f"{_parity_expected(parity)} rows",
+                    f"[{namespace}] reporting catching up: {doc_rows} of "
+                    f"{_parity_expected(parity)} document rows, "
+                    f"{term_rows} term-table rows",
                 )
             if now - last_change >= self._REPORTING_SYNC_STALL_S:
                 return _waited_out(
