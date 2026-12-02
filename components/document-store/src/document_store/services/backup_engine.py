@@ -6835,9 +6835,9 @@ class DirectRestoreEngine:
                 "namespace that holds them first. One of them may be an edge "
                 "document that drop_unresolved_edges left out because its "
                 "endpoint is not on this install, though it is in the archive "
-                "(referents.dropped_edges on the job lists each): then merge "
-                "without the documents that reference it, or bring its "
-                "endpoint onto this install first."
+                "(the run warns about each edge it leaves out for that "
+                "reason): merge without the documents that reference it, or "
+                "bring its endpoint onto this install first."
             )
 
     def _enforce_merge_gates(
