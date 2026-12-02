@@ -1694,10 +1694,11 @@ class TemplateService:
 
         The spread runs after the write that set the strategy has landed, so a
         failure here cannot unsay that write: the answer stays the write's own —
-        changed, with its event published — and carries this warning instead of
-        failing. The versions can then disagree until a write sets the strategy
-        again, which is what the warning names; the spread is idempotent, so any
-        write naming the strategy closes the gap.
+        changed, with its event published unless the template is a draft — and
+        carries this warning instead of failing. The versions can then disagree
+        until a write sets the strategy again, which is what the warning names;
+        the spread is idempotent, so any write naming the strategy closes the
+        gap.
 
         ``announce_aligned`` is for a caller that changed nothing of its own —
         a repeat of the config the template already holds. The siblings the
@@ -1705,8 +1706,11 @@ class TemplateService:
         reported like any other write: named in the answer, and published as one
         TEMPLATE_UPDATED, since the consumers that hold a template until a
         template event clears it would otherwise keep the strategy this repair
-        just replaced. A draft announces nothing, as create and the version path
-        also hold.
+        just replaced.
+
+        Every spread path above publishes for an active template only: a draft
+        announces nothing, as create and the version path also hold, and
+        activation is the event that brings it into service.
         """
         strategy = (template.reporting or ReportingConfig()).sync_strategy
         try:
@@ -1719,8 +1723,8 @@ class TemplateService:
             )
             return [
                 f"sync_strategy {strategy!r} is set on version {template.version} of "
-                f"'{template.value}' but could not be propagated to its other versions "
-                f"({type(exc).__name__}: {exc}): they may still disagree. A later write "
+                f"'{template.value}' but may not have reached all of its other versions "
+                f"({type(exc).__name__}: {exc}): some may still disagree. A later write "
                 "that sets the strategy propagates it again."
             ]
         if not aligned or not announce_aligned:
@@ -2019,11 +2023,14 @@ class TemplateService:
             original.updated_by = actor
             await original.save()
             warnings = await TemplateService._propagate_sync_strategy(original)
-            await publish_template_event(
-                EventType.TEMPLATE_UPDATED,
-                TemplateService._template_to_event_payload(original),
-                changed_by=actor,
-            )
+            # A draft announces nothing, as the new-version path and the repair
+            # hold: activation is what announces a draft.
+            if original.status != "draft":
+                await publish_template_event(
+                    EventType.TEMPLATE_UPDATED,
+                    TemplateService._template_to_event_payload(original),
+                    changed_by=actor,
+                )
             # Changed in place: no version, but not "unchanged" either.
             return TemplateUpdateResponse(
                 template_id=original.template_id,

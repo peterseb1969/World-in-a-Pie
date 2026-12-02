@@ -5,7 +5,8 @@ strategy has landed. A failure there used to answer the caller with an error for
 a write that had happened, and drop TEMPLATE_UPDATED, leaving the versions
 disagreeing with nothing said about it. Now:
 
-- the write answers as itself (updated, with its event published) and the failed
+- the write answers as itself (updated, with its event published — a draft
+  excepted, since drafts announce nothing until activation) and the failed
   spread is a warning naming the versions left behind;
 - the spread is idempotent, so a later write naming the strategy realigns them,
   and a repeat of the stored config repairs the versions left behind on either
@@ -87,7 +88,7 @@ async def test_a_failed_spread_reports_the_write_that_landed(client: AsyncClient
     item = resp.json()["results"][0]
     assert item["status"] == "updated", item
     assert not item.get("error_code"), item
-    assert [w for w in item["warnings"] if "could not be propagated" in w], item
+    assert [w for w in item["warnings"] if "may not have reached all" in w], item
     # The in-place change stands; only the sibling is left behind.
     assert await _strategies(tid) == {1: "all_versions", 2: "latest_only"}
 
@@ -130,7 +131,7 @@ async def test_a_failed_spread_on_a_new_version_still_versions_and_publishes(
     item = result["results"][0]
     assert item["status"] == "updated", item
     assert item["is_new_version"] is True
-    assert [w for w in item["warnings"] if "could not be propagated" in w], item
+    assert [w for w in item["warnings"] if "may not have reached all" in w], item
     assert publish.await_args.args[0] == EventType.TEMPLATE_UPDATED
     assert await _strategies(first["id"]) == {1: "latest_only", 2: "all_versions"}
 
@@ -266,3 +267,73 @@ async def test_a_spread_that_succeeds_says_nothing(client: AsyncClient, auth_hea
     item = resp.json()["results"][0]
     assert item["status"] == "unchanged", item
     assert not item.get("warnings"), item
+
+
+@pytest.mark.asyncio
+async def test_an_in_place_reporting_change_on_a_draft_announces_nothing(
+    client: AsyncClient, auth_headers: dict,
+):
+    """A draft is not in service: every spread path holds the create path's draft
+    rule, and activation is what announces the template."""
+    tid = (await _post(client, auth_headers, [
+        _payload("SPREAD10_1422", fields=[CODE],
+                 reporting={"sync_strategy": "all_versions"}, status="draft"),
+    ]))["results"][0]["id"]
+    assert (await Template.find_one({"template_id": tid, "version": 1})).status == "draft"
+
+    with patch(_PUBLISH, new=AsyncMock()) as publish:
+        item = (await client.put(TEMPLATES, headers=auth_headers, json=[
+            {"template_id": tid, "reporting": {"sync_strategy": "latest_only"}},
+        ])).json()["results"][0]
+
+    assert item["status"] == "updated", item
+    # The write stands on its own; only its announcement is withheld.
+    assert await _strategies(tid) == {1: "latest_only"}
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_same_in_place_reporting_change_on_an_active_template_announces_once(
+    client: AsyncClient, auth_headers: dict,
+):
+    """A draft is the only thing that silences this path: an active template's
+    reporting change keeps its event."""
+    tid = (await _post(client, auth_headers, [
+        _payload("SPREAD11_1422", fields=[CODE], reporting={"sync_strategy": "all_versions"}),
+    ]))["results"][0]["id"]
+
+    with patch(_PUBLISH, new=AsyncMock()) as publish:
+        item = (await client.put(TEMPLATES, headers=auth_headers, json=[
+            {"template_id": tid, "reporting": {"sync_strategy": "latest_only"}},
+        ])).json()["results"][0]
+
+    assert item["status"] == "updated", item
+    publish.assert_awaited_once()
+    assert publish.await_args.args[0] == EventType.TEMPLATE_UPDATED
+
+
+@pytest.mark.asyncio
+async def test_the_failure_warning_claims_only_what_it_knows(
+    client: AsyncClient, auth_headers: dict,
+):
+    """The spread is two writes — align the siblings that carry a reporting
+    config, then give the strategy to the versions that carry none — so a failure
+    can leave the first one landed. The warning cannot claim none of it spread."""
+    tid = await _two_versions(client, auth_headers, "SPREAD12_1422")
+
+    with (
+        patch("template_store.services.template_service.TemplateService._one_sync_strategy",
+              new=AsyncMock(side_effect=_SPREAD_DOWN)),
+        patch(_PUBLISH, new=AsyncMock()),
+    ):
+        resp = await client.put(TEMPLATES, headers=auth_headers, json=[
+            {"template_id": tid, "reporting": {"sync_strategy": "latest_only"}},
+        ])
+
+    warnings = [
+        w for w in resp.json()["results"][0]["warnings"]
+        if "is set on version" in w
+    ]
+    assert len(warnings) == 1, resp.json()["results"][0]
+    assert "may not have reached all of its other versions" in warnings[0], warnings
+    assert "could not be propagated" not in warnings[0], warnings
