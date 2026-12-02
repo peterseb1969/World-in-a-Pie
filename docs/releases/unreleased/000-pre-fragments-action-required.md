@@ -1377,10 +1377,12 @@ and document-store now follow it too, through one shared rule in wip-auth.
 ### template-store does not read a Def-Store outage as an answer
 
 - **Integrity scan:** a terminology check Def-Store could not answer was
-  skipped and the scan said `healthy`. It is listed in `checks_skipped`, the
-  status is `unknown`, and `GET /health/integrity` answers **503** with the
-  same body (reporting-sync then counts template-store as unavailable). The
-  summary says `truncated` when more templates matched than `limit`. The scan
+  skipped and the scan said `healthy`. It is listed in `checks_skipped` and the
+  status is `incomplete`. The scan answers **200** with that verdict and its
+  findings: a check that ran and could not look at everything is not a refused
+  request, and reporting-sync folds a store's verdict whatever status it arrives
+  on, so the orphans it did find still reach the aggregate. The summary says
+  `truncated` when more templates matched than `limit`. The scan
   also reads a template reference by its active version (a parent whose v1
   is retired no longer reads as inactive), reads a draft's value and
   `ns:VALUE` forms, checks pinned versions, and scans a reference field's
@@ -1391,8 +1393,9 @@ and document-store now follow it too, through one shared rule in wip-auth.
 - **`?refs=portable`:** a terminology Def-Store could not look up was served
   as its instance id inside a 200; the read now answers 503. An uncaught
   Def-Store failure anywhere answers 503, not 500.
-- **Action:** monitoring that read `status: healthy` from a 200 sees 503 /
-  `unknown` while Def-Store is down.
+- **Action:** monitoring that read `status: healthy` from the scan's 200 sees
+  `incomplete` from the same 200 while Def-Store is down — the scan's status line
+  does not change; the portable read above is the one that becomes a 503.
 
 ### No template is deleted while Document Store cannot answer
 
