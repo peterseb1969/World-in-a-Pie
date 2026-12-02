@@ -177,10 +177,11 @@ class BatchSyncService:
         namespace, as in _find_active_job's overlap rule. Parity asks this so a
         row the sync has not written yet reads as "still syncing", never as a gap
         the operator has to chase: a sweep leaves no job record for a check to
-        find, so this is where that knowledge lives. A retry loop that has failed
-        every attempt since it started — a closure rebuild, or a backfill step
-        that has not reached its source — is not counted: that is a gap to name,
-        not progress to wait for.
+        find, so this is where that knowledge lives. A retry loop that has
+        stopped getting further — a closure rebuild failing every attempt, or a
+        backfill step whose listing no longer reaches more rows than the attempt
+        before it — is not counted: that is a gap to name, not progress to wait
+        for.
         """
         scopes = (namespace, None)
         for job in self._jobs.values():
