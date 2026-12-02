@@ -628,8 +628,6 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
         }},
     )
     if result.matched_count == 1:
-        ns.status = status
-        ns.deletion_journal_id = None
         return True
     return await Namespace.get_motor_collection().find_one(held, {"_id": 1}) is None
 
