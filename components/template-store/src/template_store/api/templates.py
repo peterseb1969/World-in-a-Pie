@@ -173,6 +173,7 @@ async def list_templates(
     if extends:
         extends = await resolve_or_404(
             extends, "template", namespace, param_name="extends", strict=True,
+            readable=True,
         )
 
     templates, total = await TemplateService.list_templates(

@@ -14,6 +14,7 @@ from beanie.odm.utils.encoder import Encoder
 from pymongo import ReturnDocument
 
 from wip_auth import RegistryUnavailableError
+from wip_auth.fastapi_helpers import entity_visible
 from wip_auth.resolve import resolve_entity_ids
 
 # Import identity helper from wip-auth
@@ -66,6 +67,7 @@ async def resolve_allowed_templates(
     resolved = await resolve_entity_ids(
         wanted, "template", namespace, bypass_cache=True, strict=False, ambiguous=ambiguous,
     )
+    await _drop_hidden(resolved)
     missing = [e for e in wanted if e not in resolved]
     if missing:
         raise FileServiceError(
@@ -73,6 +75,19 @@ async def resolve_allowed_templates(
             "validation_failed", rule="unresolved_template",
         )
     return list(dict.fromkeys(resolved[e] for e in wanted))
+
+
+async def _drop_hidden(resolved: dict[str, str]) -> None:
+    """Drop the entries that resolved to a template hidden from the caller.
+
+    The Registry resolves with the service's access, so a template in a
+    namespace the caller may not reference (the inbound gate's rule) would
+    resolve and be stored. Dropped, it is refused as one that names nothing,
+    and the answer cannot tell the two apart.
+    """
+    for entry, template_id in list(resolved.items()):
+        if not await entity_visible(template_id, "template", bypass_cache=True):
+            del resolved[entry]
 
 
 def _unresolved_allowed_templates(

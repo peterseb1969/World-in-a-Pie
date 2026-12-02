@@ -267,3 +267,38 @@ async def test_a_hidden_entity_a_template_references_reads_as_an_unknown_one(
     assert hidden.text.replace(hidden_id, "<id>").replace(hidden_name, "<name>") == (
         missing.text.replace(missing_id, "<id>").replace(missing_name, "<name>")
     )
+
+
+# A filter parameter selects what the caller reads, so naming a hidden
+# template there must read as naming nothing. The Registry resolves with the
+# service's access, so the door used to filter by the hidden template's id
+# and answer an empty page, where an unknown one got a 404: by `ns:VALUE`
+# and by canonical id alike.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", ["qualified", "uuid"])
+@pytest.mark.parametrize("key", list(QUALIFIED_KEYS))
+async def test_a_hidden_template_as_a_filter_answers_as_an_unknown_one(
+    client: AsyncClient, auth_headers: dict, key: str, form: str,
+):
+    hidden_tid = await _template(client, auth_headers, QUALIFIED_NS)
+    hidden_value = (await client.get(f"{API}/{hidden_tid}", headers=auth_headers)).json()["value"]
+    if form == "qualified":
+        hidden_id = f"{QUALIFIED_NS}:{hidden_value}"
+        missing_id = f"{QUALIFIED_NS}:NOPE_{uuid.uuid4().hex[:8].upper()}"
+    else:
+        hidden_id, missing_id = hidden_tid, str(uuid.uuid4())
+
+    hidden = await client.get(API, headers=QUALIFIED_KEYS[key], params={"extends": hidden_id})
+    missing = await client.get(API, headers=QUALIFIED_KEYS[key], params={"extends": missing_id})
+
+    assert missing.status_code not in (401, 403), missing.text  # the key is in effect
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert hidden.text.replace(hidden_id, "<id>") == missing.text.replace(missing_id, "<id>")
+
+
+@pytest.mark.asyncio
+async def test_a_reader_still_filters_by_the_template(client: AsyncClient, auth_headers: dict):
+    """The control: a caller who can read the parent's namespace gets its children."""
+    parent = await _template(client, auth_headers, QUALIFIED_NS)
+    r = await client.get(API, headers=auth_headers, params={"extends": parent, "namespace": QUALIFIED_NS})
+    assert r.status_code == 200, r.text

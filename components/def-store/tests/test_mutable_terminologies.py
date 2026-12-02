@@ -475,14 +475,20 @@ class TestHardDeleteTerminology:
             )
             assert get_term.status_code == 404
 
-        # Verify relations are gone
-        for tid in [parent, child]:
-            rel_resp = await client.get(
-                f"{API}/ontology/term-relations",
-                params={"term_id": tid, "namespace": "wip"},
-                headers=auth_headers,
-            )
-            assert rel_resp.json()["total"] == 0
+        # Verify relations are gone. Read through the unfiltered listing: a
+        # term that no longer exists, named as a filter, answers 404 like an
+        # id that never existed, so it cannot carry the check.
+        rel_resp = await client.get(
+            f"{API}/ontology/term-relations/all",
+            params={"namespace": "wip", "status": "", "page_size": 1000},
+            headers=auth_headers,
+        )
+        assert rel_resp.status_code == 200, rel_resp.text
+        endpoints = {
+            tid for item in rel_resp.json()["items"]
+            for tid in (item["source_term_id"], item["target_term_id"])
+        }
+        assert not endpoints & {parent, child}
 
 
 # =============================================================================

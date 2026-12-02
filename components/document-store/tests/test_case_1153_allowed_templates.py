@@ -92,7 +92,9 @@ async def _fake_resolve(raw_ids, entity_type, namespace, *args, **kwargs):
 @pytest.mark.asyncio
 async def test_patch_stores_canonical_ids_and_refuses_an_unknown_entry(file_client, auth_headers):  # noqa: F811
     f = await _insert_file()
-    with patch("document_store.services.file_service.resolve_entity_ids", side_effect=_fake_resolve):
+    # The fake ids have no Registry entry to place them; every one is visible here.
+    with patch("document_store.services.file_service.resolve_entity_ids", side_effect=_fake_resolve), \
+            patch("document_store.services.file_service.entity_visible", AsyncMock(return_value=True)):
         ok = await file_client.patch(FILES, headers=auth_headers, json=[
             {"file_id": f.file_id, "allowed_templates": ["REPORT", "wip:INVOICE", "tpl-report-id"]},
         ])
@@ -126,7 +128,8 @@ async def test_upload_stores_canonical_ids_and_refuses_an_unknown_entry(file_cli
     registry = MagicMock(status_code=200)
     registry.json.return_value = {"results": [{"status": "created", "registry_id": "FILE-1153"}]}
     with patch("document_store.services.file_service.httpx.AsyncClient") as http, \
-            patch("document_store.services.file_service.resolve_entity_ids", side_effect=_fake_resolve):
+            patch("document_store.services.file_service.resolve_entity_ids", side_effect=_fake_resolve), \
+            patch("document_store.services.file_service.entity_visible", AsyncMock(return_value=True)):
         client = AsyncMock()
         client.post = AsyncMock(return_value=registry)
         client.__aenter__ = AsyncMock(return_value=client)

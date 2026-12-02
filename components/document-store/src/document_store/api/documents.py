@@ -18,10 +18,8 @@ from wip_auth import (
     resolve_namespace_filter,
     resolve_or_404,
 )
-from wip_auth.fastapi_helpers import miss_detail, unresolved_detail
-from wip_auth.permissions import can_read
+from wip_auth.fastapi_helpers import miss_detail
 from wip_auth.registry_client import RegistryUnavailableError
-from wip_auth.resolve import split_qualified_value
 
 from ..models.api_models import (
     MAX_BULK_ITEMS,
@@ -431,10 +429,12 @@ async def migrate_documents(
     # Resolve template_id synonym → canonical. strict: a non-UUID value with no
     # namespace context fails loud rather than silently matching nothing.
     # bypass_cache: write door — a migrate must re-pin against the template
-    # the Registry names now, never a cached (possibly dead) id.
+    # the Registry names now, never a cached (possibly dead) id. readable: a
+    # template hidden from the caller answers as one that names nothing; its
+    # version lookup would otherwise answer with the template's canonical id.
     template_id = await resolve_or_404(
         request.template_id, "template", ns, param_name="template_id", strict=True,
-        bypass_cache=True,
+        bypass_cache=True, readable=True,
     )
 
     service = get_document_service()
@@ -501,6 +501,7 @@ async def get_template_impact_stats(
 
     resolved_id = await resolve_or_404(
         template_id, "template", ns, param_name="template_id", strict=True,
+        readable=True,
     )
     field_list = [f.strip() for f in fields.split(",") if f.strip()] if fields else []
 
@@ -598,7 +599,7 @@ async def list_documents(
     if template_id:
         template_id = await resolve_or_404(
             template_id, "template", namespace, param_name="template_id",
-            strict=True,
+            strict=True, readable=True,
         )
 
     service = get_document_service()
@@ -775,23 +776,19 @@ async def _resolve_edge_type_filter(
     and a UUID passes through. A value that resolves to nothing is a 404 —
     an empty page would read as "no edges" (strict filter-context mode).
 
-    The Registry answers with the service's access, so an `NS:VALUE` naming
-    a namespace the caller cannot read gets the same 404 as a value that
-    names nothing, before it is resolved: a 200 there would tell the caller
-    the template exists."""
+    The Registry answers with the service's access, so an edge type in a
+    namespace the caller cannot read, named by `NS:VALUE` or by its id, gets
+    the same 404 as a value that names nothing: a 200 there would tell the
+    caller the template exists."""
     if not raw:
         return None
     ids = []
     for value in (v.strip() for v in raw.split(",")):
         if not value:
             continue
-        prefix, _ = split_qualified_value(value)
-        if prefix and prefix != namespace and not await can_read(identity, prefix):
-            raise HTTPException(
-                status_code=404,
-                detail=await unresolved_detail(value, "template", namespace, param_name),
-            )
-        ids.append(await resolve_or_404(value, "template", namespace, param_name=param_name, strict=True))
+        ids.append(await resolve_or_404(
+            value, "template", namespace, param_name=param_name, strict=True, readable=True,
+        ))
     return ids
 
 
@@ -1089,7 +1086,7 @@ async def query_documents(
         # rows (CASE-457). strict=True turns that into a loud 422.
         request.template_id = await resolve_or_404(
             request.template_id, "template", namespace=namespace,
-            param_name="template_id", strict=True,
+            param_name="template_id", strict=True, readable=True,
         )
 
     ns_filter = await resolve_namespace_filter(identity, namespace=namespace)
@@ -1139,7 +1136,7 @@ async def get_document_by_identity(
         # missing. strict=True makes it a 422 naming the parameter.
         template_id = await resolve_or_404(
             template_id, "template", namespace=namespace,
-            param_name="template_id", strict=True,
+            param_name="template_id", strict=True, readable=True,
         )
     ns_filter = await resolve_namespace_filter(identity, namespace=namespace)
 

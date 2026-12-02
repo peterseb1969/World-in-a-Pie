@@ -308,3 +308,82 @@ async def test_a_hidden_term_named_by_a_pointer_answers_as_an_unknown_one(
     assert tid not in hidden.text and a not in hidden.text, hidden.text  # nothing given away
     assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
     assert _blank(hidden.text, hidden_ids) == _blank(missing.text, missing_ids)
+
+
+# A filter or a traversal start selects what the caller reads, so naming a
+# hidden term or terminology there must read as naming nothing. The Registry
+# resolves with the service's access, so these doors used to resolve the
+# hidden entity, find nothing of it in the caller's namespaces and answer an
+# empty page or traversal, where an unknown one got a 404: by qualified id, by
+# canonical id, and by the field form's terminology alike.
+FILTER_DOORS = {
+    "relations of a term": ("/ontology/term-relations", {"term_id": "{term}"}),
+    "all relations of a terminology": ("/ontology/term-relations/all", {"source_terminology_id": "{tid}"}),
+    "ancestors": ("/ontology/terms/{term}/ancestors", {"namespace": "wip"}),
+    "descendants": ("/ontology/terms/{term}/descendants", {"namespace": "wip"}),
+    "parents": ("/ontology/terms/{term}/parents", {"namespace": "wip"}),
+    "children": ("/ontology/terms/{term}/children", {"namespace": "wip"}),
+}
+FIELD_FORM_DOORS = ["relations of a term", "ancestors", "descendants", "parents", "children"]
+
+
+async def _filter_call(client, headers, door: str, ids: dict[str, str], terminology: str | None = None):
+    path, params = FILTER_DOORS[door]
+    params = {k: v.format(**ids) for k, v in params.items()}
+    if terminology is not None:
+        params["terminology"] = terminology
+    return await client.get(API + path.format(**ids), headers=headers, params=params)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", ["qualified", "uuid"])
+@pytest.mark.parametrize("key", list(QUALIFIED_KEYS))
+@pytest.mark.parametrize("door", list(FILTER_DOORS))
+async def test_a_hidden_entity_as_a_filter_answers_as_an_unknown_one(
+    client: AsyncClient, auth_headers: dict, door: str, key: str, form: str,
+):
+    tid, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    value = (await client.get(f"{API}/terminologies/{tid}", headers=auth_headers)).json()["value"]
+    nope = f"NOPE_{uuid.uuid4().hex[:8].upper()}"
+    if form == "qualified":
+        hidden_ids = {"tid": f"{QUALIFIED_NS}:{value}", "term": f"{QUALIFIED_NS}:{value}:a"}
+        missing_ids = {"tid": f"{QUALIFIED_NS}:{nope}", "term": f"{QUALIFIED_NS}:{nope}:a"}
+    else:
+        hidden_ids = {"tid": tid, "term": a}
+        missing_ids = {"tid": _missing_id(), "term": _missing_id()}
+
+    hidden = await _filter_call(client, QUALIFIED_KEYS[key], door, hidden_ids)
+    missing = await _filter_call(client, QUALIFIED_KEYS[key], door, missing_ids)
+
+    assert missing.status_code not in (401, 403), missing.text  # the key is in effect
+    if form == "qualified":
+        for canonical in (tid, a):  # no canonical id is given away
+            assert canonical not in hidden.text, hidden.text
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert _blank(hidden.text, hidden_ids) == _blank(missing.text, missing_ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", FIELD_FORM_DOORS)
+async def test_a_hidden_term_in_field_form_answers_as_an_unknown_one(
+    client: AsyncClient, auth_headers: dict, door: str,
+):
+    tid, _, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    value = (await client.get(f"{API}/terminologies/{tid}", headers=auth_headers)).json()["value"]
+    nope = f"NOPE_{uuid.uuid4().hex[:8].upper()}"
+
+    hidden = await _filter_call(client, APP_KEY, door, {"term": "a", "tid": ""}, f"{QUALIFIED_NS}:{value}")
+    missing = await _filter_call(client, APP_KEY, door, {"term": "a", "tid": ""}, f"{QUALIFIED_NS}:{nope}")
+
+    assert missing.status_code == 404, missing.text
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert hidden.text.replace(value, "<v>") == missing.text.replace(nope, "<v>")
+
+
+@pytest.mark.asyncio
+async def test_a_reader_still_traverses_from_the_term(client: AsyncClient, auth_headers: dict):
+    """The control: a caller who can read the term's namespace gets an answer."""
+    _, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    r = await client.get(f"{API}/ontology/terms/{a}/parents", headers=auth_headers,
+                         params={"namespace": QUALIFIED_NS})
+    assert r.status_code == 200, r.text

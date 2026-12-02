@@ -44,55 +44,27 @@ async def test_a_reader_still_learns_the_file_was_deleted(
 
 
 # ---- Edge-type filters naming another namespace (review of 73b29b96, R2) ----
-# The filter is resolved through the Registry with the service's access, so a
-# `NS:VALUE` naming a namespace the caller cannot read answered 200 when the
-# template existed and 404 when it did not. It now gets the miss's 404 first.
+# The filter is resolved through the Registry with the service's access, so an
+# edge type hidden from the caller answered 200 when it existed and 404 when
+# it did not. Each value is now resolved with readable=True, which answers a
+# hidden one, by NS:VALUE or by id, as the miss (tests/test_case_1434_hidden_filter.py
+# pins the answers end to end).
 
 
 @pytest.mark.asyncio
-async def test_a_filter_naming_an_unreadable_namespace_answers_as_a_miss(monkeypatch):
-    from fastapi import HTTPException
-
+async def test_each_filter_value_is_resolved_strict_and_readable(monkeypatch):
     from document_store.api import documents
     from wip_auth.models import UserIdentity
 
-    resolved: list[str] = []
+    calls: list[tuple[str, dict]] = []
 
-    async def exists(value, *_args, **_kwargs):
-        resolved.append(value)
-        return "T-EXISTS"
+    async def resolve(value, *_args, **kwargs):
+        calls.append((value, kwargs))
+        return f"T-{value}"
 
-    async def cannot_read(_identity, _namespace):
-        return False
-
-    monkeypatch.setattr(documents, "resolve_or_404", exists)
-    monkeypatch.setattr(documents, "can_read", cannot_read)
+    monkeypatch.setattr(documents, "resolve_or_404", resolve)
     caller = UserIdentity(user_id="u", username="u", auth_method="api_key")
-
-    with pytest.raises(HTTPException) as hidden:
-        await documents._resolve_edge_type_filter("secret:EDGE", "mine", "types", caller)
-    assert hidden.value.status_code == 404
-    assert hidden.value.detail == "Could not resolve types 'secret:EDGE' in namespace 'mine'"
-    assert resolved == []  # never asked: the answer must not depend on existence
-
-    # The request's own namespace, a bare value and a UUID are not gated here.
-    assert await documents._resolve_edge_type_filter("mine:EDGE,EDGE", "mine", "types", caller) == [
-        "T-EXISTS", "T-EXISTS",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_filter_naming_a_readable_namespace_resolves(monkeypatch):
-    from document_store.api import documents
-    from wip_auth.models import UserIdentity
-
-    async def exists(*_args, **_kwargs):
-        return "T-OTHER"
-
-    async def can(_identity, _namespace):
-        return True
-
-    monkeypatch.setattr(documents, "resolve_or_404", exists)
-    monkeypatch.setattr(documents, "can_read", can)
-    caller = UserIdentity(user_id="u", username="u", auth_method="api_key")
-    assert await documents._resolve_edge_type_filter("other:EDGE", "mine", "types", caller) == ["T-OTHER"]
+    ids = await documents._resolve_edge_type_filter("secret:EDGE, EDGE,", "mine", "types", caller)
+    assert ids == ["T-secret:EDGE", "T-EDGE"]
+    assert [value for value, _ in calls] == ["secret:EDGE", "EDGE"]
+    assert all(kw.get("strict") and kw.get("readable") for _, kw in calls), calls

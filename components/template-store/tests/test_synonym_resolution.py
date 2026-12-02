@@ -65,7 +65,10 @@ class TestTemplateSynonymResolution:
 
     async def test_list_templates_resolves_extends(self, client, auth_headers):
         """GET /templates?extends=synonym should resolve the extends param."""
-        with patch("wip_auth.fastapi_helpers.resolve_entity_id", side_effect=mock_resolve):
+        # The filter also asks where the resolved template lives (a hidden one
+        # reads as unknown); the mocked id has no Registry entry to ask.
+        with patch("wip_auth.fastapi_helpers.resolve_entity_id", side_effect=mock_resolve), \
+                patch("wip_auth.fastapi_helpers.entity_namespace", return_value="test-ns"):
             resp = await client.get(
                 "/api/template-store/templates?extends=PERSON&namespace=test-ns",
                 headers=auth_headers,

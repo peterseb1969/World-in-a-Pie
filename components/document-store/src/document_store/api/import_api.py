@@ -493,9 +493,12 @@ async def import_documents(
 
     # Resolve template_id synonym. bypass_cache: write door — the import
     # creates documents against whatever template the Registry names now.
+    # readable: every document would reference the template, so one the
+    # inbound gate refuses answers as one that names nothing, before a job
+    # starts that would only fail each row on it.
     template_id = await resolve_or_404(
         template_id, "template", namespace, param_name="template_id",
-        bypass_cache=True,
+        bypass_cache=True, readable=True,
     )
 
     content = await read_upload(file)
