@@ -3010,12 +3010,13 @@ source archives.
 A merge option, off by default, for an archive whose template version numbers
 do not line up with the target's.
 
-- **Templates match by value.** Each archive version maps onto the target
-  version with the same schema, or else onto the target's latest active
-  version if its documents fit it: only added optional fields, and removed
-  fields the arriving documents leave empty. A type change, a newly required
-  or modified field, or a different identity, rules, usage, `versioned` or
-  edge endpoints do not fit.
+- **Templates match by value.** Only the archive versions the arriving
+  documents use are decided; each maps onto the target version with the same
+  schema, or else onto the target's latest active version if its documents
+  fit it: only added optional fields, and removed fields the arriving
+  documents leave empty. A type change, a newly required or modified field,
+  or a different identity, rules, usage, `versioned` or edge endpoints do
+  not fit.
 - **Documents are re-pinned** to the target version their version mapped
   onto. A document with any version row that maps nowhere is not merged and
   is listed on the job (`result.namespaces.<ns>.template_alignment
