@@ -142,6 +142,18 @@ class Namespace(Document):
             "path sets it; retained so pre-cutover records still load."
         )
     )
+    # Which deletion holds this lock: the id of the journal whose run took it,
+    # written in the same update that sets status 'locked' and cleared when that
+    # run gives the lock back. It makes "this namespace record is the one that
+    # deletion locked" a fact read from the record instead of inferred from the
+    # namespace id, which an ID-preserving restore reproduces. Records locked
+    # before the stamp carried one hold none; the deletion then falls back to
+    # comparing namespace ids, the only evidence such a lock offers. Internal to
+    # the deletion: not part of the namespace view an app reads.
+    deletion_journal_id: str | None = Field(
+        default=None,
+        description="Id of the deletion journal whose run holds this lock",
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC)
     )
