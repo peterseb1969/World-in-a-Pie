@@ -152,7 +152,11 @@ def _retired_stamps(doc: "Document") -> dict[Any, tuple[datetime | None, str | N
     insert fails: the row's _id and its own updated_at / updated_by, when the
     write takes it from active to inactive. Empty when the row is already
     inactive (the deleted head of a revival): there is nothing to give back,
-    and reactivating it would undelete the document."""
+    and reactivating it would undelete the document. The retire step still
+    stamps that head with the reviver's actor and time, and a failed revival
+    leaves those stamps there: the row is deleted either way, and its stamps
+    report the write that last ran on it. Only the delete's ``actor_note``
+    survives, since the retire step writes no note."""
     if doc.status != DocumentStatus.ACTIVE:
         return {}
     return {doc.id: (doc.updated_at, doc.updated_by)}
@@ -1890,10 +1894,15 @@ class DocumentService:
         is either the version the write retired or a successor that did land
         inactive behind it. ``prior`` maps each row the write took from active
         to inactive to the (updated_at, updated_by) it had before the write
-        stamped it, and those are restored with its status. A document none
-        of whose rows is in ``prior`` was not active before the write (a
-        revival of a deleted document), and is left as it is. True when a row
-        was reactivated.
+        stamped it, and those are restored with its status — so the stamps go
+        back only for a row this write took from active. A document none of
+        whose rows is in ``prior`` was not active before the write (a revival
+        of a deleted document): its status is left alone, so a failed revival
+        leaves the document deleted, and the stamp the retire step left on the
+        head stays — the repair holds no delete's stamps to put back. The
+        guard reads ``prior`` alone: a caller that omits it asserts nothing
+        about what it retired, and any document left without an active row is
+        reactivated. True when a row was reactivated.
         """
         coll = Document.get_motor_collection()
         if prior is not None and not await coll.find_one(
