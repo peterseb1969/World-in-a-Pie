@@ -5,10 +5,11 @@ revives it. Each asks the Registry first: when it does not answer, or
 refuses, document-store writes nothing and the item is an error
 (registry_error; rule registry_unavailable for an outage), alone and in a
 batch — the batch's other items stand. When the document write fails after
-the Registry recorded the change, the change is undone — unless the document
-came back anyway, when the Registry is right as it is. A failed revival
-leaves its own stamp on the deleted head: the repair gives stamps back only
-for a row this write took from active.
+the Registry recorded the change, the change is undone — best effort, so a
+reverse the Registry does not take is logged and left for the store's
+reconcile pass — unless the document came back anyway, when the Registry is
+right as it is. A failed revival leaves its own stamp on the deleted head:
+the repair gives stamps back only for a row this write took from active.
 """
 
 from datetime import datetime

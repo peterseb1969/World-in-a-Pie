@@ -2576,8 +2576,11 @@ class DocumentService:
         self, document_id: str, revival: bool, namespace: str, actor: str,
     ) -> None:
         """Retire the Registry entry again after a revival whose write failed
-        — unless the document came back anyway (the write landed and what
-        failed came after it), when the Registry is right as it is."""
+        — unless the document has an active version after the failure, whoever
+        wrote it: this write landed and what failed came after it, or a
+        concurrent writer's head that the repair of a lost insert gave back.
+        Then the revival the Registry recorded is true, and retiring the entry
+        would leave an active document with a retired one."""
         if not revival:
             return
         latest = await self._find_latest_by_document_id(document_id, namespace)
