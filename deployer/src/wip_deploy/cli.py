@@ -5518,8 +5518,10 @@ def connector_add(
         raise typer.Exit(2)
 
     _replace_auth(deployment, connectors=[*auth.connectors, connector])
-    secret = _read_secret_source(secret_file) if key is not None and secret_file is not None else None
-    secrets_dir = _file_secrets_dir(deployment) if secret is not None else None
+    # The backend is settled before the secret is read: '-' would otherwise
+    # take the operator's stdin for a value this verb has nowhere to store.
+    secrets_dir = _file_secrets_dir(deployment) if key is not None and secret_file is not None else None
+    secret = _read_secret_source(secret_file) if secrets_dir is not None else None
     with (
         _store_edits_kept_if_saved(secrets_dir, [connector.secret_name])
         if secrets_dir is not None
