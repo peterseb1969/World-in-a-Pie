@@ -24,9 +24,9 @@ The startup grants wait at most 10 seconds for one schema's lock, each schema in
 a transaction of its own. A namespace drop holds that lock while it counts every
 table's rows, so an unbounded wait held up reporting-sync's whole PostgreSQL
 bring-up behind one deletion: no pool, every endpoint 503, and a rolling update
-that could time out. A schema whose lock stays held is now skipped and named in a
-warning; the reader keeps the grants it already had there, and the next start
-grants them again.
+that could time out. A schema whose grants time out waiting for a lock is now
+skipped and named in a warning; the reader keeps the grants it already had
+there, and the next start grants them again.
 
 That bound covers the startup reader grants only. Three steps take the same
 per-schema lock with no timeout, and wait as long as it is held — for a drop,
