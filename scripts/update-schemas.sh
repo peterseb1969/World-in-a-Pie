@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Fetch OpenAPI specs from running WIP service containers into schemas/.
 #
-# Both the MCP server (Python) and @wip/client (TypeScript) generators
-# read schemas/ as the single source of truth.
+# schemas/ is the single source of truth the two consumers build from: the
+# MCP server generates its tool schemas from it, and @wip/client's types are
+# hand-written against it — the client's own test compares them with these
+# specs, field by field.
 #
 # Fetching is manual (it needs the containers); being up to date is not
 # left to memory: each service's test suite rebuilds its own OpenAPI
@@ -67,7 +69,9 @@ echo
 echo "Schemas saved to: $SCHEMA_DIR"
 echo "Next steps:"
 echo "  MCP server:   cd components/mcp-server && python -m scripts.generate_schemas"
-echo "  @wip/client:  cd libs/wip-client && npx tsx scripts/generate-types.ts --from-cache"
+echo "  @wip/client:  no generator — the types are hand-written. Edit"
+echo "                libs/wip-client/src/types/, then cd libs/wip-client && npm test:"
+echo "                tests/types-match-schemas.test.ts compares them with these specs."
 
 if [ "$failed" -gt 0 ]; then
   echo

@@ -21,5 +21,6 @@ JSON pointers that moved, up to ten of them plus the total.
 
 **Action:** after any change to a route, a response model or a served
 description, run `./scripts/update-schemas.sh` and commit the refreshed specs
-(then the two generators it points at). A branch whose specs are stale is not
-mergeable.
+(then the MCP generator it names, and `@wip/client`'s hand-written types — its own
+test compares them with these specs; see the script's closing lines). A branch
+whose specs are stale is not mergeable.
