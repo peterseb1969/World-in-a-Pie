@@ -557,9 +557,17 @@ run_python_tests() {
     # `set -u` on bash < 4.4 (macOS system bash is 3.2).
     if (( has_target )); then
         _run_watched "$name" "$dir" ${xdist_args[@]+"${xdist_args[@]}"} "$@"
-    else
-        _run_watched "$name" "$dir" tests/ ${xdist_args[@]+"${xdist_args[@]}"} "$@"
+        return
     fi
+    local rc=0
+    _run_watched "$name" "$dir" tests/ ${xdist_args[@]+"${xdist_args[@]}"} "$@" || rc=$?
+    # A whole-suite run also runs the type gate CI runs for this component,
+    # so a green run here is green there. A run of chosen tests does not:
+    # it is not what CI runs, and the type check is not cheap.
+    if (( rc == 0 )) && "$REPO_ROOT/scripts/check-types.sh" --is-gated "$name"; then
+        "$REPO_ROOT/scripts/check-types.sh" "$name" || rc=1
+    fi
+    return "$rc"
 }
 
 # --- Upstream watch (CASE-1198) ---
