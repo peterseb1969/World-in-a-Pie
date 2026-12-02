@@ -15,6 +15,17 @@
 #     string the same way (podman 5 map form and podman 6 k=v form), and both
 #     still find an install whose directory path contains a space
 #
+# NOT isolated here: the key-file pin below enters setup-backend-agent.sh's
+# install-resolution ladder at its SECOND rung, so nothing CI runs covers the
+# rungs around it — 0 an explicit WIP_INSTALL (neutralised by the unset beside the
+# pin, so a host that exports one never leaks its install into the fixtures),
+# 2 the clone's existing .claude/wip-install binding, 3 the running install read
+# from its compose labels (Scenario F runs that label pipeline, but only that),
+# 4 the only-install fallback — nor the three refusals the ladder ends in:
+# several installs with no binding, a named install with no key file, and no
+# install at all. Each of those refuses rather than guesses; reaching them needs a
+# host with real installs, which is exactly what a CI runner does not have.
+#
 # In-situ model: the backend scaffold has NO target-dir arg — it writes into the
 # WIP_ROOT it self-locates from its own path. So each scenario runs a COPY of the
 # script inside a throwaway fixture WIP_ROOT (mktemp), seeded with the real
@@ -38,6 +49,13 @@ trap 'rm -rf "$WORK"' EXIT
 # wip-deploy install, and setup-backend-agent.sh refuses without a resolvable
 # key. Pin it through the documented escape hatch, as the app smoke test does,
 # so this tests the scaffold rather than whatever the host happens to have.
+# A developer host CAN defeat that: WIP_INSTALL outranks the override, so on a
+# host exporting it every fixture would resolve that install and the pin would be
+# silently dead. Poison the name and unset it again — the pair is the test, since
+# without the unset every scenario here fails at "install 'smoke-poison' has no
+# key file" instead of quietly reading the host.
+export WIP_INSTALL=smoke-poison
+unset WIP_INSTALL
 export WIP_API_KEY_FILE_OVERRIDE="$WORK/wip-api-key"
 printf 'smoke-key-not-a-real-key\n' > "$WIP_API_KEY_FILE_OVERRIDE"
 
