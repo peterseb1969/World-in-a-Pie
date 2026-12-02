@@ -25,7 +25,7 @@ This was the single most important gap: the door. The edge now answers "who are 
 ### How authentication works today
 
 ```
-Caller's own JWT ──Dex login──►  Dex  ──Bearer JWT──►  WIP Services   ✅ user identity
+Own-JWT caller  ──Dex login──►  Dex  ──Bearer JWT──►  WIP Services   ✅ user identity
 App user      ──browser──►  edge (gateway verifies the login) ──►  App  ──►  @wip/proxy  ──app's API key──►  WIP Services  ⚠️ app identity
 Script/CLI    ──API key──────────────────────────────────►  WIP Services  ✅ service identity
 ```

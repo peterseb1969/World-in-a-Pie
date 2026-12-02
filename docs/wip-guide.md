@@ -1106,13 +1106,12 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 | Can your own route handlers gate on the user's groups? | yes | yes | no |
 | Will every request look like "the service did it"? | yes | yes | yes |
 
-The last row is the same in every column, and that is the point: a request reaches WIP
-under your app's key whatever the shape, so `created_by` reads `apikey:app-<name>` — the
-master key's name, `apikey:legacy`, for an app on a privileged key — and not the
-person. And the groups row is a capability, not a permission the platform enforces —
-the gateway decides who may open the app, while what a user may do inside it is your route
-handlers' decision. See §6.2 Shape A, and `wip-deployable-app-contract.md`, "You are the
-authorization layer for your own users".
+The last row is the same in every column, and that is the point: a request reaches WIP under your
+app's key whatever the shape, so `created_by` reads `apikey:app-<name>` — the master key's name,
+`apikey:legacy`, for an app on a privileged key — and not the person. And the groups row is a
+capability, not a permission the platform enforces — the gateway decides who may open the app, while
+what a user may do inside it is your route handlers' decision. See §6.2 Shape A, and
+`wip-deployable-app-contract.md`, "You are the authorization layer for your own users".
 
 #### Failure modes for picking wrong
 
