@@ -2,12 +2,57 @@
 
 from __future__ import annotations
 
+import functools
+import shutil
+import subprocess
 from collections.abc import Iterator
 from unittest.mock import patch
 
 import pytest
 
 from ._kube import UNIT_CLUSTER_UID
+
+_RUNTIME_INFO_TIMEOUT_SECONDS = 20
+
+
+@functools.cache
+def _runtime_answers(cli: str) -> bool:
+    """Whether `cli` is on PATH and answers `info` within the timeout.
+
+    A runtime on PATH is not a runtime that works: a stopped or wedged podman
+    machine is on PATH and answers nothing, and every command a live test then
+    runs hangs waiting for it. So the gate asks the runtime itself, with a
+    deadline. It runs once per CLI for the whole session, and only when a test
+    below asks for it — collecting the renderer tests pays nothing.
+    """
+    if shutil.which(cli) is None:
+        return False
+    try:
+        return subprocess.run(
+            [cli, "info"], capture_output=True, timeout=_RUNTIME_INFO_TIMEOUT_SECONDS
+        ).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+@pytest.fixture
+def podman() -> None:
+    """For a test that drives podman's own flags: skip without a podman that answers."""
+    if not _runtime_answers("podman"):
+        pytest.skip("needs a podman that answers")
+
+
+@pytest.fixture
+def container_runtime() -> str:
+    """The container CLI to drive, podman preferred as the product code prefers it.
+
+    Skip unless one answers, rather than run the test against a runtime that
+    cannot reply: the assertions here are about what the runtime accepts.
+    """
+    for cli in ("podman", "docker"):
+        if _runtime_answers(cli):
+            return cli
+    pytest.skip("needs a container runtime that answers")
 
 
 @pytest.fixture(autouse=True)

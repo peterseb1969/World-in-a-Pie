@@ -15,8 +15,8 @@ are skipped without one.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -75,21 +75,41 @@ def test_an_http_probe_gets_no_init(target: str, tmp_path: Path, discovery: Disc
 # ── the images themselves ──
 
 
-def _podman_answers() -> bool:
-    if shutil.which("podman") is None:
-        return False
-    try:
-        return subprocess.run(["podman", "info"], capture_output=True, timeout=20).returncode == 0
-    except subprocess.TimeoutExpired:
-        return False
-
-
-needs_podman = pytest.mark.skipif(not _podman_answers(), reason="needs a podman that answers")
-
 _COUNT_ZOMBIES = (
     'n=0; for s in /proc/[0-9]*/stat; do '
     '[ "$(cut -d" " -f3 "$s" 2>/dev/null)" = Z ] && n=$((n+1)); done; echo $n'
 )
+
+# The same scan for a `timeout` wrapper still asleep: comm (field 2) is
+# `(timeout)` and the state (field 3) is not Z.
+_LIVE_WATCHDOGS = (
+    'n=0; for s in /proc/[0-9]*/stat; do '
+    'case "$(cut -d" " -f2 "$s" 2>/dev/null)" in "(timeout)") '
+    '[ "$(cut -d" " -f3 "$s" 2>/dev/null)" != Z ] && n=$((n+1));; esac; done; echo $n'
+)
+
+# The rendered checks are bounded by `timeout 5`, and busybox's watchdog stays
+# asleep for that whole bound after its own command returned.
+_WATCHDOG_SETTLE_SECONDS = 10.0
+_WATCHDOG_POLL_SECONDS = 0.25
+
+
+def _settle_watchdogs(name: str) -> None:
+    """Wait until no `timeout` wrapper of the checks just run is still alive.
+
+    A watchdog that has not yet woken is neither the zombie the count looks for
+    nor reaped yet, so counting while one lives understates what the bed leaked
+    and lets the init bed pass without having proved it reaped anything.
+    """
+    deadline = time.monotonic() + _WATCHDOG_SETTLE_SECONDS
+    while True:
+        live = subprocess.run(
+            ["podman", "exec", name, "sh", "-c", _LIVE_WATCHDOGS],
+            capture_output=True, text=True, timeout=30,
+        )
+        if live.stdout.strip() == "0" or time.monotonic() >= deadline:
+            return
+        time.sleep(_WATCHDOG_POLL_SECONDS)
 
 
 def _zombies_after_checks(image: str, check: str, *, init: bool) -> int:
@@ -105,6 +125,7 @@ def _zombies_after_checks(image: str, check: str, *, init: bool) -> int:
     try:
         for _ in range(RUNS):
             subprocess.run(["podman", "exec", name, "sh", "-c", check], capture_output=True, timeout=30)
+        _settle_watchdogs(name)
         counted = subprocess.run(
             ["podman", "exec", name, "sh", "-c", _COUNT_ZOMBIES],
             capture_output=True, text=True, timeout=30, check=True,
@@ -114,10 +135,9 @@ def _zombies_after_checks(image: str, check: str, *, init: bool) -> int:
         subprocess.run(["podman", "rm", "-f", name], capture_output=True, timeout=60)
 
 
-@needs_podman
 @pytest.mark.parametrize("service", ["router", "nats"])
 def test_the_rendered_check_leaves_no_zombie_in_the_real_image(
-    service: str, tmp_path: Path, discovery: Discovery,
+    service: str, tmp_path: Path, discovery: Discovery, podman: None,
 ) -> None:
     block = _services("compose", tmp_path, discovery)[service]
     check = block["healthcheck"]["test"][1]
