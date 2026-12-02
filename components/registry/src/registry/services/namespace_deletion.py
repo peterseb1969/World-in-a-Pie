@@ -614,9 +614,11 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     """Give a namespace locked by a deletion that did not start its prior
     status back, in one conditional write: only the lock still stamped with
     this journal is given back, so a run never frees a namespace another
-    deletion holds. Returns whether this deletion still holds the lock
-    afterwards. Nothing has been deleted at the point this is called, so the
-    record cannot be gone: a lock this run did not free is one that holds.
+    deletion holds. Returns whether this deletion's lock is gone afterwards —
+    freed by this write, or no longer on the record, since a write that missed
+    is checked against the record again. False means the lock this journal
+    stamped is still in place, so the caller keeps the journal that finishes
+    the deletion.
     """
     held: dict[str, Any] = {
         "prefix": ns.prefix, "status": "locked", "deletion_journal_id": str(journal.id),
