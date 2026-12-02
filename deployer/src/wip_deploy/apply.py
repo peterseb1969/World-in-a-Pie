@@ -1774,7 +1774,7 @@ def _snapshot_k8s_render(root: Path, tree: FileTree) -> dict[Path, tuple[bytes, 
     snapshot = _snapshot_render(root, tree)
     if not root.is_dir():
         return snapshot
-    owned = [*root.glob("*.yaml")]
+    owned = [p for p in root.glob("*.yaml") if p.is_file()]
     for name in ("services", "infrastructure"):
         sub = root / name
         if sub.is_dir():
