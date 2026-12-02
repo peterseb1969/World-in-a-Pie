@@ -144,6 +144,36 @@ def _foreign(run: _BatchRun) -> bool:
     return run.job.namespace is not None and run.job.namespace != tpl_ns
 
 
+def _listing_body(
+    response: httpx.Response, what: str, *, needs_total: bool = False
+) -> dict[str, Any]:
+    """A listing answer's body, checked: ``{items: […], total: N}``.
+
+    Both fields are required on the served list responses, so a 200 without
+    them is not a listing: an error envelope or a proxy page, a truncated
+    body, some other answer. Its contents say nothing about what was asked,
+    so it is treated as an outage (SourceUnavailable), exactly as an
+    unreachable store is — never as the empty listing it would otherwise read
+    as. `what` names the read, e.g. "Template Store's listing of active
+    versions of X in ns".
+    """
+    problem = None
+    try:
+        body = response.json()
+    except ValueError as e:
+        problem = f"not JSON ({e})"
+    else:
+        if not isinstance(body, dict):
+            problem = f"{type(body).__name__}, not a listing object"
+        elif not isinstance(body.get("items"), list):
+            problem = "no items list"
+        elif needs_total and not isinstance(body.get("total"), int):
+            problem = "no total count"
+    if problem:
+        raise SourceUnavailable(f"{what} answered 200 with an unusable body: {problem}")
+    return cast(dict[str, Any], body)
+
+
 class BatchSyncService:
     """Service for batch syncing documents to PostgreSQL."""
 
@@ -298,7 +328,8 @@ class BatchSyncService:
         Raises SourceUnavailable when Template Store cannot answer: an outage
         is not the answer "none is active", and callers read None as exactly
         that — a force run would skip its drop while reporting the template
-        as having no active version.
+        as having no active version. A 200 whose body is not a listing cannot
+        answer either.
         """
         try:
             async with httpx.AsyncClient() as client:
@@ -319,7 +350,11 @@ class BatchSyncService:
                         f"Template Store answered HTTP {response.status_code} for the "
                         f"active versions of {template_value} in {namespace}"
                     )
-                items = response.json().get("items", [])
+                items = _listing_body(
+                    response,
+                    f"Template Store's listing of active versions of "
+                    f"{template_value} in {namespace}",
+                )["items"]
         except httpx.HTTPError as e:
             raise SourceUnavailable(
                 f"Template Store unreachable while asking for the active versions "
@@ -392,10 +427,12 @@ class BatchSyncService:
                             f"Template Store listing page {page} answered HTTP {response.status_code}"
                         )
 
-                    data = response.json()
-                    templates.extend(data.get("items", []))
+                    data = _listing_body(
+                        response, f"Template Store's template listing page {page}"
+                    )
+                    templates.extend(data["items"])
 
-                    if len(data.get("items", [])) < page_size:
+                    if len(data["items"]) < page_size:
                         break
                     page += 1
         except httpx.HTTPError as e:
@@ -450,10 +487,14 @@ class BatchSyncService:
                     timeout=60.0,
                 )
                 if response.status_code == 200:
-                    data = response.json()
+                    data = _listing_body(
+                        response,
+                        f"Document Store's listing of documents of template {template_id}",
+                        needs_total=True,
+                    )
                     return (
-                        data.get("items", []),
-                        data.get("total", 0),
+                        data["items"],
+                        data["total"],
                         data.get("next_cursor"),
                     )
                 raise SourceUnavailable(
