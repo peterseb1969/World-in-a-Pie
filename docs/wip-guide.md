@@ -600,8 +600,9 @@ Playwright) a browser login. The suite's logins stay separate from real
 users', the user can be removed without touching anyone else, and the suite
 reads its password from the secret file. A write made with the user's own
 OIDC token records its email as `created_by`. A write an app proxies with
-its own API key records `apikey:<key-name>` instead, unless the proxy
-forwards the user's identity and the receiving service trusts proxy headers.
+its own API key records `apikey:<key-name>` instead: `@wip/proxy` sends the
+app's key and nothing that names a person, and its `forwardIdentity` option — which used
+to copy client-sent identity headers — was removed in 0.9.0.
 
 ---
 
@@ -1102,8 +1103,15 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 | Does your app need user identity? | yes | yes | no |
 | Custom claims / session lifetime / login UX? | no | yes | n/a |
 | Integration with non-WIP IdPs (Google, Okta, etc.)? | no | yes | n/a |
-| Per-user authorization on routes? | yes | yes | no |
-| Will every request look like "the service did it"? | no | no | yes |
+| Can your own route handlers gate on the user's groups? | yes | yes | no |
+| Will every request look like "the service did it"? | yes | yes | yes |
+
+The last row is the same in every column, and that is the point: a request reaches WIP
+under your app's key whatever the shape, so `created_by` reads `apikey:app-<name>` and not
+the person. And the groups row is a capability, not a permission the platform enforces —
+the gateway decides who may open the app, while what a user may do inside it is your route
+handlers' decision. See §6.2 Shape A, and `wip-deployable-app-contract.md`, "You are the
+authorization layer for your own users".
 
 #### Failure modes for picking wrong
 
@@ -1111,7 +1119,7 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 |---|---|---|
 | Shape B when A would have worked | You wired up sessions, cookies, OIDC client, `trust proxy`, the §6.3 gotchas — all for what `X-WIP-User` would have given you for free | Medium: rip out scaffold, switch manifest to `auth_required: true`, replace session middleware with header reads |
 | Shape A when you actually need custom claims | You hit a wall when needing to extend the gateway's verification, or wanting non-standard session lifetimes | High: switch to B mid-life; everything Shape A skipped you now have to implement |
-| Shape C when you need user identity | Audit logs say "service did it"; can't attribute actions; security review later asks "who" and you can't answer | High: add a session/identity layer onto an app that wasn't designed for one |
+| Shape C when you need user identity | Your server never learns who is asking: no `X-WIP-User` to gate on, to store, or to answer with later. (The audit record naming "the service" is not this gap — it reads `apikey:app-<name>` under every shape; Shape C's gap is that your own code cannot tell either.) Security review asks "who" and you can't answer | High: add a session/identity layer onto an app that wasn't designed for one |
 
 #### Combining shapes for different endpoints
 
