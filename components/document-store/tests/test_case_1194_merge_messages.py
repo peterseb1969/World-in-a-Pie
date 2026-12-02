@@ -1,6 +1,10 @@
 """Merge messages that said less, or other, than what happened.
 
-Provenance: CASE-1194 (3-R11, 3-R12).
+The general reference refusal also names an edge document the merge itself left
+out under drop_unresolved_edges: that one is in the archive, and "include the
+missing entities in the archive" alone would send the operator to the wrong fix.
+
+Provenance: CASE-1194 (3-R11, 3-R12), CASE-1441 (G38 row 7).
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ async def test_the_reference_refusal_counts_every_missing_entity():
 
     assert "reference 7 entit(ies)" in str(refused.value)
     assert "and 2 more" in str(refused.value)
+    assert "drop_unresolved_edges" in str(refused.value)
 
 
 def test_the_definitions_plan_line_shows_retirements():
