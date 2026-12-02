@@ -810,7 +810,10 @@ class SubmittedIds:
     parent term) would give the canonical id away. ``answer`` puts the
     submitted spelling back in every error result, whatever its code: in each
     string field holding a resolved id and inside the error text. An item
-    that succeeded keeps the canonical id: the caller wrote that entity.
+    that succeeded keeps the canonical id: the caller wrote that entity. The
+    candidate list an ambiguity carries under ``details`` is the one part of
+    the answer that is not the caller's own text, and is left as the Registry
+    reported it.
 
     Take it before resolving, over the request's own item list, and pass the
     final response (after AmbiguousItems.answer, when the door uses it): a
@@ -848,9 +851,25 @@ def _replace_in_result(result: Any, resolved: str, submitted: str) -> None:
     submitted spelling."""
     for name in type(result).model_fields:
         value = getattr(result, name)
-        replaced = _replace_in_value(value, resolved, submitted)
+        rewrite = _replace_in_details if name == "details" else _replace_in_value
+        replaced = rewrite(value, resolved, submitted)
         if replaced is not value:
             setattr(result, name, replaced)
+
+
+def _replace_in_details(details: Any, resolved: str, submitted: str) -> Any:
+    """``details`` rewritten at any depth like any other value, except under its
+    ``candidates`` key. Those rows are the Registry's answer about the entities
+    an identifier could name — never text this caller wrote — so substituting a
+    canonical id inside one would put a submitted spelling where nothing was
+    submitted, and hand back a candidate list no longer matching the Registry."""
+    if not isinstance(details, dict):
+        return _replace_in_value(details, resolved, submitted)
+    items = {
+        key: (value if key == "candidates" else _replace_in_value(value, resolved, submitted))
+        for key, value in details.items()
+    }
+    return items if any(items[key] is not details[key] for key in details) else details
 
 
 def _replace_in_value(value: Any, resolved: str, submitted: str) -> Any:

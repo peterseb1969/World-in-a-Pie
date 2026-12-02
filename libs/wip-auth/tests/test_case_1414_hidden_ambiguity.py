@@ -8,8 +8,9 @@ exist and gave them away, while a value nothing bears answers as a miss. Every
 door helper now drops the candidates the caller cannot read and answers an
 ambiguity left with none as the miss.
 
-Also pins SubmittedIds: a bulk error result names the ids as submitted.
-And that a bulk door logs the miss an all-hidden ambiguity leaves behind: an
+Also pins SubmittedIds: a bulk error result names the ids as submitted, except
+an ambiguity's candidate list, which is the Registry's answer and stays as it
+was. And that a bulk door logs the miss an all-hidden ambiguity leaves behind: an
 unlogged miss is invisible to an operator tracing an under-registered value.
 """
 
@@ -194,3 +195,41 @@ def test_every_error_result_names_the_ids_as_submitted():
     assert (rows[0].id, rows[0].error) == ("hidden:COLOR", "Template hidden:COLOR not found")
     assert (rows[1].id, rows[1].error) == ("open:SHAPE", "parent 'hidden:BASE' names nothing")
     assert rows[2].id == FOUR, "an item that was written keeps its canonical id"
+
+
+def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
+    """A candidate list is the Registry's answer, not the caller's text.
+
+    A field whose canonical id also names one of the candidates collides: the
+    rewrite that echoes the submitted spelling must stop at the candidate rows,
+    or the answer hands back entry ids no caller submitted. The substitution
+    still reaches every other depth of `details`, which is how a hidden id
+    inside a document's own error rows stays hidden."""
+    items = [{"template_id": "open:COLOR", "parent": "hidden:BASE"}]
+    submitted = SubmittedIds(items, "template_id", "parent")
+    items[0]["template_id"], items[0]["parent"] = ONE, TWO
+    response = BulkResponse(results=[
+        BulkResultItem(
+            index=0, status="error", id=ONE, error=f"parent '{TWO}' names nothing",
+            error_code="ambiguous_reference",
+            details={
+                "field": "parent",
+                "identifier": "hidden:BASE",
+                "candidates": [
+                    {"entry_id": TWO, "namespace": "hidden", "matched_via": "synonym"},
+                    {"entry_id": ONE, "namespace": "open", "matched_via": "synonym"},
+                ],
+                "total": 2,
+                "errors": [{"field": "parent", "message": f"{TWO} is not a term"}],
+            },
+        ),
+    ], total=1, succeeded=0, failed=1)
+
+    [row] = submitted.answer(response).results
+
+    assert row.id == "open:COLOR"
+    assert row.error == "parent 'hidden:BASE' names nothing"
+    assert row.details["identifier"] == "hidden:BASE"
+    assert row.details["errors"][0]["message"] == "hidden:BASE is not a term"
+    assert [c["entry_id"] for c in row.details["candidates"]] == [TWO, ONE]
+    assert row.details["candidates"][1]["namespace"] == "open"
