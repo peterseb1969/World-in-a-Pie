@@ -34,7 +34,9 @@ These doors now answer such an entity exactly as an unknown one:
 hidden when the caller cannot read its namespace and that namespace does not
 accept references from every writer. `wip` and a namespace with
 `inbound_references: open` stay visible, so a caller still filters its own
-documents by a shared template it cannot read.
+documents by a shared template it cannot read. A door that fetches an entity
+by its id keeps the stricter rule (read on its namespace), because it shows the
+entity's contents; `wip://conventions` states both.
 
 `resolve_or_404` and `resolve_term_by_fields_or_404` gain `readable=True` for
 doors like these, and `wip_auth.fastapi_helpers.entity_visible` answers the

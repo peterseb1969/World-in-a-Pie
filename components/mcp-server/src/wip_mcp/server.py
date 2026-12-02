@@ -410,6 +410,20 @@ who cannot read it. "Not found" on a cross-namespace reference may therefore
 mean "no read" — give the key read on the target, or open the target's
 inbound_references.
 
+**A hidden entity reads as unknown, by what the door shows.** Wherever an
+identifier names an entity the caller may not see, the answer is exactly what
+an identifier naming nothing gets. Which entities count depends on the door:
+- a door that fetches an entity by its id (a template, term, terminology or
+  document read) shows its contents, so it needs read on the entity's
+  namespace;
+- a door where the identifier only selects or references (a filter such as
+  template_id, extends or term_id, a traversal start, validation, import,
+  migrate, a file's allowed_templates) follows the inbound gate: the entity is
+  visible when the caller can read its namespace or that namespace accepts
+  references from every writer ("wip", or inbound_references open).
+So a key that cannot read "wip" still filters its own documents by
+"wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
+
 **Being permitted is not the same as being addressable.** The two gates
 decide WHETHER a namespace may be referenced; the identifier decides WHICH
 namespace is meant, and it is resolved independently:
