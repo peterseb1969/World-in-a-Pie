@@ -9,11 +9,12 @@ only once the visit is known as the target's visit.
 
 The held-document probe ran on every archived document, so it counted the
 invoice as held while the visit was still in the input; the alignment then left
-the visit out, and pass 2 wrote the invoice against a visit that neither the
-target holds nor the merge supplies. The probe now runs again on the rows that
-survive, and a document the target holds keeps its mapping even when its own
-row stays out, so the invoice resolves to the target's copy and is written
-neither as a duplicate nor as a refusal.
+the visit out, and pass 2 planned the invoice against a visit that neither the
+target held nor the merge supplied. Nothing was written: every namespace is
+checked before any is written, so the reference check refused the merge. The
+probe now runs again on the rows that survive, and a document the target holds
+keeps its mapping even when its own row stays out, so the invoice resolves to
+the target's copy and the merge writes no duplicate and refuses nothing.
 """
 
 from __future__ import annotations
