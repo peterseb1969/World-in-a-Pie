@@ -425,7 +425,7 @@ Other services discover key changes via the Registry's `/api/registry/api-keys/s
 
 API keys carry a `namespaces` field that scopes their access. The rule is:
 
-- **Privileged groups** — `wip-admins` and `wip-services` — are exempt from namespace scoping. A key in either group has access across all namespaces, and is never scoped: it carries no `namespaces` list, not even an empty one. The Registry refuses the combination on create and update (422), in the install's key file (the import refuses the file) and in a system restore (the key is skipped, `scoped_privileged_key`); `wip-deploy` refuses a privileged group on a spec key. A key stored with both before the rule is named in the Registry's startup log and under `scoped_privileged_keys` in its `/health`: drop the group (`PATCH groups`), or revoke it and create it again without the list. A key that needs a namespace scope has no privileged group and gets its access through grants.
+- **Privileged groups** — `wip-admins` and `wip-services` — are exempt from namespace scoping. A key in either group acts for the platform rather than for one namespace, and is never scoped: it carries no `namespaces` list, not even an empty one. The two groups do not reach the same places. `wip-admins` is admin on every namespace at every door, one locked for deletion excepted. `wip-services` is unrestricted at the Registry's own identity doors — entries, search and synonyms, where a service resolves records that belong to other namespaces — and everywhere else it reaches only what its grants give it: the stores' per-namespace checks, and the Registry's grant and `/my` doors, answer from its grants, like any other key. A service that needs a namespace's data therefore needs a grant on it. The Registry refuses a `namespaces` list on either group on create and update (422), in the install's key file (the import refuses the file) and in a system restore (the key is skipped, `scoped_privileged_key`); `wip-deploy` refuses a privileged group on a spec key. A key stored with both before the rule is named in the Registry's startup log and under `scoped_privileged_keys` in its `/health`: drop the group (`PATCH groups`), or revoke it and create it again without the list. A key that needs a namespace scope has no privileged group and gets its access through grants.
 - **Every other key** must declare `namespaces` explicitly. Non-privileged keys without a namespace scope receive 403 on every request.
 - **Single-namespace keys** get a convenience: omit the `namespace` query parameter and the server derives it from the key's scope. A key scoped to one namespace plus `wip` counts as single-namespace while its permission on `wip` is read (the Registry's answer, API grants included), which is what every app key the deployer derives holds; a key that may write or administer `wip` derives nothing. Multi-namespace keys must always pass `namespace` explicitly.
 
@@ -847,8 +847,10 @@ in §5.5.
   reservations of those namespaces, the keys whose namespaces all lie in them,
   and the named attachments, and the file declares that scope. Attachments
   have no namespace, so name the ones to carry. A key in a stack-wide group
-  (`wip-admins`, `wip-services`) reaches every namespace, so it is never in a
-  scope, whatever its namespace list. The backup lists the keys the
+  (`wip-admins`, `wip-services`) is never in a scope, whatever its namespace
+  list: the group is platform standing, not a namespace grant, so a scoped
+  backup must not carry such a key and a scoped mirror must not remove one.
+  The backup lists the keys the
   scope touches but cannot carry (a namespace outside it, none, or a
   stack-wide group); the file
   still carries their grants inside the scope, and the restore warns about
