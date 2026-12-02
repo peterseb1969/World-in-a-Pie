@@ -13,6 +13,8 @@ failure raised at-or-after the materializing step (`_run_up` /
 `_kubectl_apply_tree`) and False for pre-mutation failures. The CLI persists
 the applied spec when `mutated` is True (cli.py install + additive-verbs
 except-branches; exercised here at the apply layer where the stamping lives).
+Neither materializing step still decides by position — see the two paragraphs
+below for what replaced it on each half, and where that is tested.
 
 CASE-1228 item 5b narrowed the compose half of that rule, and #3 narrowed the
 narrowing. `compose up` pulls before it creates, so a failure raised by the up
@@ -24,6 +26,13 @@ failure raised by the up is decided by evidence, comparing this install's
 False, unverifiable → True. Past the up step the blanket stamp stands, including
 for `services_scope=[]` — a proxy reload rewrites routing, and hooks write state,
 with no container touched, none of which identity can see.
+
+CASE-1413 narrowed the k8s half the same way, with kubectl's own output as the
+evidence: a failure raised by the apply step counts as a change only when that
+output names an object created, configured, pruned or server-side applied, so a
+step refused before landing anything keeps the previous spec. Past the apply
+step the blanket stamp stands there too. That narrowing is tested against the
+real apply_k8s in test_case_1413_review.py.
 """
 
 from __future__ import annotations
