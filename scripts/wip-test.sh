@@ -82,8 +82,12 @@ source "$REPO_ROOT/.venv/bin/activate"
 
 # The FastAPI/pydantic pins the service images and CI install under
 # (constraints-api.txt): the services' spec gates compare the OpenAPI
-# document built here with schemas/, which came from those images.
-export PIP_CONSTRAINT="$REPO_ROOT/constraints-api.txt"
+# document built here with schemas/, which came from those images. A tree
+# without the file (a test fixture that copies only the wrapper) has
+# nothing to pin, and its runs must not fail on the missing file.
+if [[ -f "$REPO_ROOT/constraints-api.txt" ]]; then
+    export PIP_CONSTRAINT="$REPO_ROOT/constraints-api.txt"
+fi
 
 # --- Test-container provisioning (CASE-320) ---
 #
@@ -398,7 +402,11 @@ _pip_check_tripwire() {
 # under, so a changed pin provisions the component again instead of leaving
 # the venv on the versions it had.
 _deps_stamp() {
-    cksum < "$PIP_CONSTRAINT"
+    if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
+        cksum < "$PIP_CONSTRAINT"
+    else
+        echo "unconstrained"
+    fi
 }
 
 _ensure_component_test_deps() {
