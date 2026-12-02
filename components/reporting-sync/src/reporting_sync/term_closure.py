@@ -145,7 +145,12 @@ class TermClosureMaintainer:
                 return
 
     async def close(self) -> None:
-        """Cancel pending rebuilds (shutdown)."""
+        """Cancel pending rebuilds and clear the queue.
+
+        For a maintainer whose owner stops it deliberately — the tests, between
+        cases. The service shutdown does not call it: it cancels its own tasks
+        and closes the pools, and a rebuild still queued ends with the process.
+        """
         for task in self._pending.values():
             if not task.done():
                 task.cancel()
