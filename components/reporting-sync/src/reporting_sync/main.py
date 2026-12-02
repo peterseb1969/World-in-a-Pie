@@ -527,8 +527,8 @@ async def _source_healthy(base_url: str) -> bool:
         return False
 
 
-def _made_progress(total: Any, best: int) -> bool:
-    """Whether an attempt reached more rows than any attempt before it.
+def _reached_more_rows(total: Any, best: int) -> int | None:
+    """An attempt's row count, when it got further than any attempt before it.
 
     A sweep reports how many rows it got through, so a larger count means its
     listing advanced. A listing that fails at the same point every attempt
@@ -536,7 +536,7 @@ def _made_progress(total: Any, best: int) -> bool:
     landing, and calling that progress would hold the instance-wide claim for the
     life of a fault retrying cannot heal.
     """
-    return isinstance(total, int) and total > best
+    return total if isinstance(total, int) and total > best else None
 
 
 async def _backfill_until_complete(
@@ -588,8 +588,9 @@ async def _backfill_until_complete(
                     return
                 outcome = f"listing incomplete: {result}"
                 total = result.get("total")
-            if _made_progress(total, best_total):
-                best_total = total
+            further = _reached_more_rows(total, best_total)
+            if further is not None:
+                best_total = further
                 stalls = 0
             else:
                 stalls += 1
