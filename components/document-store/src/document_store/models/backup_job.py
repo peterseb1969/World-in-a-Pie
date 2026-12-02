@@ -205,9 +205,9 @@ class BackupJob(BeanieDocument):
         description="Validation jobs triggered by this restore"
     )
 
-    # Non-fatal findings surfaced during the job (e.g. reporting count-parity
-    # incomplete after its bounded wait). A completed job with warnings
-    # succeeded — the warnings say what to double-check.
+    # Non-fatal findings surfaced during the job (e.g. a reporting verdict of
+    # `failed` or `unverified` after the verification wait). A completed job
+    # with warnings succeeded — the warnings say what to double-check.
     warnings: list[str] = Field(
         default_factory=list,
         description="Non-fatal warnings accumulated while the job ran"

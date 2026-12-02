@@ -4,17 +4,19 @@ cases: [1328]
 packages: [wip-client, wip-toolkit]
 ---
 
-### A restore never stops on reporting; the verdict's values changed
+### A restore never stops on reporting once its documents are written; the verdict's values changed
 
-A restore no longer halts because the reporting layer is not ready. The
-structural gate between templates and documents is gone, along with the merge's
-version of it: the documents are what a restore protects, and the reporting
-tables are derived from them, so a namespace whose tables were missing the whole
-restore still ends up correct once its batch sync lands. What the gate used to
-stop — a reporting-sync outage, a slow sync, a table that failed to build — now
-runs after the documents as one verification phase: trigger the namespace batch
-sync, wait while reporting-sync says it is still working, and record the result
-on the job.
+A restore no longer halts because the reporting layer is not ready, once its
+documents are written. The structural gate between templates and documents is
+gone, along with the merge's version of it: the documents are what a restore
+protects, and the reporting tables are derived from them, so a namespace whose
+tables were missing the whole restore still ends up correct once its batch sync
+lands. What the gate used to stop — a reporting-sync outage, a slow sync, a
+table that failed to build — now runs after the documents as one verification
+phase: trigger the namespace batch sync, wait while reporting-sync says it is
+still working, and record the result on the job. The reporting check that can
+still refuse a job is the one before any write, over stale or unusable
+reporting tables (`docs/deployment/backup-restore.md`).
 
 Reporting-sync's parity check now carries the verdict itself, so there is one
 copy of the judgement instead of two:

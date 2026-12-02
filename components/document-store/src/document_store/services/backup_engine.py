@@ -8013,10 +8013,13 @@ class DirectRestoreEngine:
 
     # -- Reporting verification (restore-verification design) ---------------
     #
-    # A restore never stops on reporting: the documents are what a restore
-    # protects, and the reporting tables are derived from them. There is one
-    # reporting phase, after the documents, and it records what reporting-sync
-    # says rather than judging the layer here.
+    # A restore never stops on reporting once its documents are written: the
+    # documents are what a restore protects, and the reporting tables are
+    # derived from them. Of the two reporting checks, only the one before any
+    # write can refuse the job — _check_reporting_precondition, over stale or
+    # unusable reporting tables. Verification is the one phase after the
+    # documents, and it records what reporting-sync says rather than judging
+    # the layer here.
     #
     # Poll pacing: the batch sync of a full document set takes minutes for a
     # large namespace, so the wait follows progress — it lasts while reporting
@@ -8230,12 +8233,13 @@ class DirectRestoreEngine:
         owns the tables and knows its own jobs. This engine records what it is
         told and re-derives no verdict of its own.
 
-        A restore never stops on reporting. The documents are what a restore
-        protects, and the tables are derived from them: a namespace whose
+        Nothing here halts the restore: the documents are what a restore
+        protects, and the tables are derived from them, so a namespace whose
         reporting tables were missing for the whole restore ends up complete
-        once the batch sync lands. So a ``failed`` or ``unverified`` verdict is
-        a warning naming the re-sync to run, never a halt that leaves the
-        namespace half-written.
+        once the batch sync lands. A ``failed`` or ``unverified`` verdict is
+        therefore a warning naming the re-sync to run, never a halt that leaves
+        the namespace half-written. The gate that can refuse a job is the
+        precondition before any write, not this phase.
 
         The wait is for the sync to settle, not for a green answer: it lasts
         while reporting-sync says the namespace is still syncing, which it stops
