@@ -13,7 +13,7 @@ its own connect timeout, and the aggregator's own budgets expired before either
 store answered. A scan now stops asking a store that failed to answer once: the
 references after it are recorded as unchecked (`checks_not_run`,
 `checks_skipped`), exactly as the failing one was, so the counts and the
-`incomplete` / `unknown` verdict are unchanged and the scan answers inside one
+`incomplete` verdict are unchanged and the scan answers inside one
 timeout. Only a store that gave no answer (unreachable, or a 5xx) stops the
 asking. An answer is never treated as an outage: a 4xx about one reference, a
 refusal that carries a code (template-store's `inheritance_unresolved`) or a
