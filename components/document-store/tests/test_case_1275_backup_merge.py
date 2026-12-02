@@ -6,9 +6,9 @@
   inactive template versions nothing needs were left out.
 - The left-out count rides on the job record (the complete event's details),
   not only on a progress line that is gone once the job is.
-- A merge treats a status difference as cosmetic for retirements only: an
-  archive definition that is `draft` where the target is active (or the
-  reverse) refuses the pair, because a draft was never activated.
+- A merge treats a status difference as cosmetic for retirements only: a
+  `draft` on either side refuses the pair, whatever the other side's status,
+  because a draft was never activated.
 - The pure-unit Mongo fake answers the reads the leave-out scan makes, so a
   unit run of `run_backup` exercises it instead of silently seeing nothing.
 """
@@ -113,17 +113,21 @@ def test_the_result_names_only_the_namespaces_that_left_something_out():
 
 
 @pytest.mark.asyncio
-async def test_a_draft_against_an_active_definition_refuses_the_pair(session_mongo_client):
+async def test_a_draft_refuses_the_pair_against_any_other_status(session_mongo_client):
     ns = f"c1275-draft-{uuid.uuid4().hex[:8]}"
     db_t, coll_t = COLLECTION_MAP["templates"]
     await session_mongo_client[db_t][coll_t].insert_many([
         _template(ns, "B-tpl", 1, "active", value="BOOT"),
         _template(ns, "D-tpl", 1, "draft", value="SLUG"),
+        _template(ns, "E-tpl", 1, "inactive", value="REST"),
     ])
     try:
         planner = DefinitionsPlanner(session_mongo_client, COLLECTION_MAP)
         draft_vs_active = await planner.plan(
             {"templates": [_template(ns, "A-tpl", 1, "draft", value="BOOT")]}, ns,
+        )
+        draft_vs_retired = await planner.plan(
+            {"templates": [_template(ns, "A-tpl", 1, "draft", value="REST")]}, ns,
         )
         retired_vs_active = await planner.plan(
             {"templates": [_template(ns, "A-tpl", 1, "inactive", value="BOOT")]}, ns,
@@ -136,6 +140,11 @@ async def test_a_draft_against_an_active_definition_refuses_the_pair(session_mon
 
     assert not draft_vs_active.compatible, draft_vs_active.incompatibilities
     (issue,) = draft_vs_active.incompatibilities
+    assert "status" in str(issue)
+    # A draft was never activated; the other side being retired does not make
+    # the two the same definition.
+    assert not draft_vs_retired.compatible, draft_vs_retired.incompatibilities
+    (issue,) = draft_vs_retired.incompatibilities
     assert "status" in str(issue)
     assert retired_vs_active.compatible, retired_vs_active.incompatibilities
     assert draft_vs_draft.compatible, draft_vs_draft.incompatibilities
