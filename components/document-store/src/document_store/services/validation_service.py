@@ -8,6 +8,8 @@ import time
 from datetime import date, datetime
 from typing import Any, ClassVar, cast
 
+from beanie.odm.enums import SortDirection
+
 from wip_auth import split_qualified_value
 from wip_auth.document_identity import (
     build_referent_resolutions,
@@ -371,7 +373,7 @@ def _rule_shape_error(rule: dict[str, Any]) -> str | None:
     why = _condition_shape_error(rule)
     if why:
         return why
-    check = _RULE_TYPE_SHAPE_CHECKS.get(rule_type)
+    check = _RULE_TYPE_SHAPE_CHECKS.get(rule_type) if isinstance(rule_type, str) else None
     return check(rule) if check else None
 
 
@@ -2734,7 +2736,7 @@ class ValidationService:
         # version answers, so the row is the same on every read.
         retired = await Document.find(
             {"document_id": document_id}
-        ).sort([("version", -1)]).limit(1).to_list()
+        ).sort([("version", SortDirection.DESCENDING)]).limit(1).to_list()
         return (retired[0] if retired else None), None
 
     async def _match_business_key(
@@ -3158,7 +3160,9 @@ class ValidationService:
                 )
                 continue
             rule_type = rule.get("type")
-            evaluator = evaluators.get(rule_type)
+            # A type that is not a string names no evaluator (and one that
+            # cannot be hashed, a list, must not reach the dict lookup).
+            evaluator = evaluators.get(rule_type) if isinstance(rule_type, str) else None
             if evaluator is None:
                 self._refuse_rule(result, index, rule_type, f"unknown rule type {rule_type!r}")
                 continue

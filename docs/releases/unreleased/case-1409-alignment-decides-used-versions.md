@@ -33,11 +33,15 @@ Now:
   policy. Only rows the merge writes count: a document the target keeps
   (`skip`, an identical copy, or under `newer` an archive copy that is not
   the newer one) counts none, and one the archive wins under `overwrite` or
-  `newer` counts only its head row, the one appended.
+  `newer` counts only its head row, the one it writes (appended as a new
+  version on a `versioned: true` template, replaced in place on a
+  `versioned: false` one).
 - **Report.** Each version in `template_alignment.templates[].versions[]`
   carries an `outcome`: `mapped`, `unplaced`, `held`, `history` or
   `refused`. It also carries `held_rows`. A merge refused while settling the
   alignment carries the same `template_alignment` account on its refusal.
 
-An aligned merge with documents now plans files and documents twice: once to
-find the documents the target holds, once for the merge.
+An aligned merge with documents plans files and documents once per settling
+pass and once more for the merge: at least twice — once to find the documents
+the target holds, once for the merge, and a further pass each time one leaves
+documents out.

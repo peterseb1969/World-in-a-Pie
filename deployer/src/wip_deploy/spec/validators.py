@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from wip_deploy.spec.activation import is_component_active
 from wip_deploy.spec.app import App
 from wip_deploy.spec.component import Component
-from wip_deploy.spec.deployment import APP_EDGE_MODULE, Deployment
+from wip_deploy.spec.deployment import APP_EDGE_MODULE, AppRef, Deployment
 
 # ────────────────────────────────────────────────────────────────────
 
@@ -199,7 +199,7 @@ def _spec_context_paths() -> set[str]:
         for f in dataclasses.fields(cls):
             hint = hints[f.name]
             path = f"{prefix}{f.name}"
-            if dataclasses.is_dataclass(hint):
+            if isinstance(hint, type) and dataclasses.is_dataclass(hint):
                 walk(hint, f"{path}.")
             else:
                 paths.add(path)
@@ -478,6 +478,81 @@ def _validate_app_key_names(
     ]
 
 
+def _re_add_flags(deployment: Deployment, ref: AppRef) -> list[str]:
+    """The `add-app` options that restore this install's reference for `ref`.
+
+    A dev app needs its source back or it has nothing to build, so a bound
+    checkout is named as `--app-source` and a registry opt-in as
+    `--app-from-registry`. A `--tag` rides along only where it can take
+    effect: against a dev checkout it names an image the renderer never
+    builds (`add-app` refuses that pairing outright)."""
+    dev = deployment.spec.platform.dev
+    checkout = dev.app_sources.get(ref.name) if dev is not None else None
+    flags: list[str] = []
+    if checkout is not None:
+        flags.append(f"--app-source {checkout}")
+    elif dev is not None and ref.name in dev.apps_from_registry:
+        flags.append("--app-from-registry")
+    tag = deployment.spec.images.tag_overrides.get(ref.name)
+    if tag is not None and checkout is None:
+        flags.append(f"--tag {tag}")
+    return flags
+
+
+def _namespace_grant_calls(ref: AppRef, install: str) -> list[str]:
+    """One `app-namespace add` per namespace this install gave `ref`.
+
+    Owned namespaces are written as owned: naming the same namespace with
+    `--access` would give read or write where the app had admin."""
+    return [
+        f"wip-deploy app-namespace add {ref.name} {n.name} --name {install}"
+        for n in ref.namespaces
+    ] + [
+        f"wip-deploy app-namespace add {ref.name} {a.namespace}"
+        f" --access {a.permission} --name {install}"
+        for a in ref.namespace_access
+    ]
+
+
+def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> str:
+    """The sequence that drops a stale grant, spelled with this install's own
+    values so every command in it runs as typed.
+
+    `remove-app` drops the whole `AppRef` and `add-app` puts back only what it
+    is given, so the tag override and the dev source binding are named on the
+    re-add. The namespaces cannot go there: `add-app` takes no namespace option
+    and `app-namespace add` refuses an app the install does not run, so they
+    are re-applied after it."""
+    flags = _re_add_flags(deployment, ref)
+    grants = _namespace_grant_calls(ref, install)
+    re_add = " ".join(
+        ["wip-deploy", "add-app", ref.name, *flags, f"--name {install}"]
+    )
+    advice = (
+        f"`wip-deploy remove-app {ref.name} --name {install}`, then `{re_add}`. "
+        "The removal drops the whole app reference, so the app comes back bare: "
+        "its key is replaced (the old value is revoked and a new one minted)"
+    )
+    if not flags and not grants:
+        return advice + ", and this install had put nothing else on the reference."
+    advice += ", and what this install had put on it has to be named again:"
+    if flags:
+        advice += " the re-add above carries " + " and ".join(
+            f"`{flag}`" for flag in flags
+        ) + "."
+    if grants:
+        advice += (
+            " `add-app` takes no namespace option, so each namespace is given"
+            " back by its own call after the re-add — "
+            + ", ".join(f"`{call}`" for call in grants)
+            + f". `wip-deploy app-namespace list {ref.name} --name {install}`"
+            " prints them before the removal; the `--description` and"
+            " `--setting` values an owned namespace was reserved with are not in"
+            " that output, they are in this install's saved spec."
+        )
+    return advice
+
+
 def _validate_privileged_apps(
     deployment: Deployment, apps: list[App]
 ) -> list[ValidationError]:
@@ -494,7 +569,7 @@ def _validate_privileged_apps(
     sequence takes with it, since `remove-app` drops the whole `AppRef`: the
     app's key, and this install's own additions to the reference
     (`app-namespace` grants, a `--tag` override, the dev source binding),
-    which the re-add does not know."""
+    filled in with the values the spec holds."""
     manifests = {a.metadata.name: a for a in apps}
     install = deployment.metadata.name
     errors: list[ValidationError] = []
@@ -515,12 +590,7 @@ def _validate_privileged_apps(
                 "manifest does not declare privileged_key: it runs with a key of "
                 "its own, so the grant is stale. `--privileged` only grants, never "
                 "revokes: remove the app and add it back without the flag — "
-                f"`wip-deploy remove-app {ref.name} --name {install}`, then "
-                f"`wip-deploy add-app {ref.name} --name {install}`. The removal "
-                "drops the whole app reference, so the app comes back bare: its "
-                "key is replaced (the old value is revoked and a new one minted), "
-                "and any `app-namespace` grants, `--tag` override and dev source "
-                "binding have to be named again on the re-add."
+                + _stale_grant_advice(deployment, ref, install)
             ))
     return errors
 
@@ -589,9 +659,9 @@ def _validate_app_operator_secrets(
     # a name used twice, which _validate_app_key_names reports by name.
     for key in (*deployment.spec.auth.api_keys, APP_EDGE_KEY, CANARY_KEY):
         owners[key.secret_name] = "an API key of this install"
-    for c in deployment.spec.auth.connectors:
-        if c.secret_key:
-            owners[c.secret_name] = f"Dex connector {c.id!r}"
+    for connector in deployment.spec.auth.connectors:
+        if connector.secret_key:
+            owners[connector.secret_name] = f"Dex connector {connector.id!r}"
     for c in components:
         for ev in (*c.spec.env.required, *c.spec.env.optional):
             # A component's operator-supplied secret is the operator's, shared
@@ -599,9 +669,9 @@ def _validate_app_operator_secrets(
             if ev.source.from_secret is not None and ev.source.supplied_by != "operator":
                 owners.setdefault(ev.source.from_secret, f"component {c.metadata.name!r}")
     for a in apps:
-        key = app_api_key(a)
-        if key is not None:
-            owners[key.secret_name] = f"app {a.metadata.name!r}'s own key"
+        app_key = app_api_key(a)
+        if app_key is not None:
+            owners[app_key.secret_name] = f"app {a.metadata.name!r}'s own key"
         for ev in (*a.spec.env.required, *a.spec.env.optional):
             if ev.source.from_secret is not None and ev.source.supplied_by != "operator":
                 owners.setdefault(ev.source.from_secret, f"app {a.metadata.name!r}")

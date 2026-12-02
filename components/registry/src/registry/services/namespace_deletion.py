@@ -502,8 +502,10 @@ async def _drop_batches(batch_ids: list[str]) -> None:
 
 def _lock_fields(journal: DeletionJournal) -> dict[str, Any]:
     """What a deletion writes as it takes the lock: the status, its time, and
-    the journal that owns it. The stamp is what every later step, undo and
-    resume reads to tell its own lock from a namespace holding the name."""
+    the journal that owns it. The stamp is what the three checks that act on
+    the lock read back — each step's guard against a namespace created again,
+    the undo's unlock, and resume's live-name check — to tell this deletion's
+    own lock from one another deletion holds on the name."""
     return {
         "status": "locked",
         "updated_at": datetime.now(UTC),
@@ -614,9 +616,11 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     """Give a namespace locked by a deletion that did not start its prior
     status back, in one conditional write: only the lock still stamped with
     this journal is given back, so a run never frees a namespace another
-    deletion holds. Returns whether this deletion still holds the lock
-    afterwards. Nothing has been deleted at the point this is called, so the
-    record cannot be gone: a lock this run did not free is one that holds.
+    deletion holds. Returns whether this deletion's lock is gone afterwards —
+    freed by this write, or no longer on the record, since a write that missed
+    is checked against the record again. False means the lock this journal
+    stamped is still in place, so the caller keeps the journal that finishes
+    the deletion.
     """
     held: dict[str, Any] = {
         "prefix": ns.prefix, "status": "locked", "deletion_journal_id": str(journal.id),
@@ -667,7 +671,7 @@ async def sweep_key_batches() -> int:
         "_id": {"$nin": list(referenced)},
         "created_at": {"$lt": datetime.now(UTC) - _ORPHAN_BATCH_AGE},
     })
-    return result.deleted_count
+    return int(result.deleted_count)
 
 
 def _claimed_at_creation(journal: DeletionJournal) -> None:
@@ -1172,10 +1176,11 @@ class NamespaceDeletionService:
 
         # Lock the namespace, in one conditional update: two deletions that
         # both read it unlocked cannot both take the lock. The lock names the
-        # journal that owns it, so every later step, undo and refusal reads who
-        # holds the name instead of inferring it from the namespace id. Nothing
-        # written means another deletion locked it (409) or has already removed
-        # it (404): a namespace that is gone is not answered as in progress.
+        # journal that owns it, so each later step, the undo and the resume read
+        # who holds the lock instead of inferring it from the namespace id.
+        # Nothing written means another deletion locked it (409) or has already
+        # removed it (404): a namespace that is gone is not answered as in
+        # progress.
         prior_status = ns.status
         if not await set_unless_locked(ns, _lock_fields(journal)):
             await _discard_lost_lock(prefix, journal)

@@ -208,7 +208,7 @@ def validate_manifest(
         discovery_errors = [
             ManifestValidationError(
                 field="<wip-repo discovery>",
-                message=msg,
+                message=str(msg),
                 hint=(
                     "the WIP root passed to --repo-root has manifest "
                     "errors; fix those before relying on cross-reference "

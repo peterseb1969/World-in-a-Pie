@@ -619,10 +619,10 @@ _MISSING = object()
 
 
 async def _identity_shape_for(
-    template_id: str, version: int
+    template_id: str, version: int | None
 ) -> Any:
     """The template version's (identity_fields, fields, referent_identity_paths),
-    cached. ``_MISSING`` = the store has no such version (cached); None = the
+    cached; version None is the template's latest. ``_MISSING`` = the store has no such version (cached); None = the
     store could not be asked (not cached).
 
     Both halves are needed to recompute a hash: identity_fields names the
@@ -1164,7 +1164,10 @@ def _overall_status(issues: list[IntegrityIssue], summary: IntegritySummary) -> 
     """Anything that breaks resolution or identity is an error; a reference to
     a retired-but-present template is a warning (PoNIF #1 — inactive means
     retired, and existing data keeps resolving). With no finding, a check that
-    could not run makes it incomplete: healthy only when every check ran."""
+    could not run makes it incomplete: healthy only when every check ran. A
+    check the caller switched off is not one that could not run — it never
+    reaches this decision and is carried in summary.checks_disabled instead, so
+    a healthy here can cover less than a full scan."""
     if any(i.severity == "error" for i in issues):
         return "error"
     if issues:

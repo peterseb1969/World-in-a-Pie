@@ -35,7 +35,7 @@ import copy
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from wip_archive.remap import IDRemapper
 
@@ -1384,7 +1384,8 @@ class DefinitionsPlanner:
         # that matched and was dropped afterwards was dropped by the versions it
         # pins, not by its own fields.
         matched_on_schema = {key: bool(versions) for key, versions in candidates.items()}
-        _narrow(candidates, context)
+        # _narrow only filters each list, so no None enters these int lists.
+        _narrow(cast(dict[_VersionKey, list[int | None]], candidates), context)
         chosen = _choose(candidates, context)
         for key in rows_by_key:
             plan.alignment[key[0]].versions[key[1]] = VersionAlignment(

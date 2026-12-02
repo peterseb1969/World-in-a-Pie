@@ -72,7 +72,7 @@ class ProvisionReport:
     roles_created: list[str] = field(default_factory=list)
     schemas_reowned: int = 0
     relations_reowned: int = 0
-    # Schemas whose lock stayed held past _GRANT_LOCK_TIMEOUT: not granted.
+    # Schemas whose grants waited past _GRANT_LOCK_TIMEOUT for a lock: not granted.
     schemas_skipped: list[str] = field(default_factory=list)
 
 
@@ -112,8 +112,10 @@ async def _quoted(conn: asyncpg.Connection, template: str, *args: str) -> str:
 async def _grant_reader_on(conn: asyncpg.Connection, schema: str, reader: str) -> bool:
     """Grant the reader one schema under that schema's close lock, in a
     transaction of its own: it holds no other schema's lock while it waits,
-    and waits at most _GRANT_LOCK_TIMEOUT. False when the lock stayed held
-    that long; the schema is then left as it is."""
+    and waits at most _GRANT_LOCK_TIMEOUT. False when a lock in that transaction
+    waited that long — SET LOCAL covers every statement in it, so the wait can be
+    on the advisory lock, on the catalog read or on the GRANTs; the schema is
+    then left as it is."""
     try:
         async with conn.transaction():
             await conn.execute(await _quoted(conn, "SET LOCAL lock_timeout = %L", _GRANT_LOCK_TIMEOUT))
@@ -237,9 +239,9 @@ async def provision_roles(conn: asyncpg.Connection, spec: RoleSpec) -> Provision
             report.schemas_skipped.append(schema)
     if report.schemas_skipped:
         logger.warning(
-            "Reader grants skipped for %s: another session held the schema's lock past %s "
-            "(a namespace being closed or dropped). The reader keeps the grants it already "
-            "had there; the next start grants them again.",
+            "Reader grants skipped for %s: the grants waited more than %s for a lock "
+            "(most often a namespace being closed or dropped). The reader keeps the "
+            "grants it already had there; the next start grants them again.",
             ", ".join(report.schemas_skipped), _GRANT_LOCK_TIMEOUT,
         )
     async with conn.transaction():

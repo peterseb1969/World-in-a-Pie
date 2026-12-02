@@ -5351,12 +5351,12 @@ async def start_restore(
         align_templates: Merge only — for an archive from another install,
             whose template version numbers do not line up with the target's
             (a fresh bootstrap holds v1 while the archive's history runs to
-            v6). Templates match by value; each archive version maps onto
+            v6). Templates match by value. Only versions the arriving
+            documents use are decided (with the versions those name); the
+            rest are history, never judged. Each decided version maps onto
             the target version whose schema can take its documents (same
             schema, or only added optional fields and removed fields the
             documents leave empty), and documents are re-pinned to it.
-            Only versions the arriving documents use are decided (with the
-            versions those name); the rest are history, never judged.
             Documents no target version can take are listed on the job
             (result template_alignment.unplaceable_documents) and not
             merged. Each version's outcome (mapped, unplaced, held, history,
@@ -5460,7 +5460,10 @@ async def validate_namespace(
     it completes, and `result.status` is healthy, warning, error or
     incomplete (a check could not run because a store did not answer), with
     `result.issues` carrying a capped sample and `result.issues_truncated`
-    saying how many more there were.
+    saying how many more there were. A check these parameters switched off is
+    neither a finding nor an unchecked one: `result.summary.checks_disabled`
+    names it, so a `healthy` with a check listed there covers less than the
+    same verdict with an empty list.
 
     The identity check is the one nothing else performs. A document's identity
     hash decides whether a write becomes a new version or a new document, it

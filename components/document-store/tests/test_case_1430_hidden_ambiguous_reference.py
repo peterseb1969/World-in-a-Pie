@@ -13,13 +13,18 @@ candidates.
 The document path runs for real: 'xns-closed' is closed (the default) and
 only the reader key reads it; every MOLECULE document carries the template's
 value in its auto-synonym, so two of them make `xns-closed:MOLECULE`
-ambiguous. The terminology and target-template paths take the ambiguity
-from def-store and the Registry, which hold none here, so it is faked.
+ambiguous. The gate's other side — a writer that cannot read the namespace
+while the namespace accepts inbound references — is seeded through the
+validator's namespace cache, which the gate reads. The terminology and
+target-template paths take the ambiguity from def-store and the Registry,
+which hold none here, so it is faked.
 """
 
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -28,6 +33,7 @@ from httpx import AsyncClient
 
 from document_store.services import validation_service as vs
 from document_store.services.def_store_client import DefStoreClient
+from document_store.services.reference_validator import get_reference_validator
 from document_store.services.validation_service import ValidationResult, ValidationService
 from wip_auth.registry_client import AmbiguousIdentifierError
 
@@ -89,6 +95,34 @@ async def test_a_writer_who_may_reference_the_namespace_sees_the_ambiguity(
     namespace, so the hidden case above reached the ambiguity."""
     exp_id, molecule_ids = two_molecules
     item = await _post(client, READER, _edge(exp_id, "xns-closed:MOLECULE"))
+    [error] = [e for e in item["details"]["errors"] if e["code"] == "ambiguous_reference"]
+    assert {c["document_id"] for c in error["details"]["candidates"]} == set(molecule_ids)
+
+
+@pytest.fixture
+def xns_closed_open_to_inbound():
+    """Mark 'xns-closed' open to inbound references for this test only.
+
+    The gate asks the reference validator's singleton, which caches namespace
+    settings for a few seconds, so the entry is removed again: the tests above
+    need the namespace closed."""
+    validator = get_reference_validator()
+    validator._namespace_cache["xns-closed"] = (
+        time.monotonic(), {"inbound_references": "open"},
+    )
+    yield
+    validator._namespace_cache.pop("xns-closed", None)
+
+
+@pytest.mark.asyncio
+async def test_a_writer_that_may_reference_an_open_namespace_sees_the_ambiguity(
+    client: AsyncClient, two_molecules, xns_closed_open_to_inbound,
+) -> None:
+    """The gate's other side: the control above passes it through
+    `caller_can_read`; here the writer still cannot read 'xns-closed' and passes
+    because the namespace accepts inbound references. Neither reads as hidden."""
+    exp_id, molecule_ids = two_molecules
+    item = await _post(client, WRITER, _edge(exp_id, "xns-closed:MOLECULE"))
     [error] = [e for e in item["details"]["errors"] if e["code"] == "ambiguous_reference"]
     assert {c["document_id"] for c in error["details"]["candidates"]} == set(molecule_ids)
 
@@ -180,6 +214,47 @@ async def test_a_target_template_ambiguity_names_only_visible_candidates() -> No
         await _allowed(CANDIDATES)
     assert [c["entry_id"] for c in raised.value.candidates] == ["T-SEEN"]
 
+
+async def _endpoint_verdict(entry: str, candidates: list[dict] | None):
+    """Does a reference field accepting `entry` as its declared target template
+    take a document of another template, and what does it answer when not?
+
+    One level above `_allowed_template_ids`: the empty family it hands back for
+    an ambiguity the gate refuses is read there as a disallowed endpoint, and
+    an ambiguity some candidates survive is reported with those only.
+    `candidates=None` stands for an entry that resolves to nothing."""
+    registry = AsyncMock()
+    registry.resolve_identifier = (
+        AsyncMock(return_value=None) if candidates is None else AsyncMock(
+            side_effect=AmbiguousIdentifierError(entry, candidates, len(candidates)),
+        )
+    )
+    result = ValidationResult()
+    with patch("document_store.services.registry_client.get_registry_client", return_value=registry), \
+         patch.object(vs, "gate_refuses", side_effect=_hidden_refused):
+        allowed = await ValidationService()._endpoint_allows(
+            SimpleNamespace(template_id="T-DOC"), None, [entry], result,
+            "target_ref", "latest", "appns",
+        )
+    return allowed, result
+
+
+@pytest.mark.asyncio
+async def test_a_target_template_hidden_from_the_writer_refuses_as_an_unresolvable_endpoint() -> None:
+    hidden, hidden_result = await _endpoint_verdict("hidden:TWIN", CANDIDATES[:2])
+    unknown, unknown_result = await _endpoint_verdict("hidden:TWIN", None)
+    assert hidden is False and unknown is False
+    assert json.dumps(hidden_result.errors) == json.dumps(unknown_result.errors)
+    assert "T-HIDDEN" not in json.dumps(hidden_result.errors)
+
+
+@pytest.mark.asyncio
+async def test_the_target_template_ambiguity_a_writer_may_reference_lists_its_visible_candidates() -> None:
+    allowed, result = await _endpoint_verdict("hidden:TWIN", CANDIDATES)
+    assert allowed is False
+    [error] = result.errors
+    assert error["code"] == "ambiguous_reference"
+    assert [c["entry_id"] for c in error["details"]["candidates"]] == ["T-SEEN"]
 
 # A 409 that lists no candidates cannot be narrowed: every count check passes
 # trivially on two empty lists, and what is left is def-store's own message,

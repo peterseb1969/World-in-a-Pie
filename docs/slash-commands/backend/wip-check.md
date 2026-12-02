@@ -26,7 +26,7 @@ Categorize by type: Python (`.py`), Shell (`.sh`), TS/JS (`.ts/.js/.tsx/.jsx`), 
 ```bash
 ./.venv/bin/ruff check <file>            # Python — suggest `--fix` for auto-fixable
 shellcheck <file>                        # Shell (system-installed, not venv)
-cd components/<name> && PYTHONPATH=src ../../.venv/bin/mypy src/ --ignore-missing-imports   # where configured
+./scripts/check-types.sh <component>     # Python types: the gate CI runs (`--list` names the gated trees)
 npx eslint <file>                        # TS/JS — run from the dir with the relevant package.json
 ```
 
@@ -34,7 +34,7 @@ npx eslint <file>                        # TS/JS — run from the dir with the r
 ```bash
 ./scripts/wip-test.sh <component>
 ```
-Do not hand-roll `cd && PYTHONPATH=src pytest` — that's the failure pattern the wrapper prevents (`feedback_use_wip_test_sh.md`). `wip-test.sh` already includes mypy where configured.
+Do not hand-roll `cd && PYTHONPATH=src pytest` — that's the failure pattern the wrapper prevents (`feedback_use_wip_test_sh.md`). For a gated component (`./scripts/check-types.sh --list`), a whole-suite run of `wip-test.sh` also runs that type check after the tests, and a type error fails the run as it fails CI. A run of chosen tests (a file, `-k`) skips it.
 
 #### 4. Security scan (changed files)
 - `dev_master_key_for_testing` in non-test files (fixture key, not for runtime)

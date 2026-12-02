@@ -125,7 +125,7 @@ def _walk_route_paths(routes: Any, prefix: str = ""):
     ``{term_id}``), as the OpenAPI schema writes them."""
     for route in routes:
         if isinstance(route, APIRoute):
-            for method in route.methods:
+            for method in route.methods or ():
                 yield method, prefix + route.path_format
             continue
         inner = getattr(route, "original_router", None)
@@ -573,7 +573,8 @@ def _drift_report(label: str, pointers: list[str]) -> str:
         f"{label} disagrees with what this app serves at {len(pointers)} place(s):\n"
         + "\n".join(shown)
         + "\n  Regenerate: ./scripts/update-schemas.sh"
-        " (then the generators that read it — see the script's closing lines)"
+        "\n  Its closing lines name the follow-ups: the MCP generator, and the"
+        "\n  hand-written @wip/client types its own test compares with the specs."
     )
 
 

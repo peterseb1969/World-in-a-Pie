@@ -13,6 +13,7 @@ import io
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, NamedTuple, cast
@@ -1897,7 +1898,9 @@ class AggregatedIntegrityResult(BaseModel):
             "service's scan did not cover everything: some checks could not "
             "run, or the limit cut the scan short; services_incomplete and "
             "services_truncated say which), healthy only when every service "
-            "checked everything"
+            "checked everything. A check the caller switched off is not one "
+            "that went unchecked: it changes no verdict here and is named in "
+            "checks_disabled, so a healthy can cover less than a full scan did"
         ),
     )
     checked_at: datetime = Field(
@@ -2658,7 +2661,7 @@ def _base_tables_by_schema(raw_tables: list[Any]) -> dict[str, set[str]]:
     return by_schema
 
 
-def _entity_of_relation(tname: str, tables: set[str] = frozenset()) -> str | None:
+def _entity_of_relation(tname: str, tables: AbstractSet[str] = frozenset()) -> str | None:
     """The entity a doc_* relation belongs to: doc_x, doc_x__v3 and
     doc_x__entities all belong to x, and so does the truncated name
     PostgreSQL stores for a long base's __entities view (``tables``, the
@@ -2672,7 +2675,7 @@ def _entity_of_relation(tname: str, tables: set[str] = frozenset()) -> str | Non
     return re.sub(r"__v\d+$", "", base)
 
 
-def _entities_view_base(tname: str, tables: set[str]) -> str | None:
+def _entities_view_base(tname: str, tables: AbstractSet[str]) -> str | None:
     """The base whose identity-core view this name is: ``<base>__entities``,
     or the name PostgreSQL stored for it when ``<base>__entities`` was
     longer than 63 bytes. That truncated name is recognised by a version
@@ -2829,7 +2832,7 @@ def _entity_entry(entities: dict[tuple[str, str], dict], schema: str, base: str)
 
 def _group_relation(
     entities: dict[tuple[str, str], dict], schema: str, tname: str, is_view: bool,
-    count: int | None, tables: set[str] = frozenset(),
+    count: int | None, tables: AbstractSet[str] = frozenset(),
 ) -> None:
     """Place a doc_* relation under its entity: a version table adds a
     version and its rows, the __entities view and the bare view mark the

@@ -3,11 +3,11 @@
 Provenance: CASE-1043 defect 2 (design: docs/design/merge-template-version-
 alignment.md). Version numbers are per install: an archive whose template
 history runs to v3 never lines up with a fresh bootstrap's v1 when templates
-are matched by (value, version). With align_templates, each archive version
-maps onto the target version whose schema can take its documents, documents
-are re-pinned to it, and documents that fit no target version are listed and
-not written. Runs the real engine against the test MongoDB, like
-test_merge_restore.
+are matched by (value, version). With align_templates, the versions the
+arriving documents use are decided, each mapping onto the target version
+whose schema can take its documents, documents are re-pinned to it, and
+documents that fit no target version are listed and not written. Runs the
+real engine against the test MongoDB, like test_merge_restore.
 """
 
 from __future__ import annotations

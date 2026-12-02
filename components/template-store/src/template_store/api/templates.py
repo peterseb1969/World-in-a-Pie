@@ -868,7 +868,7 @@ async def activate_template(
     # was issued.
     if await Template.find_one({"template_id": template_id}) is None:
         raise HTTPException(status_code=404, detail=await miss_detail(
-            raw_id, "template", namespace, f"Template '{template_id}' not found", "template_id",
+            raw_id, "template", namespace, f"Template '{raw_id}' not found", "template_id",
         ))
     # Write on the template's own namespace too, as every other write by id:
     # a canonical id names a template wherever it lives.

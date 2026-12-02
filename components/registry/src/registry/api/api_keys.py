@@ -771,7 +771,7 @@ async def add_key_namespace(
 async def _undo_widen(doc: StoredAPIKey, prefix: str, *, widened: bool, reserved: bool) -> None:
     """Take back what a failed widen wrote: the namespace it added to the
     key's scope, and the reservation it created."""
-    if widened and prefix in doc.namespaces:
+    if widened and doc.namespaces and prefix in doc.namespaces:
         doc.namespaces = [n for n in doc.namespaces if n != prefix]
         await doc.save()
         await _refresh_provider(doc)

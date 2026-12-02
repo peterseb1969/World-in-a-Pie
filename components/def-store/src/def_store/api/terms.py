@@ -912,7 +912,7 @@ def _resolution_refusal(e: HTTPException) -> tuple[str, str]:
     """A resolution refusal as a validation answer's (error, error_code): the
     validate doors answer in the response shape, never with the status."""
     if e.status_code == 409:
-        detail = e.detail if isinstance(e.detail, dict) else {}
+        detail: dict[str, Any] = e.detail if isinstance(e.detail, dict) else {}
         return str(detail.get("message") or e.detail), "ambiguous_terminology"
     if e.status_code == 422:
         return str(e.detail), "invalid_request"

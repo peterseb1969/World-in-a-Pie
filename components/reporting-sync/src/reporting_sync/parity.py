@@ -324,7 +324,7 @@ async def _read_foreign_template(
             ),
         ))
         return None
-    item = template.json()
+    item: dict[str, Any] = template.json()
     item["_foreign_namespace"] = item.get("namespace") or facet.get("template_namespace")
     item["_count_template_ids"] = [facet["template_id"]]
     return item

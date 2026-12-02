@@ -610,13 +610,13 @@ async def reconcile_pending_claims(
         # what the filter matched is counted.
         observed = {"_id": doc["_id"], "state": "pending", "created_at": doc["created_at"]}
         if backed:
-            result = await claims_coll.update_one(
+            updated = await claims_coll.update_one(
                 observed, {"$set": {"state": "confirmed", "claim_token": None}},
             )
-            summary["confirmed"] += result.modified_count
+            summary["confirmed"] += updated.modified_count
         else:
-            result = await claims_coll.delete_one(observed)
-            summary["deleted"] += result.deleted_count
+            deleted = await claims_coll.delete_one(observed)
+            summary["deleted"] += deleted.deleted_count
 
     if summary["checked"]:
         logger.info("CASE-554 pending reconcile: %s", summary)

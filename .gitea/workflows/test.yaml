@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history: the complexity ratchet compares the whole push, whose
-          # first commit can be any number of commits back.
+          # Full history: the changed-files gates below compare the whole push,
+          # whose first commit can be any number of commits back.
           fetch-depth: 0
 
       - name: Set up Python venv
@@ -27,23 +27,29 @@ jobs:
           # shift across releases, and the ratchet compares counts.
           pip install ruff shellcheck-py radon==6.0.1
 
-      - name: Complexity ratchet (changed files only)
+      - name: Lint base
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          . .venv/bin/activate
-          # A push is ratcheted as a whole, from the commit the branch was at
-          # before it: comparing only the tip with its parent let a C+ block
-          # added by an earlier commit of the same push through. A new branch
-          # (all-zero before), a pull request, or a before commit no longer in
-          # the history (a force push) falls back to the tip's parent.
+          # The base every changed-files gate below diffs against. A push is
+          # taken as a whole, from the commit the branch was at before it:
+          # comparing only the tip with its parent let a finding added by an
+          # earlier commit of the same push through. A new branch (all-zero
+          # before), a pull request, or a before commit no longer in the
+          # history (a force push) falls back to the tip's parent.
           BASE=HEAD~1
           if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
               && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
             BASE="$PUSH_BEFORE"
           fi
-          echo "ratchet base: $BASE"
-          python3 scripts/check-complexity-ratchet.py --base "$BASE" --head HEAD
+          echo "lint base: $BASE"
+          echo "LINT_BASE=$BASE" >> $GITHUB_ENV
+
+      - name: Complexity ratchet (changed files only)
+        run: |
+          . .venv/bin/activate
+          echo "ratchet base: $LINT_BASE"
+          python3 scripts/check-complexity-ratchet.py --base "$LINT_BASE" --head HEAD
 
       - name: Release-note fragments
         run: |
@@ -60,7 +66,7 @@ jobs:
       - name: Ruff (changed files only)
         run: |
           . .venv/bin/activate
-          CHANGED_PY=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.py')
+          CHANGED_PY=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.py')
           if [ -n "$CHANGED_PY" ]; then
             echo "$CHANGED_PY" | xargs ruff check --config pyproject.toml --output-format=github
           else
@@ -72,7 +78,7 @@ jobs:
           . .venv/bin/activate
           # scripts/git-hooks/ holds the hooks a clone runs; they carry no .sh
           # suffix, so the name pattern below would leave them unchecked.
-          CHANGED_SH=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.sh' 'scripts/git-hooks/')
+          CHANGED_SH=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.sh' 'scripts/git-hooks/')
           if [ -n "$CHANGED_SH" ]; then
             echo "$CHANGED_SH" | xargs shellcheck
           else
@@ -83,7 +89,7 @@ jobs:
         run: |
           . .venv/bin/activate
           pip install bandit
-          CHANGED_PY=$(git diff --name-only --diff-filter=d HEAD~1 -- '*.py')
+          CHANGED_PY=$(git diff --name-only --diff-filter=d "$LINT_BASE" -- '*.py')
           if [ -n "$CHANGED_PY" ]; then
             # Fails on any medium+ finding. Accepted ones are marked in place
             # with "# nosec <test-id>" and the reason they are safe.
@@ -196,6 +202,13 @@ jobs:
           # newest pytest-httpx would lift it to a release they exclude.
           pip install pytest pytest-asyncio "httpx>=0.26.0,<0.28.0" pytest-httpx
 
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install ${{ matrix.component }}
+
       - name: Run tests
         working-directory: components/${{ matrix.component }}
         env:
@@ -241,6 +254,13 @@ jobs:
           # every route and its tests use wip_auth.testing).
           pip install -r requirements.txt
           pip install pytest pytest-asyncio httpx
+
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install ingest-gateway
 
       - name: Run tests
         working-directory: components/ingest-gateway
@@ -298,6 +318,13 @@ jobs:
           # pytest-httpx: the startup-backfill tests mock the services' HTTP calls.
           pip install pytest pytest-asyncio httpx pytest-httpx
 
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install reporting-sync
+
       - name: Run tests
         working-directory: components/reporting-sync
         env:
@@ -326,6 +353,13 @@ jobs:
           pip install -r requirements.txt
           # pyyaml: the generator dependency the schema-currency test imports.
           pip install pytest pytest-asyncio "pyyaml>=6.0"
+
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install mcp-server
 
       - name: Run tests
         working-directory: components/mcp-server
@@ -375,6 +409,13 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-asyncio
 
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install auth-gateway
+
       - name: Run tests
         working-directory: components/auth-gateway
         env:
@@ -411,6 +452,13 @@ jobs:
           # Install registry deps but skip the editable wip-auth line (already installed above;
           # the relative path in requirements.txt is for components/registry/ working dir)
           grep -v '^\-e' components/registry/requirements.txt | pip install -r /dev/stdin
+
+      # The gate: no mypy error in the source this job tests, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . "$GITHUB_WORKSPACE/.venv/bin/activate"
+          scripts/check-types.sh --install wip-auth
 
       - name: Run tests
         env:
@@ -501,6 +549,13 @@ jobs:
           . .venv/bin/activate
           pip install -e deployer
           pip install pytest pytest-asyncio
+
+      # The gate: no mypy error in the deployer's source, checked in the
+      # environment its tests run in (scripts/check-types.sh pins the version).
+      - name: Type check
+        run: |
+          . .venv/bin/activate
+          scripts/check-types.sh --install deployer
 
       - name: Run tests
         run: |

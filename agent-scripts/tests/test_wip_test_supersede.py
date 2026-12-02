@@ -81,6 +81,8 @@ class TestWatchPaths:
         assert "components/fake" in paths
         assert "libs/shared" in paths
         assert "scripts/wip-test.sh" in paths and "pyproject.toml" in paths
+        # the pins a run installs under and the type check it ends with
+        assert "constraints-api.txt" in paths and "scripts/check-types.sh" in paths
         assert "components/other" not in paths
 
     def test_all_watches_everything(self, tmp_path):

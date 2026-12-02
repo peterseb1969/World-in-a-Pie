@@ -405,7 +405,7 @@ def _compose(chain: list[dict[str, Any]]) -> dict[str, Any]:
     nearest declared identity_fields, the ancestors' fields before the
     child's, and the child's own referent paths (template-store stores them
     computed over the composed template)."""
-    identity_fields = next((d["identity_fields"] for d in chain if d["identity_fields"]), [])
+    identity_fields: list[str] = next((d["identity_fields"] for d in chain if d["identity_fields"]), [])
     fields = [f for d in reversed(chain) for f in d["fields"]]
     return {
         "identity_fields": list(identity_fields),

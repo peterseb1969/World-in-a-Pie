@@ -280,7 +280,7 @@ async def _fetch_permission_from_registry(
                     permission, identity.user_id, namespace,
                 )
                 return PERMISSION_UNAVAILABLE
-            return permission
+            return str(permission)
     except Exception:
         # Registry unreachable: no answer, not a "none" answer. Callers
         # still deny (fail closed), but nothing caches it.
@@ -456,7 +456,7 @@ async def resolve_namespace_filter(
         # Accessible means visible at any level. A write or admin filter keeps
         # only the namespaces that meet the requirement; an outage on any of
         # them is no answer, not a smaller list.
-        permitted = []
+        permitted: list[str] = []
         # One Registry answer per namespace, asked together rather than one
         # after another (each is cached once asked).
         answers = await asyncio.gather(*(resolve_permission(identity, ns) for ns in accessible))

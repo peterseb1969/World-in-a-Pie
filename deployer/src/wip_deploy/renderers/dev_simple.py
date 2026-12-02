@@ -558,7 +558,8 @@ def _render_dev_compose_yaml(
     if volumes:
         top["volumes"] = volumes
 
-    return yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    rendered: str = yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    return rendered
 
 
 def _stamp_config_hash(block: dict[str, Any], workload_hash: str | None) -> None:

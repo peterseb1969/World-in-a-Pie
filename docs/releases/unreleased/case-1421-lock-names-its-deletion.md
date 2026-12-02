@@ -8,14 +8,17 @@ cases: [1421]
 Whether a locked namespace was the one a deletion had been asked to remove was
 inferred from its name and its namespace id, and whichever run reached the
 record could give the lock back. An ID-preserving restore reproduces the
-namespace id, and a run whose journal another run had taken over still unlocked
-the namespace that deletion was running. A resume could therefore treat a
-restored namespace as the one it was to remove and delete under its name, and a
-namespace could read as usable while its data was being removed.
+namespace id, so a locked record under the name read the same whoever held it:
+the deletion's own lock, and the lock a second deletion took after the namespace
+came back under that name. A run whose journal another run had taken over still
+unlocked the namespace that deletion was running, and a namespace could read as
+usable while its data was being removed.
 
 Taking the lock now writes the id of the journal that owns it onto the
-namespace record, and every step, undo and resume reads that stamp instead of
-guessing:
+namespace record. Each step's guard against a namespace created again, the
+undo's unlock and `resume-delete`'s check for a name the namespace has taken
+back read that stamp, so they tell their own lock from another deletion's
+instead of inferring it from the id:
 
 - a step whose namespace's lock names another journal keeps everything under the
   name rather than deleting it. This is the guard the recovery loop relies on,

@@ -156,6 +156,7 @@ Restore rules:
 import hashlib
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
@@ -1992,7 +1993,7 @@ async def _restore_grants(
     # read is given only to them, never to a key of this install's that
     # merely shares the name (a config key, one the deployer manages here).
     archive_keys = await _keys_left_as_archived(archive, report.api_keys)
-    key_skips = {s.name: s.reason_code for s in report.api_keys.skipped}
+    key_skips = {s.name: s.reason_code for s in report.api_keys.skipped if s.name is not None}
     for g in archive.grants:
         skip = _grant_refusal(g, archive.source.scope, user_grants, removed_keys)
         if skip is None and archive.is_scope_read_grant(g):
@@ -2016,7 +2017,7 @@ async def _restore_grants(
 
 
 def _grant_to_unrestored_key(
-    g: ArchiveGrant, archive: SystemArchive, archive_keys: set[str], key_skips: dict[str, str],
+    g: ArchiveGrant, archive: SystemArchive, archive_keys: set[str], key_skips: Mapping[str, str],
 ) -> SkippedRecord | None:
     """A grant to a key the archive carries but this restore does not leave
     as the archive's key, or None.

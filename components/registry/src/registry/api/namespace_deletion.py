@@ -67,8 +67,11 @@ async def _start_deletion(prefix: str, force: bool, deleted_by: str | None):
               "stopped on a failed step and must be finished with resume-delete first "
               "(the namespace stays locked for that one), or the deletion that held "
               "the name finished while this one was being stored"},
-        503: {"description": "The deletion could not be started (its journal could not be "
-              "stored); nothing was deleted and the namespace is unlocked again"},
+        503: {"description": "The deletion could not be started (its journal or its steps "
+              "could not be stored); nothing was deleted. The detail says what the "
+              "namespace was left as: not locked at all, given its prior status back, "
+              "or, when its lock could not be released, still locked until resume-delete "
+              "finishes its deletion"},
     },
 )
 async def delete_namespace(
