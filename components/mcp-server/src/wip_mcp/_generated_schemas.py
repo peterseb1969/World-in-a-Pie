@@ -8,9 +8,9 @@ replaces the parameter TOOL_PARAMS[tool] names with TOOL_SCHEMAS[ref].
 Generated from:
   schemas/registry.json  version 2.1.0  sha256 547915094cc5ef6a
   schemas/def-store.json  version 2.1.0  sha256 eece139c4bd1e52c
-  schemas/template-store.json  version 2.1.0  sha256 04dea99919f8230c
+  schemas/template-store.json  version 2.1.0  sha256 7588cf1130c61f3c
   schemas/document-store.json  version 2.1.0  sha256 fcf6415c1d7f4fb2
-  schemas/reporting-sync.json  version 2.1.0  sha256 72e8f01ad1ee70ff
+  schemas/reporting-sync.json  version 2.1.0  sha256 36af80a67c3d76b8
 """
 
 

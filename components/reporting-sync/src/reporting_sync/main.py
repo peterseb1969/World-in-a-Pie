@@ -1897,7 +1897,9 @@ class AggregatedIntegrityResult(BaseModel):
             "service's scan did not cover everything: some checks could not "
             "run, or the limit cut the scan short; services_incomplete and "
             "services_truncated say which), healthy only when every service "
-            "checked everything"
+            "checked everything. A check the caller switched off is not one "
+            "that went unchecked: it changes no verdict here and is named in "
+            "checks_disabled, so a healthy can cover less than a full scan did"
         ),
     )
     checked_at: datetime = Field(
