@@ -17,8 +17,13 @@ into the second compares the archive's old v1 with the target's current v1
 under their archived numbers).
 
 An export carries the template versions its documents and carried definitions
-need — a version a document row pins, or a carried version extends or nests,
-travels even when it is inactive (`BackupEngine._template_versions_to_leave_out`;
+need. A version a document row pins, or a carried version extends or nests,
+travels even when it is inactive. A pin that names no version — a document pin,
+or a nested pin, on a row stored before the pin had to name one — keeps every
+version of its template. And a template whose versions would all be left out
+keeps its highest one: other definitions name templates by id and the
+template's Registry entry travels, so the template itself never vanishes from
+the archive (`DirectBackupEngine._template_versions_to_leave_out`;
 `include_inactive_templates` keeps every version regardless). The source's
 retired history therefore arrives in the archive, and is compared like a live
 definition.
@@ -81,8 +86,9 @@ templates as follows.
    versions of aligned templates those name (an `extends_version`, a
    `template_ref_version`), transitively. Among them, a target draft is never
    a version to map onto, and an archived draft is refused (no document can
-   be written against a draft, so an archive whose documents pin one does
-   not hold what it claims). See *Settling order and scope* below.
+   be written against a draft, so an archive that holds one in scope — pinned,
+   or named by a version that is — does not hold what it claims). See *Settling
+   order and scope* below.
 5. **Different identity is still a fork.** An archive template whose
    `identity_fields` differ from the target's is refused, as today; that is a
    different template, not a version of this one.
@@ -131,9 +137,13 @@ against no documents, so it lists none.
    pinned to the old version, which then has to map too); see
    `docs/design/restore-modes-merge-and-new-namespace.md` for the
    target-side converge that does.
-2. **Refused for a merge from the same install.** There the versions are
-   already one entity's coordinates and line up by number, so the option has
-   nothing to do and is refused rather than ignored.
+2. **A template one install minted is matched by number, not aligned.** Where
+   the archive's `template_id` is the target's template of the same value, the
+   versions are already one entity's coordinates and line up by number, so the
+   option has nothing to do for that template: it is matched by `(value,
+   version)`, as without the option, and not refused. An archive that mixes
+   such templates with another install's is handled template by template. See
+   *Detecting "the same install"* below.
 3. **The option is named `align_templates`.**
 
 ## Implementation choices (for review)
