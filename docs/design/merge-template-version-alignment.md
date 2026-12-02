@@ -48,11 +48,12 @@ templates as follows.
 1. **Match by value.** Each archive template matches the target template of
    the same value; the mapping archive `template_id` → target `template_id`
    is recorded once per value, not per version.
-2. **Map each archive version onto a target version by schema.** An archive
-   version maps to the target's version whose schema it equals under the
-   defaults rule (fields, identity_fields, rules, usage, versioned, endpoint
-   lists), else to the target's latest active version **if** the archive
-   version's schema is compatible with it. "Compatible" is the migration
+2. **Map the versions the documents pin onto target versions by schema.**
+   Only the versions step 4 puts in scope are compared. An archive version
+   maps to the target's version whose schema it equals under the defaults
+   rule (fields, identity_fields, rules, usage, versioned, endpoint lists),
+   else to the target's latest active version **if** the archive version's
+   schema is compatible with it. "Compatible" is the migration
    eligibility verdict template create already reports in its schema diff
    (`docs/api-conventions.md`, template upsert): added optional fields are
    eligible, and so are removed fields that are empty in every arriving
@@ -69,11 +70,13 @@ templates as follows.
    when the two copies are identical, nor under `newer` when the archive's
    copy is not strictly newer: it neither decides whether a version can be
    placed nor is listed (`held_by_target_count`). One the archive wins under
-   `overwrite` or `newer` writes only its head row, appended on top of the
-   target's copy, so only that row pins a version; the rest of its archived
-   chain counts as `held_rows`. An edge `drop_unresolved_edges` leaves out
-   (an endpoint this install does not hold) is decided before the
-   alignment and writes nothing, so it pins no version and is not counted.
+   `overwrite` or `newer` writes only its head row — on a `versioned: true`
+   template appended on top of the target's head, on a `versioned: false` one
+   replacing the single row in place — so only that row pins a version; the
+   rest of its archived chain counts as `held_rows`. An edge
+   `drop_unresolved_edges` leaves out (an endpoint this install does not hold)
+   is decided before the alignment and writes nothing, so it pins no version
+   and is not counted.
 4. **History versions are not definitions to add.** An archive version that
    no arriving document pins (normally the source's retired history, or a
    draft nobody activated) is neither compared nor added, whatever its
@@ -196,27 +199,51 @@ which only that matching turns into the id the target holds. So:
 1. **Pass 1 matches aligned templates by value and decides no version.** The
    template-level refusal (different `identity_fields`, `usage`,
    `versioned`) stays in pass 1.
-2. **Held documents come from pass 2's own matching.** The merge plans
+2. **Edges left out are decided first.** `drop_unresolved_edges` takes out an
+   edge whose endpoint this install does not hold. The reference check settles
+   that ahead of the alignment and carries it through (`dropped`), so a
+   dropped edge writes no row, pins no version and is counted nowhere.
+3. **Held documents come from pass 2's own matching.** The merge plans
    files and documents against the target on copies, as pass 2 does, and
    takes the documents it finds as clashes; each is decided by the clash
-   policy's own rule (`skip` writes none; `overwrite` and `newer` append the
-   head of the ones the archive wins, `_archive_wins`). That
-   is the only rehash; nothing else hashes identities ahead of it. Re-pinning
-   changes only `template_version`, and the identity hash has no version in
-   it, so the matching never depends on the version mapping.
-3. **Then the versions are decided:** the ones the rows the merge writes pin,
-   and the versions those name, transitively. Everything else is history.
-4. **Status is judged on those versions only.** A target draft is never a
+   policy's own rule (`skip` writes none; `overwrite` and `newer` write the
+   head of the ones the archive wins, `_archive_wins`, appended as a new
+   version on a `versioned: true` template and replaced in place on a
+   `versioned: false` one). That is the only rehash; nothing else hashes
+   identities ahead of it. Re-pinning changes only `template_version`, and
+   the identity hash has no version in it, so the matching never depends on
+   the version mapping.
+4. **Then the versions are decided:** the ones the rows the merge writes pin,
+   and the versions those name, transitively. Everything else is history. Rows
+   that write nothing pin nothing — the dropped edges of step 2, the held
+   documents of step 3, and everything but the head row of a clash the
+   archive wins.
+5. **Status is judged on those versions only.** A target draft is never a
    candidate; an archived draft among them refuses the merge; active against
    inactive maps, and the target's status is kept and reported.
-5. **The search places as many versions as it can.** Each version may stay
+6. **The search places as many versions as it can.** Each version may stay
    unplaced as its last option; a version that fits nowhere is reported
    `unplaced` and does not stop the search for the others.
-6. **One account per version.** Every archived version of an aligned
+7. **Settling repeats until a pass leaves nothing new out.** A document is
+   recognised as held only while the archived document its identity names is
+   still arriving. So leaving one out unholds the document identified through
+   it, which then pins versions the first pass never counted. Steps 3 and 4
+   run again on exactly the rows the merge still writes, and again, until
+   nothing new stays out; only rows leave, none return, so the passes end. A
+   repeat re-decides every version the pass before it decided, so the plan's
+   tallies are rewound to what they held before the first settling and the
+   last pass leaves the account the job reports.
+8. **One account per version.** Every archived version of an aligned
    template is reported with its `outcome` and reason, on the merge's result
    and on a refusal alike.
 
-The cost: with `align_templates`, files and documents are planned twice,
-once to find the held documents and once for the merge, under every clash
-policy.
+The cost: with `align_templates`, files and documents are planned once per
+settling pass and once more for the merge — at least twice, more when a pass
+leaves documents out — under every clash policy.
+
+The plan is not a lock: a `versioned: false` head counted as written can
+still change on the target before the merge reaches it. That replace is
+refused and keeps the target's row (tallied `changed_meanwhile` and warned
+about), while the version its row pinned stays reported `mapped` — the
+alignment counted the row it tried to write.
 
