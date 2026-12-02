@@ -37,9 +37,13 @@ OVERLAP = 75
 UNKNOWN = 76
 FETCH_TIMEOUT = 30
 
-# Files whose change invalidates any run: the wrapper, this helper, and the
-# root pytest configuration.
-ALWAYS_WATCHED = ("scripts/wip-test.sh", "scripts/upstream_overlap.py", "pyproject.toml")
+# Files whose change invalidates any run: the wrapper, this helper, the root
+# pytest and mypy configuration, the FastAPI/pydantic pins a run installs
+# under, and the type check a run ends with (it pins mypy).
+ALWAYS_WATCHED = (
+    "scripts/wip-test.sh", "scripts/upstream_overlap.py", "pyproject.toml",
+    "constraints-api.txt", "scripts/check-types.sh",
+)
 
 # The toolkit's integration suite mounts these services in-process
 # (mirrors wip-test.sh's provisioning for wip-toolkit).
