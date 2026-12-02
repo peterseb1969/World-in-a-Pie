@@ -12,7 +12,8 @@
 #   • kb.json preserved — a re-sync WITHOUT --kb does not rewrite an existing kb.json
 #   • removed flags — --refresh / --enable-kb are gone → unknown-option error (CASE-537)
 #   • CASE-539 guard — both scaffolds parse the printed podman `.Labels`
-#     string the same way (podman 5 map form and podman 6 k=v form)
+#     string the same way (podman 5 map form and podman 6 k=v form), and both
+#     still find an install whose directory path contains a space
 #
 # In-situ model: the backend scaffold has NO target-dir arg — it writes into the
 # WIP_ROOT it self-locates from its own path. So each scenario runs a COPY of the
@@ -174,6 +175,48 @@ check "backend keeps the .wip-deploy filter"  "printf '%s' \"\$BE_SCAN\" | grep 
 check "app keeps the .wip-deploy filter"      "printf '%s' \"\$APP_SCAN\" | grep -qF '/\.wip-deploy/'"
 check "backend keeps the CASE-534 '|| true' guard" "printf '%s' \"\$BE_SCAN\" | grep -qF '|| true'"
 check "app keeps the CASE-534 '|| true' guard"     "printf '%s' \"\$APP_SCAN\" | grep -qF '|| true'"
+
+# Behaviour, not just text: run each scaffold's own parsing stages — extracted
+# from the source, podman call dropped — over synthetic `podman ps` output. An
+# install dir is always $HOME/.wip-deploy/<name>, and $HOME can contain a space
+# (`/Users/a b` on a macOS account with a two-word name). The label match used to
+# end at the first space, which cut such a path down to `/Users/a`: it then failed
+# the .wip-deploy filter, so the install went undetected — fail-closed (the app
+# scaffold reaches CASE-558's refusal, the backend falls through to rung 4 and
+# refuses "several installs" as soon as the host has one). The checks below need
+# both halves of that fix: the match must run to the end of the install NAME, and
+# in the backend the name must come off with sed, since `xargs basename` splits
+# its input on whitespace and would read one spaced path as two installs.
+pipeline_of() { # <folded scaffold line> -> its parsing stages, podman call dropped
+    printf '%s' "$1" \
+        | sed -E "s@.*--format '\{\{\.Labels\}\}'@@" \
+        | sed -E 's@[[:space:]]*\|\|[[:space:]]*true\)"$@@'
+}
+# shellcheck disable=SC2294  # the argument is a pipeline stage list read out of
+# the scaffold source, which is exactly what this runs
+run_parse() { # <pipeline text> — synthetic .Labels lines on stdin, as podman prints them
+    eval "${1#*\|}"
+}
+same() { # same <label> <got> <want> — a value comparison, reported like check
+    if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi
+}
+# Two services of one install, printed in both podman's label forms: the app
+# scaffold scans every container, the backend only the registry one, and
+# sort -u collapses the duplicates either way.
+LBL_SPACED='map[com.docker.compose.project.config_files:docker-compose.yaml com.docker.compose.project.working_dir:/Users/a b/.wip-deploy/wip com.docker.compose.service:registry]
+com.docker.compose.project.working_dir=/Users/a b/.wip-deploy/wip,com.docker.compose.service=def-store'
+LBL_PLAIN='map[com.docker.compose.project.config_files:docker-compose.yaml com.docker.compose.project.working_dir:/home/peter/.wip-deploy/default com.docker.compose.service:registry]
+com.docker.compose.project.working_dir=/home/peter/.wip-deploy/default,com.docker.compose.service=def-store'
+BE_PIPE="$(pipeline_of "$BE_SCAN")"
+APP_PIPE="$(pipeline_of "$APP_SCAN")"
+same "app scaffold resolves an install dir whose path has a space" \
+     "$(printf '%s\n' "$LBL_SPACED" | run_parse "$APP_PIPE")" "/Users/a b/.wip-deploy/wip"
+same "backend scaffold names one install from a spaced install dir" \
+     "$(printf '%s\n' "$LBL_SPACED" | run_parse "$BE_PIPE")" "wip"
+same "app scaffold still resolves an ordinary install dir" \
+     "$(printf '%s\n' "$LBL_PLAIN" | run_parse "$APP_PIPE")" "/home/peter/.wip-deploy/default"
+same "backend scaffold still names one ordinary install" \
+     "$(printf '%s\n' "$LBL_PLAIN" | run_parse "$BE_PIPE")" "default"
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo ""

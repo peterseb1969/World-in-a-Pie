@@ -620,7 +620,14 @@ if [ -z "$WIP_API_KEY_FILE" ] && command -v podman >/dev/null 2>&1; then
     # podman 5 prints `map[key:value …]` and podman 6 `key=value,…`: accept both
     # separators and drop a trailing `]`, the same way setup-backend-agent.sh
     # does, or the detection is dead on a podman 5 host.
-    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^, ]*' | sed -E 's/^[^=:]*[=:]//; s/\]$//' | grep '/\.wip-deploy/' | sort -u || true)"
+    # The match runs to the end of the install NAME, not to the first space: an
+    # install dir is $HOME/.wip-deploy/<name> and $HOME may contain a space
+    # (`/Users/a b`), which the old `[^, ]*` cut short so nothing was detected.
+    # No delimiter can end the value in general — podman 5 separates its map
+    # entries with spaces, which look exactly like a space inside a path — so the
+    # match self-terminates on the install-name rule (`^[a-z][a-z0-9-]*$`,
+    # deployer spec DeploymentMetadata.name), which no label separator satisfies.
+    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^,]*/\.wip-deploy/[a-z][a-z0-9-]*' | sed -E 's/^[^=:]*[=:]//; s/\]$//' | grep '/\.wip-deploy/' | sort -u || true)"
     if [ "$(printf '%s\n' "$_wip_dirs" | grep -c .)" -eq 1 ] && [ -f "$_wip_dirs/secrets/api-key" ]; then
         WIP_API_KEY_FILE="$_wip_dirs/secrets/api-key"
         echo "   Detected running WIP install: $WIP_API_KEY_FILE"
