@@ -1,0 +1,11 @@
+---
+section: fixes
+cases: [1450]
+packages: [wip-auth]
+---
+
+### An ambiguity tells the caller only what it may see, and the contracts now say so
+
+A value several entities bear is answered as ambiguous, naming the candidates the caller can read; when it can read none of their namespaces the answer is a miss, exactly what a value no entity bears gets. The rule was only in the code: `docs/api-conventions.md`, the MCP server's `wip://conventions` resource, and the `resolve_or_404` and `resolve_bulk_ids` docstrings said an ambiguity names its candidates without saying which ones it may not name. They state it now, and both bulk resolve doors log the miss an all-hidden ambiguity leaves — until now that miss left no trace for an operator tracing an under-registered value.
+
+Where a store narrows an ambiguity to what the writer may reference, its answer is now worded from what it lists: `matches several documents` and `names several templates` stayed on an answer listing one candidate, which told the writer more than the list was allowed to. A business-key reference gates its matches like any other candidate list and, when the gate refuses all of them, the key reads as one that matched nothing. A Def-Store 409 that lists no candidates — current Def-Store always lists them, so this is a responder from before that — is now refused as a terminology that does not exist rather than passed through with Def-Store's own message, which is written for the service key and can name vocabularies the writer may not see.
