@@ -80,16 +80,17 @@ _COUNT_ZOMBIES = (
     '[ "$(cut -d" " -f3 "$s" 2>/dev/null)" = Z ] && n=$((n+1)); done; echo $n'
 )
 
-# The same scan for a `timeout` wrapper still asleep: comm (field 2) is
-# `(timeout)` and the state (field 3) is not Z.
+# The zombie scan above, but for a `timeout` wrapper still asleep: comm
+# (field 2) is `(timeout)` and the state (field 3) is not Z.
 _LIVE_WATCHDOGS = (
     'n=0; for s in /proc/[0-9]*/stat; do '
     'case "$(cut -d" " -f2 "$s" 2>/dev/null)" in "(timeout)") '
     '[ "$(cut -d" " -f3 "$s" 2>/dev/null)" != Z ] && n=$((n+1));; esac; done; echo $n'
 )
 
-# The rendered checks are bounded by `timeout 5`, and busybox's watchdog stays
-# asleep for that whole bound after its own command returned.
+# The rendered checks are bounded by `timeout 5`, and every watchdog sleeps for
+# that whole bound (see this module's docstring), so the last ones are still
+# asleep when the run loop ends.
 _WATCHDOG_SETTLE_SECONDS = 10.0
 _WATCHDOG_POLL_SECONDS = 0.25
 
