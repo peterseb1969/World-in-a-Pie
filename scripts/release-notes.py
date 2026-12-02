@@ -4,8 +4,10 @@
 Every change that needs a release note adds ONE new file under
 docs/releases/unreleased/ and never edits a shared release file. Parallel
 lanes then never touch the same file, so release notes cannot conflict on
-rebase. There is no docs/releases/unreleased.md any more; `preview` renders
-it on demand.
+rebase. The 000-pre-fragments-*.md files are the exception: they take a
+correction of what they already state, one per commit, naming the case (the
+rule and its limits: docs/releases/unreleased/README.md). There is no
+docs/releases/unreleased.md any more; `preview` renders it on demand.
 
 A fragment is markdown with a small frontmatter block:
 
