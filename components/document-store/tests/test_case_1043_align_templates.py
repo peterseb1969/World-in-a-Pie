@@ -145,6 +145,11 @@ class TestAlignment:
         assert await _rows(mongo, "documents") == []
         warning = next(e for e in events if e.phase == "warning" and "not merged" in e.message)
         assert "1 document(s)" in warning.message
+        # The remedy the warning points at is the target-side converge, not a
+        # migrate of the archive: a migrated document's superseded rows still
+        # pin the old version, which then has to map too.
+        assert "restore-modes-merge-and-new-namespace.md" in warning.message
+        assert "wip-toolkit migrate" not in warning.message
         report = _result(events)
         [entry] = report["unplaceable_documents"]
         assert entry["document_id"] == "D1"
