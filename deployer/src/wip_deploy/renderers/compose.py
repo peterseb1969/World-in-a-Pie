@@ -550,7 +550,11 @@ def _healthcheck_block(owner: Component | App) -> dict[str, Any] | None:
     probe bounds itself: compose's `timeout` field only marks a run
     unhealthy and does not stop it, so an unbounded check against a service
     that hangs would leave one more process every interval. Every image that
-    declares a command check carries `timeout` (coreutils or busybox).
+    declares a command check carries `timeout` (coreutils or busybox). The
+    bound is not the whole story: busybox's `timeout` leaves its watchdog to
+    the container's PID 1, and a service that is PID 1 itself never reaps it,
+    so it is `needs_init`, not this wrapper, that keeps one check run from
+    leaving one process behind.
     """
     import shlex as _shlex
 
