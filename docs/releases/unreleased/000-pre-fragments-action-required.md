@@ -500,11 +500,14 @@ section: action-required
     (30 s).
 - **`/health/integrity` is `incomplete`** (new status) when a service could
   not run some checks or its scan was cut short by the limit. It read
-  `healthy`. Which of the two it was is now visible: a service that answered
-  and could not run every check is listed in `services_incomplete`, one whose
-  scan the request's limit cut short in `services_truncated` (everything in
-  the window was checked, the rest was not scanned). The overall `status` is
-  `incomplete` either way.
+  `healthy`. Which of the two it was is now visible, one list per cause: a
+  service that answered and could not run every check is listed in
+  `services_incomplete`, whatever else its scan did, and `services_truncated`
+  names the scan-only case, where everything in the window was checked and the
+  rest was not scanned. The overall `status` is `incomplete` only when every
+  service answered and no issue was found: a service that gave no verdict makes
+  it `partial`, or `error` when none answered, and a finding makes it `error`
+  or `warning`.
 - **Metrics:** `/metrics/consumer` answers 503 when the consumer cannot be
   read (it answered 200 `null`). `ConsumerInfo.delivered_messages` is the
   consumer's delivered count (it was a stream position), `last_delivered` is
@@ -1685,7 +1688,7 @@ and document-store now follow it too, through one shared rule in wip-auth.
 ### Activation stays in its namespace; a template reference whose namespace cannot be learned is refused
 
 - **Cascading activation stays in its namespace.** `POST /api/template-store/templates/{id}/activate` used to activate every draft its template referenced, in any namespace. A key with write on one namespace could activate another namespace's draft by referencing that draft's id from a draft of its own. Only drafts of the namespace being activated are now activated together. A reference to a draft elsewhere is checked like any other reference, and refused because the template it names is not active.
-- **Unplaceable references are refused.** The inbound reference gate and the outbound isolation check let a referenced id through when the Registry could not say which namespace it belongs to. The Registry places an id only through an active entry, so what reached that skip was an entry soft-deleted or removed at the Registry, or an id several entries hold — not a retired term or file, whose entry stays active and is placed. Both now refuse it (`reference_violation`, rule `unresolved_reference`). The drafts being activated together are placed from the activation set itself.
+- **Unplaceable references are refused.** The inbound reference gate and the outbound isolation check let a referenced id through when the Registry could not say which namespace it belongs to. The Registry places an id only through an active entry, so what reached that skip was an entry soft-deleted or removed at the Registry, a reserved entry — a draft's own, which turns active only at its activation, so a draft outside the set being activated is one — or an id several entries hold: not a retired term or file, whose entry stays active and is placed. Both now refuse it (`reference_violation`, rule `unresolved_reference`). The drafts being activated together are placed from the activation set itself.
 
 ### Template cascade reaches only the parent's own children, as the caller may change them, and writes each child whole
 
