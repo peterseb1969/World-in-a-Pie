@@ -51,7 +51,9 @@ app, and tells the app who they are.
   Client-sent identity headers are dropped in every mode; the `forwardIdentity` option
   that once copied them was removed in 0.9.0.
 - The app's key is `admin` on every namespace the app owns, plus whatever its
-  `namespace_access` declares.
+  `namespace_access` declares. An app declaring `privileged_key: true` holds the install's
+  master key instead — unrestricted on every namespace, and recorded as `apikey:legacy`
+  (`wip-deployable-app-contract.md`, "Your app runs with a key of its own").
 
 So everything that key may do in those namespaces — writes and deletes included — is
 available to every user the app lets in. Only the app's own checks narrow it further.
@@ -626,7 +628,7 @@ Findings outside Phase 2b that the rollout surfaced:
 | Traffic | `created_by` / `changed_by` records |
 |---------|-------------------------------------|
 | A caller presenting its own Dex JWT (`jwt` / `gateway_oidc`), a privileged key asserting `X-WIP-User`, a script's key | the email, or `apikey:<name>` for the script |
-| Anything through an app, gateway-protected routes included | `apikey:app-<name>` |
+| Anything through an app, gateway-protected routes included | `apikey:app-<name>`, or `apikey:legacy` for an app declaring `privileged_key: true` (it runs on the install's master key) |
 
 **Prerequisite:** the caller presenting a user credential to the service.
 
