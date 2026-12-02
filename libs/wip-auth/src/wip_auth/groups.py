@@ -32,6 +32,15 @@ SERVICES_GROUP: Final = "wip-services"
 # entry allocation and mutation routes — register, provision, reserve,
 # activate, PUT and DELETE /entries — which need a privileged key and
 # consult no namespace at all.
+#
+# The stores gate a further set of doors by group rather than by namespace,
+# and a services key passes those too: reporting-sync's raw SQL (POST /query,
+# POST /export/csv) runs a privileged key on the reader pool, which reads
+# every namespace's schema, and reporting-sync's operator routes, the
+# integrity scans (GET /health/integrity) and namespace storage-object
+# deletion are listed by group precisely because a service key holds no
+# grants to gate them with. So "no further than its grants" holds of the
+# per-namespace permission check, and of nothing on either list above.
 PRIVILEGED_GROUPS: Final = frozenset({ADMIN_GROUP, SERVICES_GROUP})
 
 

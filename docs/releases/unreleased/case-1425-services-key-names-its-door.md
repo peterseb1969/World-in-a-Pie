@@ -22,14 +22,28 @@ the guide, in the two libraries' notes and in the Registry's own text:
   `/synonyms/merge`, and the entry allocation and mutation routes
   (`/entries/register`, `/provision`, `/reserve`, `/activate`, `PUT` and
   `DELETE /entries`), which are gated by "holds a privileged key" alone and
-  consult no namespace. That is where a service resolves and maintains records
-  belonging to other namespaces while it forwards no user identity of its own. Everywhere else it reaches only what
-  its grants give it, like any other key: that is every store's per-namespace
-  read and write check, and the Registry's grant and `/my` doors.
+  consult no namespace — on every namespace not locked for deletion, which is
+  closed to them as to everyone. That is where a service resolves and maintains
+  records belonging to other namespaces while it forwards no user identity of
+  its own.
+  Grants decide the per-namespace permission — the check each store asks the
+  Registry, and the Registry's own grant doors — and there a `wip-services`
+  key reaches no further than its grant rows, which an install gives the
+  group none of on its own. Between the two sits a third set of doors, gated
+  by group at the stores and never by namespace: reporting-sync's raw SQL
+  (`POST /query`, `POST /export/csv`) runs a privileged key on the reader
+  pool, which reads every namespace's tables, and reporting-sync's operator
+  routes, the integrity scans (`GET /health/integrity` on document-store and
+  template-store) and namespace storage-object deletion
+  (`POST /api/document-store/files/storage/delete`) list the group for the
+  same reason — they are the platform's own reach, not any one namespace's.
 
 **Action:** none for the doors, which behaved this way before and behave the
 same now — nothing here widened or tightened access. The sentence that needed
 correcting was wrong in both directions: `wip-services` alone did give a key
-write access to entries and synonyms in namespaces it holds no grant on, and
-it still does not reach another namespace's stored documents without one.
-Audit a service key by the doors it calls, not by the group name alone.
+write access to entries and synonyms in namespaces it holds no grant on, and a
+read on every namespace's reporting tables, while a store's own per-namespace
+check still needs a grant for that namespace's documents. Audit a service key
+by the doors it calls, not by the group name alone; whether the group should
+carry that reach is a question about those gates, which this note records but
+does not settle.

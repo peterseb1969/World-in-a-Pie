@@ -39,12 +39,14 @@ administrator (`wip-admins`) reads everywhere except a namespace locked for
 deletion, and a service key (`wip-services`) reads only what its grants give
 it, like any other key, so a service key that references into a closed
 namespace needs a read grant there. That is the gate a store applies to a
-reference it is about to write; the Registry's own entry and synonym doors are
-the one place where either group reaches across every namespace, read **and**
-write. A
-namespace locked for deletion now refuses new references even when its
-`inbound_references` is `open`: it is open to no one while it is being
-deleted.
+reference it is about to write. Beyond that gate either group reaches across
+every namespace with no grant asked, one locked for deletion excepted: at the
+Registry's own entry and synonym doors, read **and** write, and at the
+stores' operator doors, which name the group instead of asking a namespace —
+reporting-sync's raw SQL on its reader pool, the integrity scans, namespace
+storage-object deletion. A namespace locked for deletion now refuses new
+references even when its `inbound_references` is `open`: it is open to no one
+while it is being deleted.
 
 ### Template version events say when they cannot judge a migration, and a prefill change is not a modification
 
