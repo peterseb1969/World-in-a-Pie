@@ -245,13 +245,15 @@ which only that matching turns into the id the target holds. So:
    recognised as held only while the archived document its identity names is
    still arriving. So leaving one out unholds the document identified through
    it, which then pins versions the first pass never counted. Step 3 runs
-   again on exactly the rows the merge still writes, and step 4 on those plus
-   the rows of the documents left out so far — that is what keeps such a
-   document's version reported `unplaced` instead of `history`. The pair runs
-   again, and again, until nothing new stays out; only rows leave, none return,
-   so the passes end. A repeat re-decides every version the pass before it
-   decided, so the plan's tallies are rewound to what they held before the
-   first settling and the last pass leaves the account the job reports.
+   again on the rows still arriving, the ones it reports as held included,
+   and a pass takes the rows it left out of the next probe's input. Step 4
+   keeps the rows as they reached the settling, left-out ones included, which
+   is what keeps such a document's version reported `unplaced` instead of
+   `history`. The pair runs again, and again, until nothing new stays out;
+   only rows leave, none return, so the passes end. A repeat re-decides every
+   version the pass before it decided, so the plan's tallies are rewound to
+   what they held before the first settling and the last pass leaves the
+   account the job reports.
 8. **One account per version.** Every archived version of an aligned
    template is reported with its `outcome` and reason, on the merge's result
    and on a refusal alike.

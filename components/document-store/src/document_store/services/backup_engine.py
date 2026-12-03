@@ -5485,8 +5485,9 @@ class DirectRestoreEngine:
         while that other document arrives. So a pass that leaves a document out
         unholds the document identified through it, which then pins a version
         the first pass never counted. Each pass hands the held probe the rows
-        the merge still writes, which is what pass 2 receives, so the probe
-        cannot plan a document the merge will not write. Only rows leave, none
+        still arriving — a pass takes the rows it left out of the next probe's
+        input — so the probe never re-plans a document already left out, and
+        the last pass sees exactly the rows pass 2 gets. Only rows leave, none
         return, so the passes end.
 
         A document the target holds keeps the identity it holds it under even
