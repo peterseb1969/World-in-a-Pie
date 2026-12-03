@@ -352,9 +352,10 @@ async def test_the_startup_grant_loop_waits_for_a_namespace_being_closed(pg_pool
 
 async def test_the_startup_grant_loop_does_not_wait_out_a_long_held_lock(pg_pool, roles, monkeypatch):
     """A namespace drop holds a schema's lock while it counts every table's
-    rows. The startup grants wait for it only so long, then leave that
-    schema and grant the ones after it, so one deletion cannot hold up the
-    whole PostgreSQL bring-up."""
+    rows. The startup reader grants wait for it only so long, then leave that
+    schema and grant the ones after it, so this loop cannot hold up PostgreSQL
+    bring-up indefinitely behind one deletion. Other steps that take the same
+    lock are not bounded."""
     spec, _reader_pool = roles
     later = f"{NS}-z"  # sorts after NS, so the loop reaches it after the held one
     monkeypatch.setattr(pg_roles, "_GRANT_LOCK_TIMEOUT", "200ms", raising=False)

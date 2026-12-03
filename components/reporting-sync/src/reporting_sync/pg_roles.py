@@ -49,9 +49,11 @@ _ALTER_FOR_KIND = {
 }
 # Serialises provisioning across concurrent starts against one database.
 _PROVISION_LOCK_KEY = 0x5749505F524F4C45  # "WIP_ROLE"
-# How long the startup grant loop waits for one schema's lock. A namespace
-# drop holds that lock while it counts every table's rows, so an unbounded
-# wait would hold up the whole PostgreSQL bring-up behind one deletion.
+# How long each lock wait of the startup grant loop may take. A namespace drop
+# holds a schema's lock while it counts every table's rows, so an unbounded wait
+# would hold up the whole PostgreSQL bring-up behind one deletion. Only these
+# grants are bounded: the close, the drop, the grant step of a scoped read and
+# the ensure of a missing schema wait on the same lock with no timeout.
 _GRANT_LOCK_TIMEOUT = "10s"
 
 
