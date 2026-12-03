@@ -1,0 +1,34 @@
+---
+section: fixes
+cases: [1416]
+packages: [wip-auth]
+---
+
+### An entry merged into another claims nothing, through every path, and its identity moves with the survivor
+
+When the Registry merges entry D into P, D is left with an empty key hash (it
+claims nothing) and P holds D's key as a synonym. Several paths that rewrite or
+recompute a key hash did not keep D's hash empty: the merge and restore
+rewrites until two earlier fixes, and the identity re-key (`/rekey-identity`,
+used by the identity migration) until now. D could then claim P's key again.
+On a claim backfill, which claims primary keys first, P's own copy of the key
+was then removed as the losing duplicate. Fixed in one place:
+
+- **One rule for the hash.** Every rewrite of an entry's primary key hash goes
+  through `wip_auth.composite_key.entry_key_hash`, which keeps a merged-away
+  entry's hash empty. A test fails any new code that bypasses it.
+- **Claims follow the merge.** The claim backfill, the claim reconcile and a
+  restore's claim rebuild give no primary claim to an entry with `merged_into`,
+  whatever its hash says (`claims_primary_key`). An entry whose hash a past
+  run stamped back is therefore already inert.
+- **A re-key moves the survivor's copy.** When the identity migration re-keys a
+  merged-away document, `/rekey-identity` moves P's copy of D's key to the new
+  identity hash, with its claim, and updates D's recorded key while leaving its
+  hash empty. A restore's identity rehash does the same. Before this, the next
+  write of D's identity after a migration computed a key that nothing claimed,
+  and created a new document instead of resolving to P.
+
+**Action:** none required. To find, and optionally clear, hashes that earlier
+runs left on merged-away entries (they claim nothing either way), run inside
+the Registry container `python -m registry.admin_merged_away_hashes`, adding
+`--repair` to clear them.

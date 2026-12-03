@@ -43,7 +43,11 @@ from wip_archive.remap import IDRemapper
 
 from wip_auth import REGISTRY_KEY, service_api_key
 from wip_auth.build_info import build_metadata
-from wip_auth.composite_key import compute_composite_key_hash
+from wip_auth.composite_key import (
+    claims_primary_key,
+    compute_composite_key_hash,
+    entry_key_hash,
+)
 from wip_auth.template_identity import TemplateIdentityRow, effective_identity_fields
 
 from .archived_status import retire_archived_row
@@ -2118,16 +2122,14 @@ def registry_search_values(entry: dict[str, Any]) -> list[str]:
 
 
 def _rehashed(entry: dict[str, Any], new_key: dict[str, Any]) -> str:
-    """The primary key hash a registry entry carries once its key is rewritten.
-
-    An empty hash stays empty. The Registry clears it when it merges the entry
-    away (and an identity-less document never had one): such an entry claims
-    no key, and its key now belongs to the entry it was merged into.
-    Rehashing it would let the dead entry claim that key again.
-    """
-    if not entry.get("primary_composite_key_hash"):
-        return ""
-    return compute_composite_key_hash(new_key)
+    """The primary key hash a registry entry carries once its key is rewritten:
+    the platform's one rule (wip_auth.composite_key.entry_key_hash). An entry
+    merged into another, or one with no hash, gets none: its key belongs to
+    the entry it was merged into, and rehashing it would let the dead entry
+    claim that key again."""
+    return entry_key_hash(
+        entry.get("merged_into"), entry.get("primary_composite_key_hash"), new_key,
+    )
 
 
 def _resolved_in(ref: Any, redirects: dict[str, str]) -> Any:
@@ -2227,7 +2229,9 @@ class _IdentityRehash:
         The recorded key always follows the rehash (a merge plan matches a
         merged-away entry on it); the stored hash goes through _rehashed, so
         an entry the Registry merged away keeps its cleared hash and claims
-        no key."""
+        no key. A survivor's copy of a merged-away document's key (a synonym
+        with merged_from naming it) follows that document's rehash too, so
+        the identity it absorbed stays claimed by it under the new key."""
         new_hash = (
             self.new_hash.get(str(entry.get("entry_id")))
             if entry.get("entity_type") == "documents" else None
@@ -2240,7 +2244,29 @@ class _IdentityRehash:
                 "primary_composite_key": key,
                 "primary_composite_key_hash": _rehashed(entry, key),
             }
+        synonyms = entry.get("synonyms")
+        if isinstance(synonyms, list) and any(self._absorbed_hash(s) for s in synonyms):
+            entry = {**entry, "synonyms": [self._moved_copy(s) for s in synonyms]}
         return entry
+
+    def _absorbed_hash(self, synonym: Any) -> str | None:
+        """The new identity hash of the merged-away document whose identity
+        key ``synonym`` holds, when that document was rehashed and the copy
+        still carries its old hash; else None."""
+        if not isinstance(synonym, dict) or not synonym.get("merged_from"):
+            return None
+        key = synonym.get("composite_key")
+        new_hash = self.new_hash.get(str(synonym["merged_from"]))
+        if not new_hash or not isinstance(key, dict) or "identity_hash" not in key:
+            return None
+        return new_hash if key["identity_hash"] != new_hash else None
+
+    def _moved_copy(self, synonym: Any) -> Any:
+        new_hash = self._absorbed_hash(synonym)
+        if new_hash is None:
+            return synonym
+        key = {**synonym["composite_key"], "identity_hash": new_hash}
+        return {**synonym, "composite_key": key, "composite_key_hash": compute_composite_key_hash(key)}
 
 
 class _PlainRestoreRewrite:
@@ -7785,12 +7811,16 @@ class DirectRestoreEngine:
         """
         rows: list[dict[str, Any]] = []
         for entry in entries:
+            # An entry merged into another claims no primary key, whatever
+            # its hash says (wip_auth.composite_key.claims_primary_key).
             pairs = [(
                 entry.get("namespace"),
                 entry.get("entity_type"),
                 entry.get("primary_composite_key_hash"),
                 "primary",
-            )]
+            )] if claims_primary_key(
+                entry.get("merged_into"), entry.get("primary_composite_key_hash"),
+            ) else []
             pairs += [
                 (
                     syn.get("namespace"),
