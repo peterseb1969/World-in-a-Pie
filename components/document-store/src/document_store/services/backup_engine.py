@@ -2768,6 +2768,10 @@ class DirectRestoreEngine:
         # (claimed, owned by another), written in a pass ahead of the rest and
         # reported together with them (_restore_entity_type).
         self._held_claims: dict[str, tuple[int, int]] = {}
+        # The written-steps list of the namespace whose documents step is
+        # writing now, installed by _apply_staged_merge and cleared when it
+        # ends; None outside that step (_record_documents_landed).
+        self._documents_step: list[str] | None = None
         # Per-namespace reporting verdicts (verified / failed / unverified,
         # as reporting-sync computed them), put on the result at completion.
         self._reporting_verdicts: dict[str, dict[str, Any]] = {}
@@ -6044,9 +6048,9 @@ class DirectRestoreEngine:
         definitions first, then the documents and what is left. What each target
         has received is kept in ``self.result["written"]``, and a failure after
         the first write carries it: a step is recorded once it has written, so
-        a definitions step with nothing to write is not, and the documents are
-        recorded as soon as they land, before the steps that follow them. The
-        Registry has accounted for the entry ids already
+        a definitions step with nothing to write is not, and the documents step
+        is recorded by the rows that land in it, before the steps that follow
+        them. The Registry has accounted for the entry ids already
         (_commit_staged_merges)."""
         written: dict[str, list[str]] = {stage.tgt: [] for stage in staged}
         self.result["written"] = written
@@ -6081,17 +6085,22 @@ class DirectRestoreEngine:
         skip_documents: bool,
     ) -> None:
         """Write one planned namespace's documents, files and remaining
-        entries (its definitions are written already), then record what
-        arrived. ``written`` is the target's list in the result: "documents"
-        goes on it once they have landed, so a failure in the steps after
-        them still reports them as written."""
+        entries (its definitions are written already), then the steps that
+        follow them. ``written`` is the target's list in the result, installed
+        for the duration of the write: the rows that land in ``_apply_merge``
+        record "documents" there (_record_documents_landed), so a later batch of
+        the step failing, like a failure in the steps below, still reports them
+        as written — and a step that lands no row records nothing."""
         src, tgt, built = stage.src, stage.tgt, stage.built
-        await self._apply_merge(
-            tgt, built, stage.doc_groups or {},
-            on_clash=policy["on_clash"], older_versions=policy["older_versions"],
-            batch_size=batch_size, streamed=stage.streamed,
-        )
-        written.append("documents")
+        self._documents_step = written
+        try:
+            await self._apply_merge(
+                tgt, built, stage.doc_groups or {},
+                on_clash=policy["on_clash"], older_versions=policy["older_versions"],
+                batch_size=batch_size, streamed=stage.streamed,
+            )
+        finally:
+            self._documents_step = None
         await self._release_retired_synonyms(tgt)
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         # A merge adds to a namespace that already holds data, so its
@@ -6114,6 +6123,19 @@ class DirectRestoreEngine:
                 "entities": planned.get("entities"),
             },
         )
+
+    def _record_documents_landed(self, rows: int) -> None:
+        """Record the documents step on the target's written list, once ``rows``
+        of its rows have landed. ``_apply_staged_merge`` installs that list
+        around ``_apply_merge``, and the writes in it call this with what they
+        got in: ``_insert_batch`` for a batch it inserted (all of it, or the
+        rows of one that failed partway), ``_overwrite_documents`` for a row it
+        replaced, and ``_partial_overwrite_error`` for the rows a failed batch
+        did write. Outside the documents step there is no target to record, and
+        a step that wrote no row is not recorded at all."""
+        step = self._documents_step
+        if rows and step is not None and "documents" not in step:
+            step.append("documents")
 
     def _build_merge_plan_inputs(
         self,
@@ -7226,6 +7248,7 @@ class DirectRestoreEngine:
             if _is_unversioned(versioned, clash):
                 if await self._replace_unversioned(collection, namespace, row, target_head, full_head):
                     tally.replaced += 1
+                    self._record_documents_landed(1)
                 else:
                     tally.changed_meanwhile += 1
                 continue
@@ -7363,6 +7386,8 @@ class DirectRestoreEngine:
                 f"version(s) in that batch were written could not be checked "
                 f"({check}): {outcome}. The merge stopped there."
             )
+        # These rows are in the collection: the documents step wrote them.
+        self._record_documents_landed(len(landed))
         try:
             await _retire_superseded(collection, namespace, landed, older_versions)
         except Exception as retire:
@@ -8732,6 +8757,7 @@ class DirectRestoreEngine:
                 row["search_values"] = registry_search_values(row)
         try:
             await collection.insert_many(batch, ordered=False)
+            self._record_documents_landed(len(batch))
         except BulkWriteError as exc:
             n_errors = len(exc.details.get("writeErrors", []))
             n_ok = len(batch) - n_errors
@@ -8739,6 +8765,7 @@ class DirectRestoreEngine:
                 "Bulk insert for %s: %d succeeded, %d failed",
                 entity_type, n_ok, n_errors,
             )
+            self._record_documents_landed(n_ok)
             # For v1.0 restore into empty namespace, any failure is unexpected
             raise RestoreEngineError(
                 f"Bulk insert failed for {entity_type}: "
