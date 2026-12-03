@@ -228,18 +228,19 @@ def _report_ambiguous_document(
     """Several documents carry a reference's value and the field's
     target_templates do not narrow them to one, or the Registry reported more
     matches than it listed: refused, never resolved to an arbitrary one.
-    Only the candidates the writer may reference are named; none of them
-    reads exactly as a value nothing carries (a writer who may not reference
-    a namespace never learns what it holds). Not cached: the gate is per
-    write, the cache spans a batch."""
+    Only the candidates the writer may reference are named, and the message
+    claims no count beyond them — it says ambiguous, not several, because the
+    writer may see one of them. None of them reads exactly as a value nothing
+    carries (a writer who may not reference a namespace never learns what it
+    holds). Not cached: the gate is per write, the cache spans a batch."""
     if not visible:
         _document_reference_not_found(result, value, field_path, target_templates)
         return
     result.add_error(
         code="ambiguous_reference",
         message=(
-            f"Reference '{value}' in field '{field_path}' matches "
-            "several documents; use a document_id or a qualified value"
+            f"Reference '{value}' in field '{field_path}' is ambiguous; "
+            "use a document_id or a qualified value"
         ),
         field=field_path,
         details={"value": str(value), "candidates": visible},
@@ -251,12 +252,17 @@ def _ambiguous_terminology_message(
 ) -> str | None:
     """The ambiguity error's message for a terminology_ref: def-store's own
     (``answered``) when the writer may see every candidate, one naming only
-    the visible ones when some were refused, None when all were (the
-    reference then reads as a miss)."""
-    if len(visible) == len(candidates):
-        return answered
+    the visible ones when some were refused, None when all were or when the
+    409 listed none (the reference then reads as a miss).
+
+    An empty list is judged before the counts line up: 0 == 0 would hand back
+    def-store's own message, which was produced with the service key and can
+    name candidates the writer may not see.
+    """
     if not visible:
         return None
+    if len(visible) == len(candidates):
+        return answered
     ids = ", ".join(str(c.get("entry_id")) for c in visible[:5])
     more = ", …" if len(visible) > 5 else ""
     return (
@@ -415,7 +421,12 @@ def _business_key_error(
 ) -> dict[str, Any] | None:
     """The error of a business key, given each target template's identity
     fields and the documents it matched: it names no target template's
-    identity, or it matches documents under several. None otherwise."""
+    identity, or it matches documents under several. None otherwise.
+
+    The candidates are every match; the caller drops the ones the inbound gate
+    refuses, and says nothing about how many the key really matched — a writer
+    who may not reference a namespace must not learn from the wording that the
+    key found something there."""
     if not any(set(value) == set(fields) for fields in identities.values() if fields):
         return {
             "code": "invalid_reference_value",
@@ -428,7 +439,7 @@ def _business_key_error(
     if len(matches) > 1:
         return {
             "code": "ambiguous_reference",
-            "message": "Business key matches documents under several target templates",
+            "message": "Business key is ambiguous; address one document by its document_id",
             "details": {
                 "value": value,
                 "candidates": [{"document_id": d, "template_value": t} for d, t in matches],
@@ -2180,8 +2191,8 @@ class ValidationService:
                 result.add_error(
                     code="ambiguous_reference",
                     message=(
-                        f"Target template '{e.value}' of field '{field_path}' names "
-                        "several templates; declare it by id or as ns:VALUE"
+                        f"Target template '{e.value}' of field '{field_path}' is "
+                        "ambiguous; declare it by id or as ns:VALUE"
                     ),
                     field=field_path,
                     details={"value": e.value, "candidates": e.candidates},
@@ -2619,8 +2630,8 @@ class ValidationService:
                 result.add_error(
                     code="ambiguous_reference",
                     message=(
-                        f"Target template '{e.value}' of field '{field_path}' names "
-                        "several templates; declare it by id or as ns:VALUE"
+                        f"Target template '{e.value}' of field '{field_path}' is "
+                        "ambiguous; declare it by id or as ns:VALUE"
                     ),
                     field=field_path,
                     details={"value": e.value, "candidates": e.candidates},
@@ -2657,7 +2668,9 @@ class ValidationService:
         matches, or (None, error) for a field with no target_templates, a key
         that names no target template's identity or matches documents under
         several templates, or a target template the template store refuses to
-        serve (template_error).
+        serve (template_error). The ambiguity names only the matches the
+        inbound gate lets the writer reference; when it refuses all of them the
+        key answers as one that matched nothing.
 
         An outage is never an answer: a template store or Registry that
         cannot answer raises (dependency_unavailable, RegistryUnavailableError),
@@ -2695,8 +2708,21 @@ class ValidationService:
                 "details": {"value": value},
             }
         error = _business_key_error(value, identities, matches)
-        if error is not None or not matches:
+        if error is not None:
+            if error["code"] == "ambiguous_reference":
+                # Matches the inbound gate refuses are not the writer's to see:
+                # none left reads exactly as a key that matched nothing, and the
+                # answer never resolves to a lone survivor — that would pick for
+                # the writer what it could not see it choosing between.
+                visible = await _gate_candidates(
+                    error["details"]["candidates"], "document_id", namespace,
+                )
+                if not visible:
+                    return None, None
+                error["details"]["candidates"] = visible
             return None, error
+        if not matches:
+            return None, None
 
         document_id = matches[0][0]
         doc = await Document.find_one(
@@ -2812,6 +2838,10 @@ class ValidationService:
         raises RegistryUnavailableError, which RegistryError does not catch;
         an entry naming several templates raises AmbiguousIdentifierError,
         never dropped from the family (that would refuse a legal reference).
+        The exception is an entry whose candidates the inbound gate refuses
+        every one of: pointing only at namespaces the writer may not
+        reference, it is honoured as an entry that did not resolve, the miss
+        an unknown name gets.
         """
         from .registry_client import RegistryError, get_registry_client
 

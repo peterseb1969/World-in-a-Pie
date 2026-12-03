@@ -26,8 +26,12 @@ MESSAGE = (
 
 
 def _ambiguous(request: httpx.Request) -> httpx.Response:
+    # The structured candidates, which is what def-store's 409 carries: an
+    # answer with no list to check is a miss, not a visible ambiguity.
     return httpx.Response(409, json={"detail": {
         "error": "ambiguous", "error_code": "ambiguous_reference", "message": MESSAGE,
+        "candidates": [{"entry_id": "T1", "namespace": "wip"},
+                      {"entry_id": "T2", "namespace": "wip"}],
     }})
 
 
@@ -54,7 +58,9 @@ async def test_validate_reports_an_ambiguous_terminology_as_such(client: AsyncCl
     }])
     item = resp.json()["results"][0]
     ambiguous = AsyncMock()
-    ambiguous.terminology_exists = AsyncMock(side_effect=dsc.DefStoreAmbiguousError(MESSAGE))
+    ambiguous.terminology_exists = AsyncMock(side_effect=dsc.DefStoreAmbiguousError(MESSAGE, [
+        {"entry_id": "T1", "namespace": "wip"}, {"entry_id": "T2", "namespace": "wip"},
+    ]))
     with patch("template_store.services.template_service.get_def_store_client",
                return_value=ambiguous):
         resp = await client.post(f"{API}/{item['id']}/validate", headers=auth_headers,
@@ -102,6 +108,19 @@ def _answering(**kwargs) -> AsyncMock:  # type: ignore[no-untyped-def]
 async def test_an_ambiguity_among_hidden_terminologies_reads_as_missing(client: AsyncClient, auth_headers):
     hidden = await _validate_with(client, auth_headers, _answering(
         side_effect=dsc.DefStoreAmbiguousError(MESSAGE, HIDDEN)))
+    unknown = await _validate_with(client, auth_headers, _answering(return_value=False))
+    assert hidden["errors"] == unknown["errors"], (hidden, unknown)
+    assert [e["code"] for e in hidden["errors"]] == ["invalid_reference"]
+
+
+@pytest.mark.asyncio
+async def test_an_ambiguity_that_lists_no_candidates_reads_as_missing(client: AsyncClient, auth_headers):
+    """A 409 with no candidate list cannot be narrowed: both count checks
+    pass trivially on two empty lists, and what would be handed to the writer
+    is def-store's own message, written for the service key that sees every
+    namespace. It reads as a terminology that does not exist."""
+    hidden = await _validate_with(client, auth_headers, _answering(
+        side_effect=dsc.DefStoreAmbiguousError(MESSAGE)))
     unknown = await _validate_with(client, auth_headers, _answering(return_value=False))
     assert hidden["errors"] == unknown["errors"], (hidden, unknown)
     assert [e["code"] for e in hidden["errors"]] == ["invalid_reference"]
