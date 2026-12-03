@@ -6,8 +6,8 @@
 2. The outbound reference gate gets a template's or terminology's namespace
    from validation, which resolved it, instead of depending on the Registry
    placing the id. (A retired template's entry stays active, so the Registry
-   places it; the change matters for an entry that is not active, which the
-   lookup skips.)
+   places it; the change matters for an entry the Registry does not place,
+   which a strict source would otherwise refuse.)
 """
 
 from __future__ import annotations
@@ -103,6 +103,8 @@ async def test_a_referent_nothing_places_is_refused_by_a_strict_source():
             document_references=UNPLACED_TEMPLATE,
         )
     assert refused.value.violations[0]["entity_id"] == "T-unplaced"
+    assert refused.value.violations[0]["rule"] == "unresolved_reference"
+    assert refused.value.rule == "unresolved_reference"
 
 
 @pytest.mark.asyncio

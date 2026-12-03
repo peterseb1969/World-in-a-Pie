@@ -6033,7 +6033,7 @@ class DocumentService:
                 index=index, status="error", document_id=doc.document_id,
                 error=f"Cross-namespace reference violation: {exc.violations}",
                 error_code="reference_violation",
-                details={"rule": "cross_namespace", "violations": exc.violations},
+                details={"rule": exc.rule, "violations": exc.violations},
             )
         except RegistryUnavailableError as exc:
             # Isolation cannot be checked, so the re-pin is refused rather

@@ -90,6 +90,16 @@ def test_preview_empty_csv_raises():
         ImportService.preview(b"", "empty.csv")
 
 
+def test_preview_without_openpyxl_is_a_service_fault_not_a_bad_file(monkeypatch):
+    """A missing parser library is not a ValueError, which the import API
+    answers as the caller's unreadable file (422)."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+    with pytest.raises(RuntimeError, match="openpyxl not installed"):
+        ImportService.preview(b"PK", "sheet.xlsx")
+
+
 def test_preview_xls_raises():
     """Legacy .xls format raises ValueError."""
     with pytest.raises(ValueError, match="not supported"):

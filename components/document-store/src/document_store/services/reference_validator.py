@@ -49,11 +49,22 @@ PLACEMENT_CHUNK = 500
 
 
 class ReferenceValidationError(Exception):
-    """Raised when a cross-namespace reference violates isolation rules."""
+    """Raised when a strict namespace refuses a reference: one into a
+    namespace its setting does not allow, or one whose namespace cannot be
+    established.
 
-    def __init__(self, message: str, violations: list[dict[str, Any]]):
+    ``rule`` is the refusal's ``details.rule``: ``cross_namespace`` when a
+    reference crosses into a namespace the setting forbids,
+    ``unresolved_reference`` when every refused reference is one the
+    Registry could not place. Each violation names its own kind."""
+
+    def __init__(
+        self, message: str, violations: list[dict[str, Any]],
+        rule: str = "cross_namespace",
+    ):
         super().__init__(message)
         self.violations = violations
+        self.rule = rule
 
 
 class ReferenceValidator:
@@ -142,7 +153,8 @@ class ReferenceValidator:
 
         Raises:
             ReferenceValidationError: A reference the source namespace's own
-                setting forbids
+                setting forbids, or, in a strict namespace, a reference whose
+                namespace cannot be established
             RegistryUnavailableError: If namespace settings, target namespaces
                 or the writer's permission cannot be read
         """
@@ -177,9 +189,11 @@ class ReferenceValidator:
                 violations.append({
                     "type": kind,
                     "entity_id": entity_id,
+                    "rule": "unresolved_reference",
                     "message": (
                         f"The namespace of {kind} '{entity_id}' cannot be established "
-                        f"(the Registry holds no active entry for it), so "
+                        f"(the Registry did not place it: it holds no active entry "
+                        f"for it, or several entries hold the id), so "
                         f"'{document_namespace}' (isolation_mode=strict) cannot reference it"
                     ),
                 })
@@ -197,10 +211,12 @@ class ReferenceValidator:
                 })
 
         if violations:
+            unresolved = all(v.get("rule") == "unresolved_reference" for v in violations)
             raise ReferenceValidationError(
                 f"Document references entities outside the '{document_namespace}' namespace "
                 f"(isolation_mode=strict): {len(violations)} violation(s)",
                 violations=violations,
+                rule="unresolved_reference" if unresolved else "cross_namespace",
             )
 
     async def place_references(

@@ -101,6 +101,42 @@ async def test_a_strict_source_accepts_an_allowed_namespace():
 
 
 @pytest.mark.asyncio
+async def test_a_strict_source_refuses_a_file_the_registry_cannot_place():
+    """A file's namespace comes from the Registry, as a term's does: a file id
+    it cannot place is refused by a strict source, under the rule that says
+    so rather than cross_namespace."""
+    reg = _FakeRegistry({"isolation_mode": "strict", "allowed_external_refs": []}, {})
+    with pytest.raises(ReferenceValidationError) as refused:
+        await _validator(reg).validate_document_references(
+            document_namespace="appns", template_namespace="appns",
+            file_references=[{"file_id": "F-x", "field_path": "f"}],
+        )
+    [violation] = refused.value.violations
+    assert violation["type"] == "file"
+    assert violation["entity_id"] == "F-x"
+    assert violation["rule"] == "unresolved_reference"
+    assert refused.value.rule == "unresolved_reference"
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_that_also_crosses_a_namespace_keeps_the_cross_namespace_rule():
+    """One reference the Registry cannot place and one into a forbidden
+    namespace: the refusal is cross_namespace, and each violation says which
+    it is."""
+    reg = _FakeRegistry(
+        {"isolation_mode": "strict", "allowed_external_refs": []}, {"t-other": "otherns"},
+    )
+    with pytest.raises(ReferenceValidationError) as refused:
+        await _validator(reg).validate_document_references(
+            document_namespace="appns", template_namespace="appns",
+            term_references=_terms("t-other", "t-nowhere"),
+        )
+    assert refused.value.rule == "cross_namespace"
+    rules = {v.get("entity_id") or v.get("namespace"): v.get("rule") for v in refused.value.violations}
+    assert rules == {"otherns": None, "t-nowhere": "unresolved_reference"}
+
+
+@pytest.mark.asyncio
 async def test_a_strict_batch_is_placed_in_chunks_and_never_asked_again():
     ids = [f"t{i:04d}" for i in range(PLACEMENT_CHUNK * 2 + 1)]
     reg = _FakeRegistry(

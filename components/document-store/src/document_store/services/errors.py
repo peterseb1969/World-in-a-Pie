@@ -58,7 +58,7 @@ def error_fields(exc: BaseException) -> dict[str, Any]:
         # The code PATCH /documents has always reported for this failure.
         return {"error": f"Cross-namespace reference violation: {exc.violations}",
                 "error_code": "reference_violation",
-                "details": {"rule": "cross_namespace", "violations": exc.violations}}
+                "details": {"rule": exc.rule, "violations": exc.violations}}
     outage = _outage_fields(exc, message)
     if outage is not None:
         return outage

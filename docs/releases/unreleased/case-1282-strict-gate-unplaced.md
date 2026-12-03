@@ -10,9 +10,10 @@ its own namespace and its allow-list. The check learns where a term or file
 lives from the Registry, which answers only for an active entry. A term or
 file whose entry was soft-deleted or removed at the Registry, or an id
 several entries hold, came back with no namespace, and the check let the
-reference through. Such a reference is now refused (`reference_violation`,
-naming the id): a strict namespace admits only what it can show is inside
-its bounds.
+reference through. Such a reference is now refused (`reference_violation`
+with `details.rule` `unresolved_reference`, naming the id; `cross_namespace`
+stays the rule of a refusal that also crosses a forbidden namespace): a
+strict namespace admits only what it can show is inside its bounds.
 
 The Registry's bulk lookup can also answer one id with an error inside an
 otherwise successful response. Every service that places references with it

@@ -191,7 +191,7 @@ Codes defined by document-store's create, delete and file writes (`PATCH` above 
 | `error_code` | When | `details.rule` (examples) |
 |--------------|------|---------------------------|
 | `validation_failed` | The document fails template validation; `details.errors` lists each field error with its own code (e.g. `identity_resolution_failed`, `ambiguous_term`) | — |
-| `reference_violation` | A reference crosses into a namespace the document's namespace may not reference (the code `PATCH` reports for the same check) | `cross_namespace` |
+| `reference_violation` | A reference crosses into a namespace the document's namespace may not reference, or, in an `isolation_mode: strict` namespace, a reference whose namespace the Registry cannot place (the code `PATCH` reports for the same check) | `cross_namespace`; `unresolved_reference` when every refused reference is one the Registry could not place (each entry of `details.violations` names its own) |
 | `not_found` | The document or file named by the request does not exist | — |
 | `invalid_state` | The entity's state forbids the operation (`referenced`: a file, or a document hard delete, still referenced by documents; a document refusal lists them in `details.referrers` per namespace and template, and `force=true` deletes anyway, reporting them as `details.broken_references`) | `deletion_mode_retain`, `file_deleted`, `referenced`, `not_inactive`, `storage_disabled` |
 | `synonym_conflict` | An inline synonym is registered to another entry (`on_synonym_conflict="fail"`) | — |
