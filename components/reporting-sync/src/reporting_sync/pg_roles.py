@@ -114,10 +114,11 @@ async def _quoted(conn: asyncpg.Connection, template: str, *args: str) -> str:
 async def _grant_reader_on(conn: asyncpg.Connection, schema: str, reader: str) -> bool:
     """Grant the reader one schema under that schema's close lock, in a
     transaction of its own: it holds no other schema's lock while it waits,
-    and waits at most _GRANT_LOCK_TIMEOUT. False when a lock in that transaction
-    waited that long — SET LOCAL covers every statement in it, so the wait can be
-    on the advisory lock, on the catalog read or on the GRANTs; the schema is
-    then left as it is."""
+    and each lock wait in it is bounded at _GRANT_LOCK_TIMEOUT. False when a
+    lock in that transaction waited that long — SET LOCAL covers every statement
+    in it, so the wait can be on the advisory lock, on the catalog read or on
+    the GRANTs, and this transaction can wait on each of them in turn; the
+    schema is then left as it is."""
     try:
         async with conn.transaction():
             await conn.execute(await _quoted(conn, "SET LOCAL lock_timeout = %L", _GRANT_LOCK_TIMEOUT))
