@@ -475,7 +475,10 @@ def test_an_exclude_that_cannot_be_written_never_stops_the_writes(tmp_path):
         info.chmod(0o755)
 
 
-def test_an_exclude_that_is_not_text_never_stops_the_writes(tmp_path):
+def test_an_exclude_that_is_not_text_still_gets_the_entries(tmp_path):
+    """Git reads info/exclude as bytes, so a file that is not UTF-8 is still
+    an exclude: the entries are appended after its bytes, and neither status
+    file shows as untracked."""
     root = git_project(tmp_path)
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
@@ -483,4 +486,10 @@ def test_an_exclude_that_is_not_text_never_stops_the_writes(tmp_path):
     prompt(root, "/wip-case read 12")
     assert "reading CASE-12" in line(root)
     assert (root / ".claude-context-pct").exists()
-    assert exclude.read_bytes() == b"\xff\xfe not utf-8\n"
+    data = exclude.read_bytes()
+    assert data.startswith(b"\xff\xfe not utf-8\n")
+    assert data.splitlines().count(b"/.claude-context-pct") == 1
+    assert data.splitlines().count(b"/.claude/.yac-activity") == 1
+    listed = untracked(root)
+    assert ".claude-context-pct" not in listed
+    assert ".claude/.yac-activity" not in listed

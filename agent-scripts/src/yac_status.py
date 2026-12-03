@@ -151,20 +151,27 @@ def ensure_git_excluded(project: Path, rel: str) -> None:
 
     Best-effort: the exclude only keeps the file out of `git status`, and the
     write it precedes (the context file, the activity record) must happen
-    anyway. An exclude file that cannot be written (a shared git dir another
-    user owns) or read as text (not UTF-8) is left as it is."""
+    anyway. The file is read and appended as bytes, as git reads it, so one
+    that is not UTF-8 still gets the entry. One that cannot be written (a
+    shared git dir another user owns) is left as it is, and the write still
+    happens."""
     try:
         git_dir = common_git_dir(project)
         if git_dir is None or not git_dir.is_dir():
             return
         exclude = git_dir / "info" / "exclude"
-        text = read_text(exclude)
-        if f"/{rel}" in text.splitlines():
+        try:
+            data = exclude.read_bytes().strip()
+        except FileNotFoundError:
+            data = b""
+        entry = f"/{rel}".encode()
+        if entry in data.splitlines():
             return
         exclude.parent.mkdir(exist_ok=True)
-        with exclude.open("a") as fh:
-            fh.write(("\n" if text else "") + f"/{rel}\n")
+        with exclude.open("ab") as fh:
+            fh.write((b"\n" if data else b"") + entry + b"\n")
     except (OSError, ValueError):
+        # ValueError: a .git file (worktree pointer) that is not UTF-8.
         return
 
 

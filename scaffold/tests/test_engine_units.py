@@ -17,7 +17,15 @@ from pathlib import Path
 import pytest
 from wip_scaffold.engine import Context, Policy, Surface, run_surfaces
 from wip_scaffold.render import render, substitute, tier_filter
-from wip_scaffold.surfaces import APP_REFERENCE_DOCS, app_surfaces, backend_surfaces, query_scaffold_surfaces
+from wip_scaffold.surfaces import (
+    APP_REFERENCE_DOCS,
+    app_surfaces,
+    backend_surfaces,
+    bootstrap_surface,
+    env_surface,
+    mcp_json_surface,
+    query_scaffold_surfaces,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1269,7 +1277,8 @@ def test_no_generated_surface_carries_a_case_token(tmp_path):
     examples ("implementing CASE-345") show what it prints, not a citation.
 
     Not checked: the reference docs and playbooks, which are this repo's own
-    documents copied byte for byte. They carry the repo's provenance, and a
+    documents copied byte for byte, and the client-library tarballs, wheels
+    and lockfile, which are built packages, not text the engine writes. They carry the repo's provenance, and a
     case number in them is the repo's convention, not scaffold text."""
     import re
 
@@ -1280,6 +1289,9 @@ def test_no_generated_surface_carries_a_case_token(tmp_path):
         *app_surfaces(dict(_APP_TOKENS)),
         *app_surfaces(dict(_APP_TOKENS), profile="slim"),
         *query_scaffold_surfaces("x", "x", "x"),
+        bootstrap_surface(),
+        env_surface("/k"),
+        mcp_json_surface("/py", "https://localhost:8443", "/k"),
     ]
     cited = []
     for s in surfaces:

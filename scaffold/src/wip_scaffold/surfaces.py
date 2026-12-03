@@ -313,7 +313,7 @@ def bootstrap_surface() -> Surface:
             sha = "unknown"
         date = datetime.date.today().isoformat()
         banner = f"""// ============================================================================
-// GENESIS COPY (CASE-415) — not canonical, not live. One-time Phase-1 start.
+// GENESIS COPY — not canonical, not live. One-time Phase-1 start.
 //   Source: World-in-a-Pie@{sha}, spawned {date}.
 //   Canonical scaffold: World-in-a-Pie/apps/templates/bootstrap/ — this frozen
 //   copy WILL drift from it. NEVER grep this dir as evidence of platform or

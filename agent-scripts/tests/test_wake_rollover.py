@@ -16,6 +16,11 @@ from pathlib import Path
 
 import pytest
 
+try:
+    import resource
+except ImportError:  # not POSIX
+    resource = None
+
 SCRIPT = Path(__file__).resolve().parents[1] / "src" / "wake_rollover.py"
 
 PRIOR_ID = "BE-YAC-20260701-120000"
@@ -62,7 +67,8 @@ def make_fake_kbc(tmp_path: Path, *, exit_code: int = 0) -> tuple[str, Path]:
     return str(fake), log
 
 
-def run(root: Path, *args: str, kbc: str | None = None, frozen: str | None = FROZEN):
+def run(root: Path, *args: str, kbc: str | None = None, frozen: str | None = FROZEN,
+        preexec_fn=None):
     """Run the rollover script against a tmp project root, ALWAYS isolated.
 
     CASE-736 provenance: the kb shim override is unconditional — a caller
@@ -90,7 +96,7 @@ def run(root: Path, *args: str, kbc: str | None = None, frozen: str | None = FRO
     env["WAKE_ROLLOVER_KBC"] = kbc
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
-        capture_output=True, text=True, env=env, cwd=root,
+        capture_output=True, text=True, env=env, cwd=root, preexec_fn=preexec_fn,
     )
 
 
@@ -612,6 +618,19 @@ class TestErrors:
         last = res.stderr.strip().splitlines()[-1]
         assert last.startswith("Error:") and "session.md" in last, res.stderr
 
+    @pytest.mark.skipif(resource is None, reason="needs POSIX resource limits")
+    def test_a_write_that_fails_is_an_error_line(self, tmp_path):
+        # A file-size limit of 0 makes every file write fail (EFBIG), for root
+        # too: it covers the write failure the permission test above cannot
+        # cover on root CI.
+        root = make_project(tmp_path)
+        before = (root / "reports" / PRIOR_ID / "session.md").read_text()
+        res = run(root, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
+        assert res.returncode == 1
+        assert "Traceback" not in res.stderr
+        assert res.stderr.strip().splitlines()[-1].startswith("Error:"), res.stderr
+        assert (root / "reports" / PRIOR_ID / "session.md").read_text() == before
+
     def test_session_record_gets_umask_mode(self, tmp_path):
         root = make_project(tmp_path)
         res = run(root)
@@ -705,6 +724,19 @@ class TestClose:
         root = make_project(tmp_path, with_prior=False)
         res = run(root, "--close", str(self.summary(tmp_path)))
         assert res.returncode == 2
+
+    def test_a_record_that_is_a_directory_is_an_error_line(self, tmp_path):
+        # It exists, so it is not "not found" (exit 3): it cannot be read,
+        # which is an error line and exit 1, as on the wake path.
+        root = make_project(tmp_path)
+        record = root / "reports" / PRIOR_ID / "session.md"
+        record.unlink()
+        record.mkdir()
+        res = run(root, "--close", str(self.summary(tmp_path)))
+        assert res.returncode == 1, res.stderr
+        assert "Traceback" not in res.stderr
+        last = res.stderr.strip().splitlines()[-1]
+        assert last.startswith("Error:") and "session.md" in last, res.stderr
 
     def test_close_and_fresh_conflict(self, tmp_path):
         root = make_project(tmp_path)

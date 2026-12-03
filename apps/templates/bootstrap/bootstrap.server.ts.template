@@ -827,13 +827,13 @@ async function createTemplates(
     }
 
     // Forward edge-type metadata when present. See
-    // docs/design/document-relationships.md and CASE-64.
+    // docs/design/document-relationships.md.
     if (data.usage && data.usage !== 'entity') template.usage = data.usage
     if (data.source_templates) template.source_templates = data.source_templates
     if (data.target_templates) template.target_templates = data.target_templates
     if (data.versioned === false) template.versioned = false
 
-    // header_fields drives peer-projection rendering (CASE-343). Forwarded
+    // header_fields drives peer-projection rendering. Forwarded
     // here so seed JSON that declares header_fields (e.g. CASE_RECORD,
     // DOCUMENT, SESSION) propagates through bootstrap intact.
     if (data.header_fields) template.header_fields = data.header_fields
@@ -879,7 +879,7 @@ async function writeBootstrapRecord(meta: {
   // Resolve BOOTSTRAP_RECORD's template_id (and version) first. The
   // /api/document-store/documents endpoint requires `template_id`
   // (StrictModel with extra='forbid' — `template_value` is rejected
-  // with `extra_forbidden` per item). Pre-CASE-299 this was POSTed as
+  // with `extra_forbidden` per item). Earlier this was POSTed as
   // `template_value: 'BOOTSTRAP_RECORD'` and the per-item error was
   // silently swallowed, leaving the namespace's audit doc missing.
   // Per PoNIF #6, pass an explicit template_version so the document

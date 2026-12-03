@@ -585,7 +585,10 @@ def close_current(root: Path, summary_file: Path, dry_run: bool) -> tuple[str, s
         print("Error: no session at .claude/.session-id — nothing to close.", file=sys.stderr)
         sys.exit(EXIT_NO_PRIOR)
     session_md = root / "reports" / session / "session.md"
-    if not session_md.is_file():
+    # exists(), not is_file(): a record that exists but is not a file (a
+    # directory) is unusable, an error line and exit 1 when it is read, not
+    # "not found".
+    if not session_md.exists():
         print(f"Error: reports/{session}/session.md not found — refusing to fabricate state.",
               file=sys.stderr)
         sys.exit(EXIT_PRIOR_DIR_MISSING)
