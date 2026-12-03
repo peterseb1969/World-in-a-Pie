@@ -6,7 +6,7 @@ Checks what depends on a template before allowing deactivation.
 
 import asyncio
 import os
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from typing import Literal, cast
 
 import httpx
@@ -62,16 +62,20 @@ class DependencyService:
     async def check_template_dependencies(
         cls,
         template_id: str,
-        readable: Collection[str] | None = None,
+        *,
+        visible: Callable[[str], Awaitable[bool]] | None = None,
+        counted_in: Collection[str] | None = None,
     ) -> TemplateDependencies:
         """
         Check all dependencies of a template.
 
-        ``readable`` None counts every namespace: the counts the delete guards
-        judge by, and what a caller who may deactivate the template is shown.
-        A list of namespaces counts and names only dependents in them, for a
-        caller who cannot see every namespace: no dependent outside them is
-        named or counted.
+        With neither argument, every dependent is counted and named: what the
+        delete guards judge by. ``visible`` answers whether the caller can read
+        a namespace; only child templates in such a namespace are named.
+        ``counted_in`` limits the counts to those namespaces' dependents
+        (child templates among the visible ones, documents in each listed
+        namespace) for a caller who may not deactivate the template; without
+        it the counts cover every namespace.
 
         Returns:
             TemplateDependencies with counts and details
@@ -88,19 +92,21 @@ class DependencyService:
             template_value=template.value
         )
 
-        # Child templates still in use (an active version extends this one)
-        children = await cls._children_in_scope(template_id, readable)
-        if readable is not None:
+        # Child templates still in use (an active version extends this one):
+        # all of them counted for the totals, only the visible ones named.
+        children = await InheritanceService.get_children(template_id, active_only=True)
+        shown = await cls._visible_children(children, visible)
+        if counted_in is not None:
             result.counts_scope = "readable"
-        result.child_template_count = len(children)
+        result.child_template_count = len(children if counted_in is None else shown)
         result.child_templates = [
             {"template_id": c.template_id, "value": c.value, "label": c.label}
-            for c in children[:10]  # Limit to first 10
+            for c in shown[:10]  # Limit to first 10
         ]
 
         # Check documents from Document Store
         try:
-            document_count = await cls._document_count_in_scope(template_id, readable)
+            document_count = await cls._document_count_in_scope(template_id, counted_in)
             result.document_count = document_count
         except Exception:
             # If Document Store is unavailable, we can't check documents
@@ -130,20 +136,22 @@ class DependencyService:
         # the caller's namespaces cannot tell (a dependent outside them would
         # still refuse it), and that caller may not deactivate it anyway.
         result.can_deactivate = (
-            readable is None
+            counted_in is None
             and result.child_template_count == 0 and result.document_count != -1
         )
 
         return result
 
     @staticmethod
-    async def _children_in_scope(template_id: str, readable: Collection[str] | None) -> list[Template]:
-        """The child templates in use (an active version extends this one),
-        in ``readable``'s namespaces only when given."""
-        children = await InheritanceService.get_children(template_id, active_only=True)
-        if readable is None:
+    async def _visible_children(
+        children: list[Template], visible: Callable[[str], Awaitable[bool]] | None,
+    ) -> list[Template]:
+        """The children in namespaces ``visible`` admits (all without it),
+        each namespace asked once."""
+        if visible is None:
             return children
-        return [c for c in children if c.namespace in readable]
+        admitted = {ns: await visible(ns) for ns in {c.namespace for c in children}}
+        return [c for c in children if admitted[c.namespace]]
 
     @classmethod
     async def _document_count_in_scope(cls, template_id: str, readable: Collection[str] | None) -> int:

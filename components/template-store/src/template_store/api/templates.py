@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from wip_auth import (
     AmbiguousItems,
     SubmittedIds,
+    UserIdentity,
     can_read,
     check_entity_permission,
     check_namespace_permission,
@@ -630,12 +631,19 @@ async def get_template_dependencies(template_id: str, namespace: str | None = Qu
             detail="Could not check write access on the template's namespace: the Registry "
             "gave no permission answer; retry shortly",
         )
-    readable = (
+    # Names, for every caller, only of templates they can read, judged as
+    # this door judges the template asked about.
+    async def visible(ns: str) -> bool:
+        return await can_read(identity, ns)
+
+    counted_in = (
         None if permission_sufficient(permission, "write")
         else await resolve_accessible_namespaces(identity)
     )
     try:
-        return await DependencyService.check_template_dependencies(template_id, readable)
+        return await DependencyService.check_template_dependencies(
+            template_id, visible=visible, counted_in=counted_in,
+        )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -1032,6 +1040,15 @@ async def add_edge_type_endpoints(
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+async def _readable_only(identity: UserIdentity, templates: list[Template]) -> list[Template]:
+    """The templates in namespaces the caller can read, each namespace judged
+    by can_read, as the family doors judge the template asked about: a
+    namespace the caller reads counts whatever its status (an archived one
+    included), which the accessible-namespaces list does not give."""
+    readable = {ns: await can_read(identity, ns) for ns in {t.namespace for t in templates}}
+    return [t for t in templates if readable[t.namespace]]
+
+
 @router.get("/{template_id}/children", response_model=TemplateListResponse)
 async def get_template_children(template_id: str, namespace: str | None = Query(None, description="Namespace for synonym resolution")):
     """
@@ -1051,11 +1068,8 @@ async def get_template_children(template_id: str, namespace: str | None = Query(
         return TemplateListResponse(items=[], total=0, page=1, page_size=0)
     # A child in a namespace the caller cannot read is not theirs to see,
     # though it extends a template they can.
-    readable = set(await resolve_accessible_namespaces(identity))
-    children = await InheritanceService.get_children(template_id)
-    templates = [
-        TemplateService._to_template_response(t) for t in children if t.namespace in readable
-    ]
+    children = await _readable_only(identity, await InheritanceService.get_children(template_id))
+    templates = [TemplateService._to_template_response(t) for t in children]
     return TemplateListResponse(
         items=templates,
         total=len(templates),
@@ -1083,11 +1097,10 @@ async def get_template_descendants(template_id: str, namespace: str | None = Que
         return TemplateListResponse(items=[], total=0, page=1, page_size=0)
     # The whole subtree is walked, so a readable template below one the caller
     # cannot read is still found; only readable templates are returned.
-    readable = set(await resolve_accessible_namespaces(identity))
-    descendants = await InheritanceService.get_descendants(template_id)
-    templates = [
-        TemplateService._to_template_response(t) for t in descendants if t.namespace in readable
-    ]
+    descendants = await _readable_only(
+        identity, await InheritanceService.get_descendants(template_id),
+    )
+    templates = [TemplateService._to_template_response(t) for t in descendants]
     return TemplateListResponse(
         items=templates,
         total=len(templates),

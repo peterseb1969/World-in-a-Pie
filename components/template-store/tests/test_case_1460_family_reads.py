@@ -4,11 +4,14 @@
 about. What they return comes from every namespace: a template of a
 namespace the caller cannot read, extending one they can (a shared `wip`
 template, the usual pattern), was listed with its whole definition, or named.
-Each route now returns only templates in namespaces the caller can read.
-/dependencies gives the counts a deactivation is judged by (every
-namespace) only to a caller who may deactivate the template (write on its
-namespace), and visible-only counts, marked `counts_scope: "readable"`, to
-anyone else. The delete guards keep counting every child.
+Each route now returns only templates in namespaces the caller can read,
+judged per namespace as the door judges the template asked about, so an
+archived namespace the caller reads counts. /dependencies names only
+readable children to every caller; it gives the counts a deactivation is
+judged by (every namespace) only to a caller who may deactivate the template
+(write on its namespace), and visible-only counts, marked
+`counts_scope: "readable"`, to anyone else. The delete guards keep counting
+every child.
 
 Keys (tests/conftest.py, grants answered as declared): `test_wip_reader_key`
 reads `wip` only; `test_wip_admin_key` administers `wip` only. Neither can
@@ -21,10 +24,12 @@ import pytest
 from httpx import AsyncClient
 
 from template_store.services.dependency_service import DependencyService
+from wip_auth import permissions
 
 API = "/api/template-store/templates"
 READER = {"X-API-Key": "test_wip_reader_key"}
 WIP_ADMIN = {"X-API-Key": "test_wip_admin_key"}
+XNS_ONLY = {"X-API-Key": "test_xns_only_key"}  # reads 'xns-closed' only
 
 
 async def _template(client: AsyncClient, headers: dict, namespace: str, value: str,
@@ -117,15 +122,20 @@ async def test_a_reader_gets_counts_and_names_of_readable_dependents_only(client
 
 
 @pytest.mark.asyncio
-async def test_a_caller_who_may_deactivate_gets_every_dependent(client, auth_headers):
+async def test_a_caller_who_may_deactivate_gets_every_count_but_only_readable_names(
+    client, auth_headers,
+):
     fam = await _family(client, auth_headers)
     counted = AsyncMock(return_value=7)
     with patch.object(DependencyService, "_get_document_count", counted):
         resp = await client.get(f"{API}/{fam['parent']}/dependencies", headers=WIP_ADMIN)
     deps = resp.json()
     assert deps["counts_scope"] == "all"
+    # the hidden child is counted, as the deactivation is judged by it ...
     assert deps["child_template_count"] == 2
-    assert {c["value"] for c in deps["child_templates"]} == {"FAM_SEEN", "FAM_HIDDEN"}
+    # ... but not named: the writer cannot read its namespace
+    assert [c["value"] for c in deps["child_templates"]] == ["FAM_SEEN"]
+    assert "FAM_HIDDEN" not in resp.text and fam["hidden"] not in resp.text
     assert [c.kwargs.get("namespace") for c in counted.await_args_list] == [None]
     assert deps["document_count"] == 7
     assert deps["can_deactivate"] is False  # it has children
@@ -142,3 +152,35 @@ async def test_a_child_hidden_from_the_deleter_still_blocks_the_delete(client, a
     result = resp.json()["results"][0]
     assert result["status"] == "error", result
     assert result["details"] == {"rule": "has_children"}
+
+
+@pytest.fixture
+def xns_closed_archived(monkeypatch):
+    """'xns-closed' archived, as the Registry answers it: read on it still
+    holds (only a locked namespace answers "none"), but the accessible-
+    namespaces list a non-administrator gets names active namespaces only
+    (registry api/grants.py, the non-superadmin branch)."""
+    answer = permissions._fetch_accessible_from_registry
+
+    async def active_only(identity):
+        return [ns for ns in await answer(identity) if ns != "xns-closed"]
+
+    monkeypatch.setattr(permissions, "_fetch_accessible_from_registry", active_only)
+    permissions.clear_permission_cache()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_of_an_archived_namespace_still_gets_its_family(
+    client, auth_headers, xns_closed_archived,
+):
+    parent = await _template(client, auth_headers, "xns-closed", "ARC_PARENT")
+    child = await _template(client, auth_headers, "xns-closed", "ARC_CHILD", parent)
+    await _template(client, auth_headers, "xns-closed", "ARC_GRAND", child)
+    assert _values(await client.get(f"{API}/{parent}/children", headers=XNS_ONLY)) == {"ARC_CHILD"}
+    assert _values(await client.get(f"{API}/{parent}/descendants", headers=XNS_ONLY)) == {
+        "ARC_CHILD", "ARC_GRAND",
+    }
+    with patch.object(DependencyService, "_get_document_count", AsyncMock(return_value=0)):
+        deps = (await client.get(f"{API}/{parent}/dependencies", headers=XNS_ONLY)).json()
+    assert [c["value"] for c in deps["child_templates"]] == ["ARC_CHILD"]
+    assert deps["child_template_count"] == 1
