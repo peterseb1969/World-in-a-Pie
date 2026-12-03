@@ -52,8 +52,9 @@ trap 'rm -rf "$WORK"' EXIT
 # A developer host CAN defeat that: WIP_INSTALL outranks the override, so on a
 # host exporting it every fixture would resolve that install and the pin would be
 # silently dead. Poison the name and unset it again — the pair is the test, since
-# without the unset every scenario here fails at "install 'smoke-poison' has no
-# key file" instead of quietly reading the host.
+# without the unset every scenario that reaches key resolution fails at
+# "install 'smoke-poison' has no key file" instead of quietly reading the host.
+# That is A–D: E stops at its unknown-option check, and F never runs the scaffold.
 export WIP_INSTALL=smoke-poison
 unset WIP_INSTALL
 export WIP_API_KEY_FILE_OVERRIDE="$WORK/wip-api-key"
