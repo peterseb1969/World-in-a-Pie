@@ -167,19 +167,27 @@ def _preset_help() -> str:
     return "Preset name, with the optional modules it turns on: " + "; ".join(parts) + "."
 
 
+def _option(*param_decls: str, **kwargs: Any) -> typer.models.OptionInfo:
+    """``typer.Option(...)`` as the ``OptionInfo`` it returns. typer types it
+    as ``Any`` so a call can stand as a parameter's default; the shared option
+    factories below return it, and are typed by what it is."""
+    option: typer.models.OptionInfo = typer.Option(*param_decls, **kwargs)
+    return option
+
+
 def _preset_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--preset", "-p",
         help=_preset_help(),
     )
 
 
 def _target_opt() -> typer.models.OptionInfo:
-    return typer.Option("--target", "-t", help="Deployment target: compose | k8s | dev.")
+    return _option("--target", "-t", help="Deployment target: compose | k8s | dev.")
 
 
 def _variant_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--variant",
         help=(
             "Security posture: dev | prod. 'prod' injects WIP_VARIANT=prod, "
@@ -192,7 +200,7 @@ def _variant_opt() -> typer.models.OptionInfo:
 
 
 def _api_key_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--api-key",
         help=(
             "Spec-declared API key as a JSON object (repeatable). "
@@ -207,7 +215,7 @@ def _api_key_opt() -> typer.models.OptionInfo:
 
 
 def _api_keys_file_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--api-keys-file",
         help=(
             "Path to a YAML or JSON file declaring spec API keys as a list "
@@ -288,7 +296,7 @@ def _parse_api_key_options(
 
 
 def _hostname_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--hostname",
         help=(
             "External hostname as seen by browsers. Defaults to "
@@ -349,7 +357,7 @@ def _resolve_hostname(hostname: str | None, target: str) -> str:
 
 
 def _tls_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--tls",
         help=(
             "TLS mode: internal | letsencrypt | external | self-signed. "
@@ -360,11 +368,11 @@ def _tls_opt() -> typer.models.OptionInfo:
 
 
 def _https_port_opt() -> typer.models.OptionInfo:
-    return typer.Option("--https-port", help="External HTTPS port (compose).")
+    return _option("--https-port", help="External HTTPS port (compose).")
 
 
 def _data_dir_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--data-dir",
         help=(
             "Not implemented, and refused: no target renders this path. Compose "
@@ -377,7 +385,7 @@ def _data_dir_opt() -> typer.models.OptionInfo:
 
 
 def _namespace_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--namespace",
         help=(
             "K8s namespace. Defaults to 'wip'. Bidirectional with --name "
@@ -392,15 +400,15 @@ def _namespace_opt() -> typer.models.OptionInfo:
 
 
 def _storage_class_opt() -> typer.models.OptionInfo:
-    return typer.Option("--storage-class", help="K8s StorageClass for PVCs.")
+    return _option("--storage-class", help="K8s StorageClass for PVCs.")
 
 
 def _ingress_class_opt() -> typer.models.OptionInfo:
-    return typer.Option("--ingress-class", help="K8s IngressClass name.")
+    return _option("--ingress-class", help="K8s IngressClass name.")
 
 
 def _ingress_controller_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--ingress-controller",
         help="K8s ingress controller in front of the install: nginx (ingress-nginx) "
         "or traefik. It terminates TLS and hands every request to wip-caddy.",
@@ -408,7 +416,7 @@ def _ingress_controller_opt() -> typer.models.OptionInfo:
 
 
 def _ingress_namespace_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--ingress-namespace",
         help="Namespace the ingress controller runs in (for the NetworkPolicy). "
         "Default: ingress for nginx (MicroK8s), kube-system for traefik (k3s).",
@@ -416,7 +424,7 @@ def _ingress_namespace_opt() -> typer.models.OptionInfo:
 
 
 def _cluster_cidr_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--cluster-cidr",
         help="K8s: one of the cluster's own ranges, as pods=CIDR, services=CIDR or "
         "nodes=CIDR (repeatable). The app edge may not reach them; give the cluster's "
@@ -425,22 +433,22 @@ def _cluster_cidr_opt() -> typer.models.OptionInfo:
 
 
 def _tls_secret_opt() -> typer.models.OptionInfo:
-    return typer.Option("--tls-secret-name", help="K8s TLS Secret name.")
+    return _option("--tls-secret-name", help="K8s TLS Secret name.")
 
 
 def _dev_mode_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--dev-mode",
         help="Dev mode: simple (compose + source mounts + --reload). The only mode.",
     )
 
 
 def _registry_opt() -> typer.models.OptionInfo:
-    return typer.Option("--registry", help="Image registry (e.g., ghcr.io/you).")
+    return _option("--registry", help="Image registry (e.g., ghcr.io/you).")
 
 
 def _tag_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--tag",
         help=(
             "Deployment-wide image tag. Every WIP-built platform image "
@@ -456,7 +464,7 @@ def _tag_opt() -> typer.models.OptionInfo:
 
 
 def _image_tag_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--image-tag",
         help=(
             "Per-service image-tag override. Format: NAME=TAG, where "
@@ -498,19 +506,19 @@ def _parse_image_tags(raw: list[str]) -> dict[str, str]:
 
 
 def _add_opt() -> typer.models.OptionInfo:
-    return typer.Option("--add", help=with_modules("Add an optional module (repeatable)."))
+    return _option("--add", help=with_modules("Add an optional module (repeatable)."))
 
 
 def _remove_opt() -> typer.models.OptionInfo:
-    return typer.Option("--remove", help=with_modules("Remove an optional module (repeatable)."))
+    return _option("--remove", help=with_modules("Remove an optional module (repeatable)."))
 
 
 def _app_opt() -> typer.models.OptionInfo:
-    return typer.Option("--app", help="Enable an app by name (repeatable).")
+    return _option("--app", help="Enable an app by name (repeatable).")
 
 
 def _app_source_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--app-source",
         help=(
             "Dev-target only. Mount a local source checkout as the app's "
@@ -526,7 +534,7 @@ def _app_source_opt() -> typer.models.OptionInfo:
 
 
 def _privileged_app_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--privileged-app",
         help=(
             "Let the named app hold the install's master key (admin on every "
@@ -539,7 +547,7 @@ def _privileged_app_opt() -> typer.models.OptionInfo:
 
 
 def _app_from_registry_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--app-from-registry",
         help=(
             "Dev-target only. Explicitly opt the named app into the "
@@ -589,7 +597,7 @@ def _parse_app_sources(raw: list[str]) -> dict[str, Path]:
 
 
 def _auth_mode_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--auth-mode",
         help=(
             "Override auth mode: oidc | api-key-only | hybrid. "
@@ -602,14 +610,14 @@ def _auth_mode_opt() -> typer.models.OptionInfo:
 
 
 def _auth_gateway_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--auth-gateway/--no-auth-gateway",
         help="Override auth gateway on/off.",
     )
 
 
 def _secrets_backend_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--secrets-backend",
         help=(
             "Secret backend. Default: file (all targets, incl. k8s — the k8s "
@@ -621,11 +629,11 @@ def _secrets_backend_opt() -> typer.models.OptionInfo:
 
 
 def _secrets_location_opt() -> typer.models.OptionInfo:
-    return typer.Option("--secrets-location", help="Secret backend location.")
+    return _option("--secrets-location", help="Secret backend location.")
 
 
 def _repo_root_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--repo-root",
         envvar="WIP_REPO_ROOT",
         help="Repo root (auto-detected from .git if omitted).",
@@ -633,7 +641,7 @@ def _repo_root_opt() -> typer.models.OptionInfo:
 
 
 def _name_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--name",
         help=(
             "Deployment name. Determines the install dir "
@@ -2112,7 +2120,7 @@ def _echo_compose_verb_outcome(done: str, *, health_checked: bool) -> None:
 
 
 def _stop_namespace_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--namespace", "-n",
         help=(
             "Kubernetes namespace to act on. When set, operates on k8s "
@@ -2669,7 +2677,7 @@ def _apply_and_persist_mutation(
     re-run of the verb could not remove the container; only a full
     `redeploy` or `install` did.
     """
-    _validate_or_exit(deployment, components, apps_list)
+    _validate_or_exit(deployment, components, apps_list, install_dir=target_dir)
     _refuse_sourceless_dev_apps(deployment)
 
     _select_cluster_or_exit(deployment, mutating=True)
@@ -3580,7 +3588,8 @@ def app_deploy(
 
     dev_plat = deployment.spec.platform.dev
     registry_opted = set(dev_plat.apps_from_registry) if dev_plat is not None else set()
-    source_overridden = bool(dev_plat and app_name in dev_plat.app_sources)
+    app_sources = dev_plat.app_sources if dev_plat is not None else {}
+    source_overridden = app_name in app_sources
     if deployment.spec.target == "dev" and (
         app_name not in registry_opted or source_overridden
     ):
@@ -3598,7 +3607,7 @@ def app_deploy(
         # `_resolve_build_context` returns None for apps and the materialized
         # per-service contexts cover components only, so it cannot arise here.)
         why_built = (
-            f"--app-source points it at {dev_plat.app_sources[app_name]}"
+            f"--app-source points it at {app_sources[app_name]}"
             if source_overridden
             else "it is not opted into the registry with --app-from-registry"
         )
@@ -5283,7 +5292,7 @@ app.add_typer(
 
 
 def _install_dir_opt() -> typer.models.OptionInfo:
-    return typer.Option(
+    return _option(
         "--install-dir", help="Install directory. Defaults to ~/.wip-deploy/<name>/."
     )
 
@@ -5518,8 +5527,13 @@ def connector_add(
         raise typer.Exit(2)
 
     _replace_auth(deployment, connectors=[*auth.connectors, connector])
-    secret = _read_secret_source(secret_file) if key is not None and secret_file is not None else None
-    secrets_dir = _file_secrets_dir(deployment) if secret is not None else None
+    secret: str | None = None
+    secrets_dir: Path | None = None
+    if key is not None and secret_file is not None:
+        # The backend is settled before the secret is read: '-' would otherwise
+        # take the operator's stdin for a value this verb has nowhere to store.
+        secrets_dir = _file_secrets_dir(deployment)
+        secret = _read_secret_source(secret_file)
     with (
         _store_edits_kept_if_saved(secrets_dir, [connector.secret_name])
         if secrets_dir is not None
@@ -7294,21 +7308,40 @@ def _warn_unmatched_tag_overrides(
 
 
 def _validate_or_exit(
-    deployment: Deployment, components: list[Component], apps_list: list[App]
+    deployment: Deployment,
+    components: list[Component],
+    apps_list: list[App],
+    install_dir: Path | None = None,
 ) -> None:
+    """Print the validation report and stop on it.
+
+    `install_dir` is the directory the failing verb was pointed at. A refusal
+    that spells its fixes with `--name <install>` would have those commands
+    resolve to `~/.wip-deploy/<install>/`, which is not this install when it
+    lives elsewhere — so the same line says what to pass instead.
+    """
     report = validate_all(deployment, components, apps_list)
-    if not report.ok:
+    if report.ok:
+        return
+    typer.echo(
+        typer.style(
+            f"✗ Validation failed ({len(report.errors)} error(s)):",
+            fg=typer.colors.RED,
+            bold=True,
+        ),
+        err=True,
+    )
+    for err in report.errors:
+        typer.echo(f"  - {err}", err=True)
+    name = deployment.metadata.name
+    if install_dir is not None and install_dir != _default_install_dir(name):
         typer.echo(
-            typer.style(
-                f"✗ Validation failed ({len(report.errors)} error(s)):",
-                fg=typer.colors.RED,
-                bold=True,
-            ),
+            f"  this install lives at {install_dir}, not where its name points: "
+            f"where a command above says `--name {name}`, pass "
+            f"`--install-dir {install_dir}`.",
             err=True,
         )
-        for err in report.errors:
-            typer.echo(f"  - {err}", err=True)
-        raise typer.Exit(1)
+    raise typer.Exit(1)
 
 
 def _run_preflight_or_exit(deployment: Deployment, install_dir: Path) -> None:

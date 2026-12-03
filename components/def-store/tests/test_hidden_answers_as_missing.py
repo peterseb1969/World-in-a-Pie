@@ -265,12 +265,16 @@ async def test_a_hidden_qualified_id_answers_as_an_unknown_one(
 # names a hidden term by its qualified id. The pointer is refused either way;
 # the refusal must read the same as for a pointer naming nothing, and never
 # carry the canonical id. The item's own term is visible to the key.
+#
+# A create-terms item's parent_term_id is not one of these doors: it is
+# resolved in the terminology's own namespace and never colon-parsed, so a
+# qualified id there is an unknown value of that terminology and reaches no
+# term at all. What it does reach is pinned on its own below.
 POINTER_DOORS = {
     "update terms: parent": ("PUT", "/terms", [{"term_id": "{own}", "parent_term_id": "{term}"}]),
     "deprecate terms: replacement": (
         "POST", "/terms/deprecate", [{"term_id": "{own}", "replaced_by_term_id": "{term}", "reason": "x"}],
     ),
-    "create terms: parent": ("POST", "/terminologies/{own_tid}/terms", [{"value": "c", "parent_term_id": "{term}"}]),
     "create relations: target": (
         "POST", "/ontology/term-relations?namespace=wip",
         [{"source_term_id": "{own}", "target_term_id": "{term}", "relation_type": "is_a"}],
@@ -293,10 +297,10 @@ async def test_a_hidden_term_named_by_a_pointer_answers_as_an_unknown_one(
 ):
     tid, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
     value = (await client.get(f"{API}/terminologies/{tid}", headers=auth_headers)).json()["value"]
-    own_tid, own, _ = await _entities(client, auth_headers, "wip")
+    _, own, _ = await _entities(client, auth_headers, "wip")
     nope = f"NOPE_{uuid.uuid4().hex[:8].upper()}"
-    hidden_ids = {"own": own, "own_tid": own_tid, "term": f"{QUALIFIED_NS}:{value}:a"}
-    missing_ids = {"own": own, "own_tid": own_tid, "term": f"{QUALIFIED_NS}:{nope}:a"}
+    hidden_ids = {"own": own, "term": f"{QUALIFIED_NS}:{value}:a"}
+    missing_ids = {"own": own, "term": f"{QUALIFIED_NS}:{nope}:a"}
     method, path, body = POINTER_DOORS[door]
 
     async def call(ids):
@@ -308,3 +312,110 @@ async def test_a_hidden_term_named_by_a_pointer_answers_as_an_unknown_one(
     assert tid not in hidden.text and a not in hidden.text, hidden.text  # nothing given away
     assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
     assert _blank(hidden.text, hidden_ids) == _blank(missing.text, missing_ids)
+
+
+@pytest.mark.asyncio
+async def test_a_parent_naming_a_term_of_another_namespace_answers_as_one_naming_no_term(
+    client: AsyncClient, auth_headers: dict,
+):
+    """A create-terms item's parent_term_id is resolved in the terminology the
+    item is written to, so a canonical id of a term that lives elsewhere names
+    no term of it — the same refusal an unissued id gets. The refusal echoes the
+    submitted pointer, which is why this compares the two answers with the ids
+    blanked instead of asserting the hidden id is absent from the text."""
+    _, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    own_tid, _own, _ = await _entities(client, auth_headers, "wip")
+    nope = _missing_id()
+    hidden_ids = {"tid": own_tid, "term": a}
+    missing_ids = {"tid": own_tid, "term": nope}
+
+    async def call(term_id: str):
+        return await client.post(
+            f"{API}/terminologies/{own_tid}/terms", headers=APP_KEY,
+            json=[{"value": "c", "parent_term_id": term_id}],
+        )
+
+    hidden, missing = await call(a), await call(nope)
+
+    assert missing.status_code not in (401, 403), missing.text  # the key is in effect
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert _blank(hidden.text, hidden_ids) == _blank(missing.text, missing_ids)
+
+
+# A filter or a traversal start selects what the caller reads, so naming a
+# hidden term or terminology there must read as naming nothing. The Registry
+# resolves with the service's access, so these doors used to resolve the
+# hidden entity, find nothing of it in the caller's namespaces and answer an
+# empty page or traversal, where an unknown one got a 404: by qualified id, by
+# canonical id, and by the field form's terminology alike.
+FILTER_DOORS = {
+    "relations of a term": ("/ontology/term-relations", {"term_id": "{term}"}),
+    "all relations of a terminology": ("/ontology/term-relations/all", {"source_terminology_id": "{tid}"}),
+    "ancestors": ("/ontology/terms/{term}/ancestors", {"namespace": "wip"}),
+    "descendants": ("/ontology/terms/{term}/descendants", {"namespace": "wip"}),
+    "parents": ("/ontology/terms/{term}/parents", {"namespace": "wip"}),
+    "children": ("/ontology/terms/{term}/children", {"namespace": "wip"}),
+}
+FIELD_FORM_DOORS = ["relations of a term", "ancestors", "descendants", "parents", "children"]
+
+
+async def _filter_call(client, headers, door: str, ids: dict[str, str], terminology: str | None = None):
+    path, params = FILTER_DOORS[door]
+    params = {k: v.format(**ids) for k, v in params.items()}
+    if terminology is not None:
+        params["terminology"] = terminology
+    return await client.get(API + path.format(**ids), headers=headers, params=params)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", ["qualified", "uuid"])
+@pytest.mark.parametrize("key", list(QUALIFIED_KEYS))
+@pytest.mark.parametrize("door", list(FILTER_DOORS))
+async def test_a_hidden_entity_as_a_filter_answers_as_an_unknown_one(
+    client: AsyncClient, auth_headers: dict, door: str, key: str, form: str,
+):
+    tid, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    value = (await client.get(f"{API}/terminologies/{tid}", headers=auth_headers)).json()["value"]
+    nope = f"NOPE_{uuid.uuid4().hex[:8].upper()}"
+    if form == "qualified":
+        hidden_ids = {"tid": f"{QUALIFIED_NS}:{value}", "term": f"{QUALIFIED_NS}:{value}:a"}
+        missing_ids = {"tid": f"{QUALIFIED_NS}:{nope}", "term": f"{QUALIFIED_NS}:{nope}:a"}
+    else:
+        hidden_ids = {"tid": tid, "term": a}
+        missing_ids = {"tid": _missing_id(), "term": _missing_id()}
+
+    hidden = await _filter_call(client, QUALIFIED_KEYS[key], door, hidden_ids)
+    missing = await _filter_call(client, QUALIFIED_KEYS[key], door, missing_ids)
+
+    assert missing.status_code not in (401, 403), missing.text  # the key is in effect
+    if form == "qualified":
+        for canonical in (tid, a):  # no canonical id is given away
+            assert canonical not in hidden.text, hidden.text
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert _blank(hidden.text, hidden_ids) == _blank(missing.text, missing_ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", FIELD_FORM_DOORS)
+async def test_a_hidden_term_in_field_form_answers_as_an_unknown_one(
+    client: AsyncClient, auth_headers: dict, door: str,
+):
+    tid, _, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    value = (await client.get(f"{API}/terminologies/{tid}", headers=auth_headers)).json()["value"]
+    nope = f"NOPE_{uuid.uuid4().hex[:8].upper()}"
+
+    hidden = await _filter_call(client, APP_KEY, door, {"term": "a", "tid": ""}, f"{QUALIFIED_NS}:{value}")
+    missing = await _filter_call(client, APP_KEY, door, {"term": "a", "tid": ""}, f"{QUALIFIED_NS}:{nope}")
+
+    assert missing.status_code == 404, missing.text
+    assert hidden.status_code == missing.status_code, (hidden.text, missing.text)
+    assert hidden.text.replace(value, "<v>") == missing.text.replace(nope, "<v>")
+
+
+@pytest.mark.asyncio
+async def test_a_reader_still_traverses_from_the_term(client: AsyncClient, auth_headers: dict):
+    """The control: a caller who can read the term's namespace gets an answer."""
+    _, a, _ = await _entities(client, auth_headers, QUALIFIED_NS)
+    r = await client.get(f"{API}/ontology/terms/{a}/parents", headers=auth_headers,
+                         params={"namespace": QUALIFIED_NS})
+    assert r.status_code == 200, r.text

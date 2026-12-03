@@ -3,10 +3,10 @@ docs/technology-stack.md sha256:5590feb0be212b0e reviewed:ab86795d
 docs/ui-guidance.md sha256:8667dff0c17994c4 reviewed:a66e110f
 docs/WIP_DevGuardrails.md sha256:85f58743fe980331 reviewed:8da02dd9
 docs/WIP_PoNIFs.md sha256:5834cbc38977bdad reviewed:cdbecddf
-libs/wip-client/README.md sha256:26ed95d9edcd30a7 reviewed:c54871ff
+libs/wip-client/README.md sha256:0b11bb0e58b56261 reviewed:805c60bc
 libs/wip-react/README.md sha256:0abbe98414b31b7a reviewed:f8c4ab62
 libs/wip-proxy/README.md sha256:e63cb4241bccc1e7 reviewed:4bb50871
-docs/wip-deployable-app-contract.md sha256:a00820fcfbaa290f reviewed:dda7e850
+docs/wip-deployable-app-contract.md sha256:4b03930507201874 reviewed:8c965a9f
 docs/playbooks/app-builder/build-app.md sha256:4d59d990ca82e372 reviewed:43aca6a0
 docs/playbooks/app-builder/bootstrap.md sha256:6b9cda0da7c6c00d reviewed:06668a40
 scaffold/templates/claude-md/app.md sha256:5b1689c74d00df71 reviewed:fc5a10e0
@@ -99,7 +99,7 @@ router.use(express.json())   // body parsers AFTER the proxy
 - G3 Skeleton: `<base>/api/health` must not depend on WIP being reachable (the app contract overrides Guide 3 here).
 - G4 Client lib: single-item methods/hooks throw on item failure; bulk methods return `BulkResponse` (see PoNIF #4 below). Typed errors: `WipValidationError` (400/422), `WipNotFoundError`, `WipConflictError`, `WipAuthError` (401/403), `WipServerError`, `WipNetworkError`, `WipBulkItemError` (`errorCode`, `index`, `details`).
 - G5 Data entry: forms via `useFormSchema(templateValue, { namespace })`; edit forms pass `version: doc.template_version` (term → `useTerms`, reference → `resolveReference(client, …)`, file → `useUploadFile`). Files: upload, then link its file ID now (an unlinked file is an orphan). Bulk import: preview, map columns → validate → create → report created/updated/failed per row.
-- G6 Errors: 400/422 → inline field errors, keep form. 401 → "session expired", keep form. 403 → "not permitted", no re-login. 404 → message + back link. 5xx/network → persistent banner + retry button. Success toast ~3s. Only GETs auto-retry (502/503/504), never a write.
+- G6 Errors: 400/422 → inline field errors, keep form. 401 → "session expired", keep form. 403 → "not permitted", no re-login. 404 → message + back link. 5xx/network → persistent banner + retry button. Success toast ~3s. Only GETs auto-retry (502/503/504, a timeout), never a write; a long reporting call (runQuery, readViewRows, the CSV exports, getIntegrityCheck) is not retried after a timeout — narrow the work instead of asking again.
   The `useReportQuery`/`useIntegrityCheck` hooks don't retry these calls either — pass `retry` to override.
 - G7 Testing: data-layer tests vs live WIP in a test namespace (create, re-create → v2, bad term, bad reference, query, file round-trip). Vitest + Testing Library for components; Playwright for ≥1 create→view→update E2E. Done = all pass + health 200 + README.
 

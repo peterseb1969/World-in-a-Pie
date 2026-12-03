@@ -88,7 +88,7 @@ Services extend `BulkResultItem` with extra fields:
 ### Key Rules
 
 1. **Always HTTP 200 for item outcomes** — errors are per-item in `results[i].status == "error"`, not HTTP status codes
-2. **Never check HTTP status for an item's outcome** — on a bulk write, a duplicate, a failed validation, a missing referent, or an identifier in the item that names several entities (`ambiguous_reference`) is reported in that item (`results[i].status == "error"`, `error_code`), never as the request's status. The status changes only when the request is refused as a whole, before any item is written (see [Status Codes](#status-codes)): a malformed body (422), an identifier in the path or query that names several entities (409), or a Registry that does not answer while the request's identifiers are resolved or its permissions checked (503). Endpoints that are not bulk item writes (imports, migrations, backup jobs, namespace and API-key administration) answer their own refusals with a status, 409 included for something that already exists or a state conflict
+2. **Never check HTTP status for an item's outcome** — on a bulk write, a duplicate, a failed validation, a missing referent, or an identifier in the item that names several entities (`ambiguous_reference`) is reported in that item (`results[i].status == "error"`, `error_code`), never as the request's status. The status changes only when the request is refused as a whole, before any item is written (see [Status Codes](#status-codes)): a malformed body (422), an identifier in the path or query that names several entities (409), or a Registry that does not answer while the request's identifiers are resolved or its permissions checked (503). Endpoints that are not bulk item writes (imports, migrations, backup jobs, namespace and API-key administration) answer their own refusals with a status, 409 included for something that already exists or a state conflict. An identifier whose every bearer sits in a namespace the caller cannot read is not reported as ambiguous: it answers as a miss, since naming the candidates would confirm those entities exist
 3. **Updates use PUT with ID in the body** — `PUT /templates` with `[{"template_id": "...", ...}]`
 4. **Deletes use DELETE with body** — `DELETE /terminologies` with `[{"id": "..."}]`
 5. **GET endpoints are NOT bulk** — single-entity GET and paginated list GET stay as-is
@@ -142,7 +142,7 @@ Standard `BulkResponse`, HTTP 200. Per-item `status` values:
 
 Bulk-first endpoints extend `BulkResultItem` with an optional `error_code: str | None` field. It is always set when `status == "error"`, and it carries a machine-readable code so callers can branch on failure type without parsing message strings. A `skipped` row may carry one too, saying why it was skipped (`already_exists`): a skip is a success, so branch on `status`, never on whether `error_code` is present.
 
-An identifier in a bulk item that several entities bear (a term, terminology, template, document or file value) is answered on every bulk door that resolves identifiers with `error_code: ambiguous_reference`, never written and never taken as "not found": `details.field` names the item's field, and `details.identifier`, `details.candidates`, `details.total` and `details.truncated` are what the 409 of a single-entity door carries. The rest of the batch proceeds; a document create with `continue_on_error=false` stops there as at any failing item.
+An identifier in a bulk item that several entities bear (a term, terminology, template, document or file value) is answered on every bulk door that resolves identifiers with `error_code: ambiguous_reference`, never written and never taken as "not found": `details.field` names the item's field, and `details.identifier`, `details.candidates`, `details.total` and `details.truncated` are what the 409 of a single-entity door carries. The rest of the batch proceeds; a document create with `continue_on_error=false` stops there as at any failing item. `details.candidates` lists the bearers the caller may read: those in a namespace it cannot read are dropped, and a value left with none is not answered as ambiguous but as a miss — the item is passed on unresolved and the door reports it as naming nothing, exactly as it reports a value no entity bears.
 
 Codes defined by `PATCH /documents`:
 
@@ -172,7 +172,7 @@ Codes defined by template-store (`POST`, `PUT` and `DELETE /templates`). Where o
 | `immutable_property` | `value`, `usage`, `versioned`, `reporting.table_name` or the edge endpoint lists differ | `value`, `table_name` |
 | `invalid_state` | The template's state forbids the operation | `not_draft`, `not_inactive`, `not_relationship`, `has_children`, `has_documents`, `documents_unverifiable`, `circular_inheritance`, `max_depth` (the pinned inheritance chain is deeper than 10), `deletion_mode_retain` |
 | `invalid_request` | A request parameter is missing or invalid; also any otherwise uncategorised refusal | `version_required`, `sort_order`, `namespace_required` |
-| `registry_error` | The Registry refused the item, or could not be reached to check namespace isolation (the write is refused rather than let through unchecked) | `unreachable` |
+| `registry_error` | The Registry refused the item, or could not be reached while the item was written — to place a reference or check namespace isolation, or to record the item (the write is refused rather than let through unchecked). An outage refuses this item and every later one in the batch, as it does in document-store | `registry_unavailable`, `unreachable` (the caller's permission on a target namespace could not be read) |
 
 Codes defined by def-store (terminologies, terms, term relations, merges). Its earlier codes — `already_exists`, `incompatible_config`, `invalid_names`, `name_collision`, `registry_entry_not_removed` and the reconcile codes — are unchanged:
 
@@ -640,7 +640,7 @@ Where an endpoint has a value-based fallback, resolution is **best-effort** abou
 - Existing code using canonical UUIDs continues to work unchanged
 - Invalid synonyms are caught by downstream validation (e.g., "template not found"), not by the resolve layer
 
-It is never best-effort about an **outage**. If the Registry does not answer (unreachable, timed out, or an error status) while an identifier is being resolved, nothing is answered as "not found", nothing is passed on unresolved, and nothing is cached. Registry down means WIP down. How the refusal reads depends on when the Registry was asked, not where the identifier sits. A request's identifiers are resolved, and the caller's permissions checked, before any item is written: those in the path or query, and the ids inside a bulk write's items, which every store resolves together first. An outage then fails the whole request with **503** and `error_code: "registry_unavailable"`, and nothing is written. Registry work done for one item while it is written (recording its entry or synonyms, a referrer read check) refuses only that item, in the 200 response, with `error_code: "registry_error"` (document-store adds `details.rule: "registry_unavailable"`) — see the per-store error codes above. An identifier in the path or query that names several entities is **409** with its candidates (`detail.candidates`, `detail.total`); one inside an item of a bulk write refuses that item as `ambiguous_reference`, naming the candidates. Pick one by canonical ID or a qualified value.
+It is never best-effort about an **outage**. If the Registry does not answer (unreachable, timed out, or an error status) while an identifier is being resolved, nothing is answered as "not found", nothing is passed on unresolved, and nothing is cached. Registry down means WIP down. How the refusal reads depends on when the dependency was asked, not where the identifier sits. A request's own identifiers are resolved, and the caller's permissions checked, before any item is written: those in the path or query, and each item's identity id (`template_id`, `document_id`, `id`), which every store resolves for the whole batch in one pre-pass. An outage there fails the whole request with **503** and `error_code: "registry_unavailable"`, and nothing is written. Work done for one item *while it is written* refuses only that item, inside the 200, and the items before it stand: Registry work (recording its entry or synonyms, a referrer read check, a reference gate's isolation lookup) answers `error_code: "registry_error"`, and a peer store that did not answer while an item was written — def-store for a term value, template-store for a nested, referenced or inherited template — is refused as `dependency_unavailable` with `details.dependency` naming the peer that went silent. That code is Document-Store's, since Document-Store is the store that asks those peers; Template-Store emits no such code, and names the dependency that failed as its own: a Registry that did not answer is `registry_error` on the item, and a def-store that did not answer is the `unverifiable` finding that keeps a definition from validating or activating. Both stores add `details.rule: "registry_unavailable"` where they can tell an outage from a refusal, so a dependency that went silent is never read as the caller's own request being rejected, and a dependency that stops answering part-way is remembered for the rest of the batch, so the items after it are refused with the same outage instead of each paying another timeout. That is what makes **a 503 mean nothing was written** on every bulk write: once a batch has written anything, it answers 200 and says per item what did not happen. An identifier in the path or query that names several entities is **409** with its candidates (`detail.candidates`, `detail.total`); one inside an item of a bulk write refuses that item as `ambiguous_reference`, naming the candidates. Pick one by canonical ID or a qualified value. Only bearers in namespaces the caller can read count: candidates elsewhere are dropped, and an identifier whose every bearer is unreadable is a miss rather than an ambiguity — **404** on a single-entity door, the door's own not-found refusal on a bulk item — because naming a candidate would confirm the entity exists.
 
 ### Auto-Synonyms
 
@@ -663,17 +663,90 @@ For details, see `docs/design/universal-synonym-resolution.md`.
 
 | Code | When |
 |------|------|
-| **200** | All successful responses, including write operations (errors are per-item in BulkResponse) |
+| **200** | All successful responses, including write operations (errors are per-item in BulkResponse), and any verdict a check reached — whole or partial (see [Verdicts](#verdicts-a-check-that-could-not-run-everything)) |
 | **401** | Missing or invalid authentication |
-| **404** | Entity not found (GET by ID) |
-| **409** | An identifier in the path or query names several entities (`detail.candidates`); or, on an endpoint that is not a bulk item write (import, migrate, backup jobs, namespace and key administration), the thing already exists or its state forbids the operation (e.g., a namespace locked for deletion, a backup job not finished) |
+| **404** | Entity not found (GET by ID); or an identifier that names several entities, none of them in a namespace the caller can read — an ambiguity the caller cannot see answers as a miss |
+| **409** | An identifier in the path or query names several entities the caller can read at least one of (`detail.candidates`, which omit the unreadable ones); or, on an endpoint that is not a bulk item write (import, migrate, backup jobs, namespace and key administration), the thing already exists or its state forbids the operation (e.g., a namespace locked for deletion, a backup job not finished) |
 | **422** | Invalid request body (validation error from FastAPI) |
 | **502** | The Registry refused an operation a route depends on (`Registry error: …`, e.g., Template-Store, Def-Store), or the object store refused a file hard delete (the file record is kept) |
-| **503** | The Registry did not answer (`error_code: "registry_unavailable"`), or the authorization check could not be made — retry |
+| **503** | Nothing was written and there is no result to read: the Registry did not answer (`error_code: "registry_unavailable"`), the authorization check could not be made, or the service's own storage is down — retry. A check that ran but could not look at everything is **not** a 503; see [Verdicts](#verdicts-a-check-that-could-not-run-everything) |
 
-**Note:** 201 is never returned, and bulk write results are communicated via `BulkResponse.results[i].status`: a per-item failure never changes the HTTP status. A 409 or 503 refuses the request as a whole.
+**Note:** 201 is never returned, and bulk write results are communicated via `BulkResponse.results[i].status`: a per-item failure never changes the HTTP status. A 409 or 503 refuses the request as a whole. **A 503 means nothing was written**: a dependency that stops answering part-way through a batch is latched into per-item refusals (`registry_error`, `details.rule: registry_unavailable`), so a batch that wrote some of its items answers 200 and says which items did not run.
 
-**Health and readiness answer 503 outside the served specs.** `/health`, `/api/<svc>/health` and `/ready` on the Registry, Def-Store, Template-Store and Document-Store, and `/health` on Reporting-Sync, answer **503** when the service cannot serve (the `/health` body says which dependency is down; `/ready` answers `{"detail": {"ready": false}}`). The OpenAPI specs in `schemas/` declare only their 200 response. A probe treats any status other than 200 as unhealthy, and reads the body for the reason.
+**Health and readiness answer 503 outside the served specs.** `/health`, `/api/<svc>/health` and `/ready` on the Registry, Def-Store, Template-Store and Document-Store, and `/health` on Reporting-Sync, answer **503** when the service cannot serve (the `/health` body says which dependency is down; `/ready` answers `{"detail": {"ready": false}}`). The OpenAPI specs in `schemas/` declare only their 200 response. A probe treats any status other than 200 as unhealthy, and reads the body for the reason. A `GET /health/integrity` scan is **not** a probe and does not follow this: it answers at 200, whatever it found or failed to check.
+
+---
+
+## Verdicts: A Check That Could Not Run Everything
+
+Two answers look alike on the status line and mean opposite things: *this
+request was refused, nothing happened, try again* and *this check ran and could
+not look at everything*. They travel differently, on purpose:
+
+| | what happened | status | what a caller does |
+|---|---|---|---|
+| **Refused** | The service did not do the work: its own storage is down, the Registry it must ask before writing did not answer, the body is malformed | 4xx / **503** | nothing was written, there is no verdict; a 503 is retried |
+| **Checked partially** | The service did the work; something it needed to look at did not answer, or a limit cut the scan short | **200** | read the body: the verdict is `incomplete`, and what went unchecked is named in it |
+
+**A verdict travels at 200.** A scan that found orphans *and* could not check
+every reference answers 200 with its findings and its unchecked references. The
+scan answered — the failure belongs to a peer, and a store's `/health` already
+names a peer's state in the body at 200 for the same reason (only its own
+storage answers 503). So a 503 from a scan endpoint means **no verdict at all**,
+which is the only reading under which retrying it is correct: `@wip/client`
+retries GETs on 502/503/504, and a scan that answered must not be re-run.
+
+**One status domain.** A scan's own verdict is `healthy`, `warning`, `error` or
+`incomplete`. `incomplete` says: what I looked at is as reported, and some of
+what I should have looked at I could not. A caller-supplied limit is a different
+kind of short and is said separately: Template-Store's scan carries
+`summary.truncated`, and the aggregate names the service in
+`services_truncated`. Document-Store has no such field — the aggregate works the
+limit out for it, from `summary.documents_checked` falling short of
+`summary.total_documents`. Either way: everything inside the window was checked,
+the rest was never scanned.
+
+| Surface | the verdict | what went unchecked |
+|---|---|---|
+| Template-Store `GET /health/integrity` | `status` | `checks_skipped[]` (one entry per reference) and `summary.checks_skipped` |
+| Document-Store `GET /health/integrity` | `status` | `summary.checks_not_run`, counted by `"<check>:<service>"` |
+| Reporting-Sync `GET /health/integrity` | `status` (`partial` when a store gave no verdict at all) | `services_incomplete` (answered, not everything checked) · `services_truncated` (limit cut it short) · `services_unavailable` (no verdict arrived) |
+
+**A check the caller switched off is not an unchecked one.**
+`check_term_refs=false` (on a scan, or on a namespace validation job),
+`check_identity=false` (on a validation job) and a `limit` are what the caller
+asked for: they never make the verdict `incomplete`. `incomplete` fires only for
+a check that got no settled answer — a dependency that did not answer, or a
+reference that came back ambiguous, which Template-Store also records as skipped
+because which referent was meant is not something its scan can settle — and
+`truncated` only for a limit that left rows unscanned, so a reader holding one
+answer can tell *not asked* from *not scanned* from *could not look*, which is
+the distinction that decides whether a clean-looking result is trustworthy.
+
+**And the answer says what was not asked.** The distinction needs something in the
+response to carry it, so a scan echoes the checks its request disabled:
+`summary.checks_disabled` on a Document-Store scan, and on a namespace validation
+job's record (`result.summary.checks_disabled`), naming them by the same `<check>`
+vocabulary `checks_not_run` uses (`term_reference`, `identity_hash`).
+Reporting-Sync's aggregate mirrors what its stores report in `checks_disabled` —
+and a store that predates the field reports nothing, so an empty list there says
+no store named a disabled check, not that this run scanned everything.
+`healthy` with `checks_disabled: ["term_reference"]` therefore reads: nothing was
+found among what this run looked at, and term references were not among it — which
+is not the same statement a full scan makes with the same verdict. It is a record
+of the request, never a finding: it changes no status and joins no
+`services_*` list, which stay about what could not be checked. A `limit` is
+carried by `truncated` / `services_truncated` instead, since that already says
+where the scan stopped. Template-Store's scan takes no check flag, so it never
+reports a disabled check.
+
+**Readers fold a verdict whatever status it arrives on.** Never discard a
+parseable body because the status was not 200: during a rolling upgrade a store
+may still answer a partial scan at 503, and its findings are exactly what the
+caller wanted. No-verdict means nothing readable came back — no response, a body
+that is not JSON, or a body with no verdict in it (`status` and `summary`) — and
+only then is the service named unavailable. An empty `{}` at 200 is no verdict,
+and never reads as a clean scan.
 
 ---
 

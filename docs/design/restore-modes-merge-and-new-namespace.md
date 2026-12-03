@@ -132,9 +132,10 @@ holds: a template's id is the same in every version, so a reference to it
 names the same template either way. Version numbers are per install, so an
 archive whose history runs to v6 never lines up with a fresh bootstrap's v1;
 a template the target holds with no version number in common is refused,
-naming `align_templates`, which matches templates by value and maps each
-archive version onto the target version whose schema can take its documents
-(`docs/design/merge-template-version-alignment.md`).
+naming `align_templates`, which matches templates by value and decides only
+the archive versions the arriving documents use, each mapped onto the target
+version whose schema can take its documents; the versions none uses are
+history, never judged (`docs/design/merge-template-version-alignment.md`).
 
 **Pass 2 — documents, under `on_clash`.** `skip` (default) keeps the
 target's version of a clashing identity. `overwrite` appends the archive's
@@ -211,12 +212,13 @@ is one more version of the TARGET's template that can take them:
    if they do not, the two templates are different templates and no
    version can join them.
 2. Dry-run the merge with `align_templates` and read `template_alignment`:
-   `unplaceable_count` must be 0. Each archive version maps onto the
-   target version whose schema is identical, else onto the latest active
-   one that can take it. A document is placed whole or not at all, so an
-   archive version still listed as unplaced (an older shape a migrated
-   record's superseded row pins) gets a converge version of its own, built
-   the same way from that version's fields.
+   `unplaceable_count` must be 0. Only the archive versions the arriving
+   documents use are decided, and each maps onto the target version whose
+   schema is identical, else onto the latest active one that can take it. A
+   document is placed whole or not at all, so an archive version still
+   listed as unplaced (an older shape a migrated record's superseded row
+   pins) gets a converge version of its own, built the same way from that
+   version's fields.
 3. Merge for real with `align_templates`.
 4. Deactivate the converge version(s). The merged records stay pinned to
    them (a retired version keeps resolving its documents), and the app's

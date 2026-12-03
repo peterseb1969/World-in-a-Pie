@@ -31,7 +31,7 @@ These must be globally unique because they serve as cross-cutting identifiers. T
 
 ### Tier 2: Namespace-Scoped Uniqueness
 
-The stores' MongoDB indexes are scoped to the namespace; the install-wide uniqueness of the id itself comes from the Registry (Tier 1):
+The stores' MongoDB indexes are scoped to the namespace; the install-wide uniqueness of the id itself comes from the Registry (Tier 1). The document id index is the one exception, below the table:
 
 | Entity | Unique Key | MongoDB Index |
 |--------|-----------|---------------|
@@ -40,10 +40,12 @@ The stores' MongoDB indexes are scoped to the namespace; the install-wide unique
 | Term | `(namespace, term_id)` | `ns_term_id_unique_idx` |
 | Template | `(namespace, template_id, version)` | `ns_template_id_version_unique_idx` |
 | Template | `(namespace, value, version)` | `ns_value_version_unique_idx` |
-| Document | `(namespace, document_id, version)` | `ns_document_id_version_unique_idx` |
+| Document | `(document_id, version)` | `document_id_version_unique_idx` |
 | File | `(namespace, file_id)` | `ns_file_id_unique_idx` |
 
 This means a terminology `COUNTRY` in namespace `wip` and `COUNTRY` in namespace `backup` are **independent entities**. They have different ids (each its own Registry `entry_id`), different data, different lifecycles. The *value* is what is scoped to the namespace.
+
+**Why the document row leads with the id and not the namespace.** What is scoped to a namespace is an entity's *value*; its id belongs to the Registry, so `document_id` is unique install-wide like every other entity id (Tier 1), and the store indexes it that way: one id cannot exist at one version in two namespaces. Reads and deletes resolve a document by its id alone, so an id held twice is not two documents — the caller's namespace stops deciding which row answers, and a hard delete can ask `deletion_mode` of whichever namespace the lookup happened to land in. Normal writes cannot produce that state (the Registry refuses a pinned id it already knows, whatever namespace), but an interrupted ID-preserving restore could: its document rows are written before the Registry entries whose global index does refuse. Restore and merge now refuse a colliding id before writing anything, and `POST /backup/namespaces/{namespace}/validate` reports `duplicate_document_id` for the residue an index cannot express — the same id in two namespaces at *different* versions.
 
 ### Tier 3: Parent-Scoped Uniqueness
 
@@ -53,7 +55,7 @@ Some entities are unique within their parent, not just their namespace:
 |--------|--------------|-----|
 | Term value | Terminology + namespace | `(namespace, terminology_id, value)` |
 | Template version | Template family + namespace | `(namespace, template_id, version)` |
-| Document version | Document family + namespace | `(namespace, document_id, version)` |
+| Document version | Document family, install-wide (the id carries no namespace: Tier 1) | `(document_id, version)` |
 
 A term value like `"Draft"` can appear in both the `DOC_STATUS` and `PRIORITY` terminologies. A template like `PERSON` can have versions 1, 2, 3 — all with the same `template_id` but different field definitions.
 
@@ -420,6 +422,6 @@ When a uniqueness constraint is violated:
 | Duplicate `(namespace, term_id)` | `200` | `already_exists` | "Term ID 'X' already exists" |
 | Duplicate `(namespace, terminology_id, value)` for term | `200` | `already_exists` | "Term value 'X' already exists" |
 | Duplicate `(namespace, template_id, version)` | `200` | `error` | Prevented by service layer |
-| Duplicate `(namespace, document_id, version)` | `200` | `error` | Prevented by service layer |
+| Duplicate `(document_id, version)` — in one namespace or in two | `200` | `error` | Prevented by service layer; the store's install-wide unique index is the backstop, and an ID-preserving restore refuses a colliding id before it writes |
 
 All write endpoints return HTTP 200 with a BulkResponse. Duplicates are reported per-item via the `status` field — check each item's status rather than the HTTP status code. See `docs/api-conventions.md`.

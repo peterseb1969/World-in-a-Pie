@@ -66,6 +66,8 @@ def _make_client(
             "issues": [],
             "services_checked": ["template-store", "document-store"],
             "services_unavailable": [],
+            "services_incomplete": [],
+            "services_truncated": [],
         },
     }
 
@@ -393,3 +395,18 @@ def test_status_integrity_names_unchecked_services_beside_a_finding(status, seve
                      if c.name == "integrity")
     assert integrity.severity == severity
     assert "document-store" in integrity.message
+
+
+@pytest.mark.parametrize("missing", ["services_incomplete", "services_unavailable"])
+def test_status_integrity_an_answer_without_the_unchecked_lists_is_not_ok(missing):
+    """The lists naming what went unchecked are what makes "no orphans" a clean
+    bill. An answer that does not carry one cannot be read as complete, so the
+    check says it does not know rather than reporting ok."""
+    aggregate = _aggregate("healthy", [])
+    del aggregate[missing]
+    client = _make_client(integrity=aggregate)
+    integrity = next(c for c in collect_status(client, include_integrity=True).checks
+                     if c.name == "integrity")
+    assert integrity.severity == "unknown"
+    assert missing in integrity.message
+    assert integrity.details["missing_fields"] == [missing]

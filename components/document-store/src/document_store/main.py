@@ -43,7 +43,7 @@ from wip_auth.mongo import mongo_client_options, mongo_identity, mongo_ping
 from . import __version__
 from .api import api_router
 from .models.backup_job import BackupJob
-from .models.document import Document
+from .models.document import Document, ensure_install_unique_document_id_index
 from .models.file import File
 from .models.restore_provenance import RestoreProvenance
 from .services.def_store_client import configure_def_store_client, get_def_store_client
@@ -142,6 +142,10 @@ async def lifespan(app: FastAPI):
     print("MongoDB connection and Beanie initialization successful.")
 
     # Retries while MongoDB does not answer, as the connection above does.
+    await retry_mongo_step(
+        ensure_install_unique_document_id_index,
+        description="Install-wide document id index",
+    )
     await retry_mongo_step(
         lambda: drop_superseded_document_indexes(client[settings.DATABASE_NAME]),
         description="Drop superseded document indexes",
@@ -735,7 +739,11 @@ async def integrity_check(
         recent_first: Check most recently created documents first (default false)
 
     Returns:
-        IntegrityCheckResult with status, summary, and list of issues
+        IntegrityCheckResult with status, summary, and list of issues. A check
+        these parameters switched off is named in summary.checks_disabled
+        (e.g. ["term_reference"]): it does not change the status — what the
+        caller did not ask for is not an unchecked check — but one answer then
+        says it covered less than a full scan.
     """
     return await check_all_documents(
         status_filter=status,

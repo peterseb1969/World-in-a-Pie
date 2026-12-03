@@ -425,7 +425,7 @@ Other services discover key changes via the Registry's `/api/registry/api-keys/s
 
 API keys carry a `namespaces` field that scopes their access. The rule is:
 
-- **Privileged groups** — `wip-admins` and `wip-services` — are exempt from namespace scoping. A key in either group has access across all namespaces, and is never scoped: it carries no `namespaces` list, not even an empty one. The Registry refuses the combination on create and update (422), in the install's key file (the import refuses the file) and in a system restore (the key is skipped, `scoped_privileged_key`); `wip-deploy` refuses a privileged group on a spec key. A key stored with both before the rule is named in the Registry's startup log and under `scoped_privileged_keys` in its `/health`: drop the group (`PATCH groups`), or revoke it and create it again without the list. A key that needs a namespace scope has no privileged group and gets its access through grants.
+- **Privileged groups** — `wip-admins` and `wip-services` — are exempt from namespace scoping. A key in either group acts for the platform rather than for one namespace, and is never scoped: it carries no `namespaces` list, not even an empty one. The two groups do not reach the same places. `wip-admins` is admin on every namespace at every door, one locked for deletion excepted. `wip-services` is unrestricted at the Registry's own entry and synonym doors, read **and** write — resolving an entry or synonym by id or key and the Registry's search, claiming or retiring a synonym (`POST /synonyms/add`, `/synonyms/remove`, `/synonyms/merge`, which ask write through the same flag), and the entry allocation and mutation routes (`/entries/register`, `/provision`, `/reserve`, `/activate`, `PUT` and `DELETE /entries`, gated by "holds a privileged key" alone, with no namespace consulted) — the doors a service needs to resolve and maintain records belonging to other namespaces while it forwards no user identity of its own, on every namespace not locked for deletion. Grants decide the per-namespace permission: the check each store asks the Registry, and the Registry's own grant doors, give a `wip-services` key no further than its grant rows, which an install gives the group none of on its own. A third set of doors is gated by group at the stores and never by namespace: reporting-sync's raw SQL (`POST /query`, `POST /export/csv`) runs a privileged key on the reader pool, which reads every namespace's tables, and reporting-sync's operator routes, `GET /health/integrity` on document-store and template-store, and namespace storage-object deletion name the group precisely because a service key holds no grants to gate them with. So a service needs a grant for another namespace's documents, terminologies and templates, while the Registry's entry and synonym traffic and the stores' raw-SQL and operator doors run on the group. The Registry refuses a `namespaces` list on either group on create and update (422), in the install's key file (the import refuses the file) and in a system restore (the key is skipped, `scoped_privileged_key`); `wip-deploy` refuses a privileged group on a spec key. A key stored with both before the rule is named in the Registry's startup log and under `scoped_privileged_keys` in its `/health`: drop the group (`PATCH groups`), or revoke it and create it again without the list. A key that needs a namespace scope has no privileged group and gets its access through grants.
 - **Every other key** must declare `namespaces` explicitly. Non-privileged keys without a namespace scope receive 403 on every request.
 - **Single-namespace keys** get a convenience: omit the `namespace` query parameter and the server derives it from the key's scope. A key scoped to one namespace plus `wip` counts as single-namespace while its permission on `wip` is read (the Registry's answer, API grants included), which is what every app key the deployer derives holds; a key that may write or administer `wip` derives nothing. Multi-namespace keys must always pass `namespace` explicitly.
 
@@ -600,8 +600,9 @@ Playwright) a browser login. The suite's logins stay separate from real
 users', the user can be removed without touching anyone else, and the suite
 reads its password from the secret file. A write made with the user's own
 OIDC token records its email as `created_by`. A write an app proxies with
-its own API key records `apikey:<key-name>` instead, unless the proxy
-forwards the user's identity and the receiving service trusts proxy headers.
+its own API key records `apikey:<key-name>` instead: `@wip/proxy` sends the
+app's key and nothing that names a person, and its `forwardIdentity` option — which used
+to copy client-sent identity headers — was removed in 0.9.0.
 
 ---
 
@@ -847,8 +848,10 @@ in §5.5.
   reservations of those namespaces, the keys whose namespaces all lie in them,
   and the named attachments, and the file declares that scope. Attachments
   have no namespace, so name the ones to carry. A key in a stack-wide group
-  (`wip-admins`, `wip-services`) reaches every namespace, so it is never in a
-  scope, whatever its namespace list. The backup lists the keys the
+  (`wip-admins`, `wip-services`) is never in a scope, whatever its namespace
+  list: the group is platform standing, not a namespace grant, so a scoped
+  backup must not carry such a key and a scoped mirror must not remove one.
+  The backup lists the keys the
   scope touches but cannot carry (a namespace outside it, none, or a
   stack-wide group); the file
   still carries their grants inside the scope, and the restore warns about
@@ -1070,8 +1073,8 @@ The auth-gateway terminates OIDC, validates the JWT, and forwards the request to
 - **Manifest:** `routes[].auth_required: true` on every protected route.
 - **App env:** `WIP_API_KEY` (or `WIP_API_KEY_FILE`) for outbound API calls. No OIDC client config, no session secret, no cookie config.
 - **In WIP today:** react-console.
-- **When to pick:** you need per-user authorization but don't need to customize claims handling, session lifetime, profile pages, or the OIDC flow itself.
-- **What you give up:** no control over the auth flow. The gateway's verification logic is what it is.
+- **When to pick:** you want the platform to decide who may open the app, and to be handed the verified user and their groups, without customizing claims handling, session lifetime, profile pages, or the OIDC flow itself. Note what the shape does **not** buy you: the gateway gates the door, it does not authorize the user inside it. Your app calls WIP with its own key, which is `admin` on your namespaces (or, for an app declaring `privileged_key: true`, the install's master key, which is unrestricted), so any user you admit can do whatever that key may do until your own code says otherwise — decide your viewer/editor split in your route handlers, on `X-WIP-Groups`. See `wip-deployable-app-contract.md`, "You are the authorization layer for your own users".
+- **What you give up:** no control over the auth flow. The gateway's verification logic is what it is, and the groups it hands you are the ones the user had when they logged in (up to `SESSION_MAX_AGE`, 24 h by default), not a live read from Dex.
 
 #### Shape B — App-side OIDC (sharing Dex as IdP)
 
@@ -1091,7 +1094,7 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 - **App env:** `WIP_API_KEY` or `WIP_API_KEY_FILE`. Nothing else auth-related.
 - **In WIP today:** WIP-KB's askBar NL-query endpoint (talks to the platform via a privileged API key, independent of the session-based user auth on its UI routes); admin scripts; batch importers.
 - **When to pick:** your app doesn't have a per-user model. Admin tools, batch processors, system services.
-- **What you give up:** audit trail attribution to a user. Every action looks like the service did it. If "who initiated this" matters later, you'll regret it.
+- **What you give up:** a user in the record. Every action looks like the service did it. Shape A does not change this: a request through an app reaches WIP under the app's key either way, so `created_by` reads `apikey:app-<name>` (`apikey:legacy` for an app on the install's privileged key); if "who initiated this" matters, store the user in a field of your own template.
 
 #### Decision matrix
 
@@ -1100,8 +1103,15 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 | Does your app need user identity? | yes | yes | no |
 | Custom claims / session lifetime / login UX? | no | yes | n/a |
 | Integration with non-WIP IdPs (Google, Okta, etc.)? | no | yes | n/a |
-| Per-user authorization on routes? | yes | yes | no |
-| Will every request look like "the service did it"? | no | no | yes |
+| Can your own route handlers gate on the user's groups? | yes | yes | no |
+| Will every request look like "the service did it"? | yes | yes | yes |
+
+The last row is the same in every column, and that is the point: a request reaches WIP under your
+app's key whatever the shape, so `created_by` reads `apikey:app-<name>` — the master key's name,
+`apikey:legacy`, for an app on a privileged key — and not the person. And the groups row is a
+capability, not a permission the platform enforces — the gateway decides who may open the app, while
+what a user may do inside it is your route handlers' decision. See §6.2 Shape A, and
+`wip-deployable-app-contract.md`, "You are the authorization layer for your own users".
 
 #### Failure modes for picking wrong
 
@@ -1109,7 +1119,7 @@ The app authenticates as a service, not a user. Requests carry `X-API-Key` (or u
 |---|---|---|
 | Shape B when A would have worked | You wired up sessions, cookies, OIDC client, `trust proxy`, the §6.3 gotchas — all for what `X-WIP-User` would have given you for free | Medium: rip out scaffold, switch manifest to `auth_required: true`, replace session middleware with header reads |
 | Shape A when you actually need custom claims | You hit a wall when needing to extend the gateway's verification, or wanting non-standard session lifetimes | High: switch to B mid-life; everything Shape A skipped you now have to implement |
-| Shape C when you need user identity | Audit logs say "service did it"; can't attribute actions; security review later asks "who" and you can't answer | High: add a session/identity layer onto an app that wasn't designed for one |
+| Shape C when you need user identity | Your server never learns who is asking: no `X-WIP-User` to gate on, to store, or to answer with later. (The audit record naming "the service" is not this gap — it reads `apikey:app-<name>` under every shape; Shape C's gap is that your own code cannot tell either.) Security review asks "who" and you can't answer | High: add a session/identity layer onto an app that wasn't designed for one |
 
 #### Combining shapes for different endpoints
 

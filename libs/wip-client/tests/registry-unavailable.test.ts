@@ -38,7 +38,7 @@ describe('Registry outage and ambiguity answers', () => {
   it('a 503 outage is a WipServerError carrying the error code', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify(OUTAGE), { status: 503 }))
     const transport = new FetchTransport({ baseUrl: 'http://wip', retry: { maxRetries: 0 } })
-    const err = await transport.request('GET', '/x').catch((e) => e)
+    const err = (await transport.request('GET', '/x').catch((e: unknown) => e)) as WipServerError
     expect(err).toBeInstanceOf(WipServerError)
     expect(err.statusCode).toBe(503)
     expect(err.message).toBe(OUTAGE.detail)
@@ -59,7 +59,7 @@ describe('Registry outage and ambiguity answers', () => {
   it('a 409 ambiguity is a WipConflictError that keeps its candidates', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify(AMBIGUOUS), { status: 409 }))
     const transport = new FetchTransport({ baseUrl: 'http://wip', retry: { maxRetries: 0 } })
-    const err = await transport.request('GET', '/x').catch((e) => e)
+    const err = (await transport.request('GET', '/x').catch((e: unknown) => e)) as WipConflictError
     expect(err).toBeInstanceOf(WipConflictError)
     expect(err.message).toBe(AMBIGUOUS.detail.message)
     expect((err.detail as typeof AMBIGUOUS).detail.candidates).toHaveLength(2)

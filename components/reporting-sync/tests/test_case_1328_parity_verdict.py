@@ -173,11 +173,6 @@ class TestUnverified:
         assert verdict == UNVERIFIED
         assert reasons[0].issue == "nothing_checked"
 
-    def test_a_namespace_still_syncing_is_unverified_although_it_looks_clean(self):
-        verdict, reasons = _verdict(_result(), sync_running=True)
-        assert verdict == UNVERIFIED
-        assert reasons[0].issue == "sync_running"
-
     def test_a_clean_count_check_is_verified_while_a_sync_is_still_running(self):
         # A merge into a namespace already at parity triggers the batch sync,
         # which registers its jobs at once: the tables already match, so the

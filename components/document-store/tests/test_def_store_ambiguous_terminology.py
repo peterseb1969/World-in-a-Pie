@@ -29,8 +29,12 @@ MESSAGE = (
 
 
 def _ambiguous(request: httpx.Request) -> httpx.Response:
+    # The structured candidates, which is what def-store's 409 carries: an
+    # answer with no list to check is a miss, not a visible ambiguity.
     return httpx.Response(409, json={"detail": {
         "error": "ambiguous", "error_code": "ambiguous_reference", "message": MESSAGE,
+        "candidates": [{"entry_id": "T1", "namespace": "appns"},
+                      {"entry_id": "T2", "namespace": "appns"}],
     }})
 
 

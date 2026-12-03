@@ -51,8 +51,12 @@ async def validate_document(
     # skip enforcement entirely.
     await check_namespace_permission(identity, request.namespace, "read")
 
+    # readable: a template the caller may not reference (the inbound gate's
+    # rule) answers as one that names nothing, not as a template_not_found
+    # validation that confirms it exists.
     request.template_id = await resolve_or_404(
-        request.template_id, "template", request.namespace, param_name="template_id"
+        request.template_id, "template", request.namespace, param_name="template_id",
+        readable=True,
     )
 
     service = get_document_service()
@@ -94,8 +98,12 @@ async def validate_documents_bulk(
     # required, and a falsy-check gate lets an empty string skip enforcement.
     await check_namespace_permission(identity, request.namespace, "read")
 
+    # readable: a template the caller may not reference (the inbound gate's
+    # rule) answers as one that names nothing, not as a template_not_found
+    # validation that confirms it exists.
     request.template_id = await resolve_or_404(
-        request.template_id, "template", request.namespace, param_name="template_id"
+        request.template_id, "template", request.namespace, param_name="template_id",
+        readable=True,
     )
 
     service = get_document_service()
@@ -154,7 +162,7 @@ async def validate_candidate(
     if request.sample_template_id:
         sample_id = await resolve_or_404(
             request.sample_template_id, "template", request.namespace,
-            param_name="sample_template_id",
+            param_name="sample_template_id", readable=True,
         )
 
     service = get_document_service()

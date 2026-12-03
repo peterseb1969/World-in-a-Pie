@@ -148,9 +148,9 @@ async def lifespan(app: FastAPI):
         )
         if result.status == "healthy":
             logger.info(f"Integrity check: OK ({checked})")
-        elif result.status == "unknown":
+        elif result.status == "incomplete":
             logger.warning(
-                f"Integrity check: UNKNOWN ({checked}; {result.summary.checks_skipped} "
+                f"Integrity check: INCOMPLETE ({checked}; {result.summary.checks_skipped} "
                 "reference(s) could not be checked, Def-Store did not answer)"
             )
         else:
@@ -470,12 +470,11 @@ async def integrity_check(
         limit: Maximum number of templates to check (default 1000)
 
     Returns:
-        IntegrityCheckResult with status, summary, and list of issues. When a
-        reference could not be checked (Def-Store did not answer) the answer
-        is 503 with the same body, its checks_skipped listing them: a scan
-        that could not look is not a healthy one.
+        IntegrityCheckResult with status, summary, and list of issues. The
+        verdict always travels at 200: a reference that could not be checked
+        (Def-Store did not answer) is named in checks_skipped and makes the
+        status incomplete, because the scan answered — what it could not say
+        is in the body, not in the status code. A 503 here would mean "no
+        verdict, retry", which is the opposite of what a partial scan is.
     """
-    result = await check_all_templates(status_filter=status, limit=limit)
-    if result.checks_skipped:
-        return JSONResponse(status_code=503, content=result.model_dump(mode="json"))
-    return result
+    return await check_all_templates(status_filter=status, limit=limit)

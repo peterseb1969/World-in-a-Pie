@@ -1647,9 +1647,9 @@ class TemplateService:
         return old.model_dump(exclude=exclude) == new.model_dump(exclude=exclude)
 
     @staticmethod
-    async def _one_sync_strategy(template: Template) -> None:
+    async def _one_sync_strategy(template: Template) -> int:
         """Give every version of the template the sync_strategy ``template``
-        (just written) has.
+        (just written) has; return how many of the other versions that took.
 
         The strategy is one value per template, not per version: reporting-
         sync keeps one live row per document across the version tables, and
@@ -1662,15 +1662,83 @@ class TemplateService:
         default = ReportingConfig().sync_strategy
         others = {"template_id": template.template_id, "version": {"$ne": template.version}}
         collection = Template.get_motor_collection()
-        await collection.update_many(
+        # A sibling whose strategy changed must move its change stamp with it:
+        # consumers cache a template version until the namespace stamp
+        # (count:max(updated_at)) moves, and would go on syncing that version
+        # with the strategy they read before the repair.
+        stamp = {"updated_at": datetime.now(UTC)}
+        aligned = await collection.update_many(
             {**others, "reporting": {"$ne": None}, "reporting.sync_strategy": {"$ne": strategy}},
-            {"$set": {"reporting.sync_strategy": strategy}},
+            {"$set": {"reporting.sync_strategy": strategy, **stamp}},
         )
+        changed = aligned.modified_count
         if strategy != default:
-            await collection.update_many(
+            given = await collection.update_many(
                 {**others, "reporting": None},
-                {"$set": {"reporting": ReportingConfig(sync_strategy=strategy).model_dump()}},
+                {
+                    "$set": {
+                        "reporting": ReportingConfig(sync_strategy=strategy).model_dump(),
+                        **stamp,
+                    }
+                },
             )
+            changed += given.modified_count
+        return changed
+
+    @staticmethod
+    async def _propagate_sync_strategy(
+        template: Template, *, announce_aligned: bool = False,
+    ) -> list[str]:
+        """``_one_sync_strategy`` as a best-effort step, returning what the
+        caller of the write must know.
+
+        The spread runs after the write that set the strategy has landed, so a
+        failure here cannot unsay that write: the answer stays the write's own —
+        changed, with its event published unless the template is a draft — and
+        carries this warning instead of failing. The versions can then disagree
+        until a write sets the strategy again, which is what the warning names;
+        the spread is idempotent, so any write naming the strategy closes the
+        gap.
+
+        ``announce_aligned`` is for a caller that changed nothing of its own —
+        a repeat of the config the template already holds. The siblings the
+        spread aligned are then the only thing that happened, so they are
+        reported like any other write: named in the answer, and published as one
+        TEMPLATE_UPDATED, since the consumers that hold a template until a
+        template event clears it would otherwise keep the strategy this repair
+        just replaced.
+
+        Every spread path above publishes for an active template only: a draft
+        announces nothing, as create and the version path also hold, and
+        activation is the event that brings it into service.
+        """
+        strategy = (template.reporting or ReportingConfig()).sync_strategy
+        try:
+            aligned = await TemplateService._one_sync_strategy(template)
+        except Exception as exc:  # the write above landed; this spread did not
+            logger.exception(
+                "sync_strategy propagation failed for %s v%s",
+                template.template_id,
+                template.version,
+            )
+            return [
+                f"sync_strategy {strategy!r} is set on version {template.version} of "
+                f"'{template.value}' but may not have reached all of its other versions "
+                f"({type(exc).__name__}: {exc}): some may still disagree. A later write "
+                "that sets the strategy propagates it again."
+            ]
+        if not aligned or not announce_aligned:
+            return []
+        if template.status != "draft":
+            await publish_template_event(
+                EventType.TEMPLATE_UPDATED,
+                TemplateService._template_to_event_payload(template),
+                changed_by=get_identity_string(),
+            )
+        return [
+            f"sync_strategy {strategy!r} was applied to {aligned} other version(s) "
+            f"of '{template.value}'; the versions of a template carry one strategy."
+        ]
 
     @staticmethod
     async def _parent_change(
@@ -1920,6 +1988,14 @@ class TemplateService:
 
         # Check if anything has actually changed
         if not await TemplateService._template_has_changed(original, request):
+            # A request that names the strategy still gets it enforced for the
+            # whole template: the spread is idempotent, and this is the repair
+            # for versions an earlier failed spread left disagreeing. The answer
+            # says what it aligned, since the request itself changed nothing.
+            warnings = (
+                await TemplateService._propagate_sync_strategy(original, announce_aligned=True)
+                if request.reporting is not None else []
+            )
             # No changes - return current template info
             return TemplateUpdateResponse(
                 template_id=original.template_id,
@@ -1927,7 +2003,8 @@ class TemplateService:
                 version=original.version,
                 is_new_version=False,
                 changed=False,
-                previous_version=None
+                previous_version=None,
+                warnings=warnings,
             )
 
         # Reporting config is operational metadata, not document schema.
@@ -1945,12 +2022,15 @@ class TemplateService:
             original.updated_at = datetime.now(UTC)
             original.updated_by = actor
             await original.save()
-            await TemplateService._one_sync_strategy(original)
-            await publish_template_event(
-                EventType.TEMPLATE_UPDATED,
-                TemplateService._template_to_event_payload(original),
-                changed_by=actor,
-            )
+            warnings = await TemplateService._propagate_sync_strategy(original)
+            # A draft announces nothing, as the new-version path and the repair
+            # hold: activation is what announces a draft.
+            if original.status != "draft":
+                await publish_template_event(
+                    EventType.TEMPLATE_UPDATED,
+                    TemplateService._template_to_event_payload(original),
+                    changed_by=actor,
+                )
             # Changed in place: no version, but not "unchanged" either.
             return TemplateUpdateResponse(
                 template_id=original.template_id,
@@ -1959,6 +2039,7 @@ class TemplateService:
                 is_new_version=False,
                 changed=True,
                 previous_version=None,
+                warnings=warnings,
             )
 
         # The template's name IS its identity — a rename is a fork (a new
@@ -2174,7 +2255,7 @@ class TemplateService:
             original.template_id, change=revives, retired=False, actor=actor,
         ) as lifecycle_warnings:
             await new_template.insert()
-        await TemplateService._one_sync_strategy(new_template)
+        strategy_warnings = await TemplateService._propagate_sync_strategy(new_template)
 
         # Publish template updated event — skip for drafts, as create does
         if new_template.status != "draft":
@@ -2191,7 +2272,7 @@ class TemplateService:
             is_new_version=True,
             changed=True,
             previous_version=original.version,
-            warnings=lifecycle_warnings,
+            warnings=[*lifecycle_warnings, *strategy_warnings],
         )
 
     @staticmethod
@@ -2358,7 +2439,9 @@ class TemplateService:
 
         if template.status == "active":
             # Idempotent: already active, served like every other response.
-            return TemplateService._to_template_response(template)
+            return TemplateReactivateResponse(
+                **TemplateService._to_template_response(template).model_dump(),
+            )
 
         errors, _warnings = await TemplateService._validate_activation_set(
             [template], template.namespace
@@ -2870,7 +2953,9 @@ class TemplateService:
 
         Behavior per non-draft item:
         - no existing (namespace, value) → standard create (status='created')
-        - identical existing schema → status='unchanged' (id/version of existing)
+        - identical existing schema → status='unchanged' (id/version of existing;
+          a re-post that names reporting.sync_strategy still spreads it to the
+          template's other versions and says so in warnings)
         - any schema difference → version N+1 via the update path
           (status='updated', is_new_version=True, details=<diff> — the loud
           report; never blocking)
@@ -2888,11 +2973,25 @@ class TemplateService:
         their own value-space; a draft onto an existing value errors).
         Used by POST /templates.
 
-        Returns one BulkResultItem per input item, in input order.
+        Returns one BulkResultItem per input item, in input order. A Registry
+        that stops answering part-way is that item's error and every later
+        item's (`registry_error`, `details.rule: registry_unavailable`) inside
+        the 200: the items before it are already committed, and a whole-request
+        503 would promise the opposite and send the caller into a retry that
+        re-applies writes it already made.
         """
         results: list[BulkResultItem] = []
+        registry_down: RegistryUnavailableError | None = None
 
         for i, item in enumerate(items):
+            if registry_down is not None:
+                results.append(BulkResultItem(
+                    index=i,
+                    status="error",
+                    value=item.value,
+                    **error_fields(registry_down),
+                ))
+                continue
             try:
                 if item.status == "draft":
                     # Drafts: direct create (raises ValueError on an existing
@@ -3057,6 +3156,16 @@ class TemplateService:
                 if verdict == "identical" and not await TemplateService._template_has_changed(
                     existing, cosmetic_probe
                 ):
+                    # The idempotent re-post still enforces the one-value rule:
+                    # a seed run that names the strategy is the repair for the
+                    # versions an earlier failed spread left disagreeing, and the
+                    # item says what it aligned.
+                    warnings = (
+                        await TemplateService._propagate_sync_strategy(
+                            existing, announce_aligned=True,
+                        )
+                        if item.reporting is not None else []
+                    )
                     results.append(BulkResultItem(
                         index=i,
                         status="unchanged",
@@ -3064,6 +3173,7 @@ class TemplateService:
                         value=existing.value,
                         version=existing.version,
                         details=diff,
+                        warnings=warnings,
                     ))
                     continue
 
@@ -3123,6 +3233,7 @@ class TemplateService:
                         version=existing.version,
                         is_new_version=False if changed else None,
                         details=diff,
+                        warnings=update_resp.warnings if update_resp else [],
                     ))
             except ValueError as e:
                 results.append(BulkResultItem(
@@ -3142,8 +3253,17 @@ class TemplateService:
                     error=f"Registry error: {e!s}",
                     error_code="registry_error",
                 ))
-            except RegistryUnavailableError:
-                raise  # a whole-request 503, not a per-item fault
+            except RegistryUnavailableError as e:
+                # Latched for the rest of the batch: the outage is one answer,
+                # asked of the Registry once, and every item after it is refused
+                # with it rather than paid another timeout.
+                registry_down = e
+                results.append(BulkResultItem(
+                    index=i,
+                    status="error",
+                    value=item.value,
+                    **error_fields(e),
+                ))
             except Exception as e:
                 # An unexpected fault is this item's error (internal_error),
                 # not a 500 that loses every other item's result.
@@ -3584,12 +3704,14 @@ class TemplateService:
                 # Def-Store answered the service key, which sees every
                 # namespace: candidates the inbound gate refuses are not the
                 # writer's to see, and none left reads as a terminology that
-                # does not exist.
+                # does not exist. Nothing listed is judged the same way — with
+                # no candidates to check, def-store's own message, written for
+                # the service key, cannot be shown to the writer.
                 visible = [
                     c for c in e.candidates
                     if not await gate.refuses(c.get("namespace"), c.get("entry_id"))
                 ]
-                if e.candidates and not visible:
+                if not visible:
                     _error(field, "invalid_reference", f"Terminology '{ref}' not found or inactive")
                 elif len(visible) == len(e.candidates):
                     _error(field, "ambiguous_reference", str(e))
@@ -4406,7 +4528,10 @@ class TemplateService:
         re-checked, so a template stays updatable after its writer loses read
         on a namespace it already references.
 
-        Raises TemplateError on a violation.
+        Raises TemplateError on a violation. A Registry that could not be asked
+        raises RegistryUnavailableError instead: isolation unknown is a refusal
+        too, but the platform's outage error is what lets the write report it as
+        the outage it is and latch it for the rest of its batch.
         """
         carried = (
             TemplateService._stored_reference_ids(previous) if previous is not None else set()
@@ -4427,9 +4552,9 @@ class TemplateService:
                 if ids else {}
             )
         except (RegistryError, httpx.HTTPError) as e:
-            raise TemplateError(
+            raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",
-                "registry_error", rule="unreachable",
+                "reference namespace lookup",
             ) from e
         ns_map = TemplateService._placed_or_refuse(ids, {**ns_map, **(known_namespaces or {})})
         if extends_namespace is None and extends_template_id:
@@ -4444,10 +4569,9 @@ class TemplateService:
             )
         except ReferenceValidationError as e:
             raise TemplateError(f"Cross-namespace reference violation: {e.violations}", "cross_namespace_reference") from e
-        except RegistryUnavailableError as e:
-            # Isolation cannot be checked, so the write is refused rather
-            # than let through unchecked.
-            raise TemplateError(str(e), "registry_error", rule="unreachable") from e
+        # A RegistryUnavailableError from the check propagates: the write is
+        # refused because isolation could not be read, and it is named as the
+        # dependency outage rather than as a fault of this definition.
 
     @staticmethod
     async def _validate_pinned_versions(

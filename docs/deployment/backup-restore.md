@@ -231,8 +231,10 @@ Compatible means, per definition:
 
 - **Template** — the target has one with the same value and version and
   identical content, or has none with that value. With `align_templates`
-  (below), templates are matched by value instead, and each archive version
-  maps onto the target version whose schema can take its documents.
+  (below), templates are matched by value instead: only the archive versions
+  the arriving documents use are decided, each mapping onto the target
+  version whose schema can take its documents, and the versions no arriving
+  document uses are history, never judged.
 - **Terminology** — the target has none with that value, or has one whose
   terms reconcile.
 - **Terms** — extra terms on the archive side can be added; extra terms on the

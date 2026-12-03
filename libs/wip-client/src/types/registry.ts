@@ -29,6 +29,9 @@ export interface Namespace {
   activated_orphan_grants?: string[]
   /** Set by a create only: e.g. an archived namespace_id that could not be adopted. */
   warnings?: string[]
+  /** Free text the caller sent with the write that last set `created_by` or
+   * `updated_by`. */
+  actor_note?: string | null
 }
 
 export interface NamespaceStats {
@@ -76,6 +79,9 @@ export interface UpdateNamespaceRequest {
    * `deletion_mode: 'full'`. Safety guard — see CASE-291 / CASE-429.
    */
   confirm_enable_deletion?: boolean
+  /** Platform admins only, and honoured only when the call creates the
+   * namespace: the id an ID-preserving restore or import re-creates it under. */
+  namespace_id?: string
 }
 
 export interface RegistryEntry {
@@ -105,6 +111,13 @@ export interface RegistrySynonym {
   source_info: RegistrySourceInfo | null
   created_at: string
   created_by: string | null
+  /** `inactive` on a retired entity: the synonym stays recorded but neither
+   * resolves nor blocks another entity from taking the key. Absent on legacy
+   * synonyms, which read as active. */
+  status?: 'active' | 'inactive'
+  /** Set by a merge on the keys it moved to the surviving entry: the id of the
+   * merged-away entry they came from. */
+  merged_from?: string | null
 }
 
 export interface RegistryEntryFull {
@@ -169,9 +182,10 @@ export interface MergeResult extends RegistryItemResult {
   deprecated_id?: string | null
 }
 
-/** `deactivated` or `deleted`. */
+/** `deactivated` or `deleted`. `registry_id` is the entry's id; the field was
+ * typed `entry_id` before, which the Registry never sent. */
 export interface DeactivateEntryResult extends RegistryItemResult {
-  entry_id?: string | null
+  registry_id?: string | null
 }
 
 /**
@@ -228,6 +242,8 @@ export interface RegistryLookupResponse {
   candidates?: RegistryLookupCandidate[]
   error: string | null
   error_code?: string | null
+  /** Structured details of an error, e.g. the rule that failed (`details.rule`). */
+  details?: Record<string, unknown> | null
 }
 
 /** One entry a value resolves to, with the key that carried it. */
@@ -372,6 +388,8 @@ export interface GrantActivateResult {
   error?: string | null
   /** For an error item: MANAGED_BY_DEPLOYER. */
   error_code?: string | null
+  id?: string | null
+  details?: Record<string, unknown> | null
 }
 
 export interface GrantActivateBulkResponse {
@@ -413,6 +431,8 @@ export interface GrantBulkResult {
   error: string | null
   /** Machine-readable reason for an error item, e.g. MANAGED_BY_DEPLOYER. */
   error_code?: string | null
+  id?: string | null
+  details?: Record<string, unknown> | null
 }
 
 export interface GrantBulkResponse {
@@ -430,6 +450,8 @@ export interface GrantRevokeResult {
   error?: string | null
   /** For an error item: e.g. MANAGED_BY_DEPLOYER. */
   error_code?: string | null
+  id?: string | null
+  details?: Record<string, unknown> | null
 }
 
 export interface GrantRevokeBulkResponse {
@@ -694,6 +716,7 @@ export interface AttachmentBulkResult {
   error?: string | null
   error_code?: string | null
   details?: { rule?: string } | null
+  id?: string | null
 }
 
 export interface AttachmentBulkResponse {

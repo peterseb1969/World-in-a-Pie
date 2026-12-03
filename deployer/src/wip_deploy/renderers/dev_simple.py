@@ -237,6 +237,12 @@ def _materialize_dev_build_context(
 
     if name in _AUTH_SERVICES:
         _copy_tree_into(repo_root / "libs" / "wip-auth", tree, f"{prefix}/wip-auth")
+        # The FastAPI/pydantic pins the service Dockerfiles install under
+        # (COPY constraints-api.txt); it lives at the repo root, outside the
+        # component directory copied above.
+        constraints = repo_root / "constraints-api.txt"
+        if constraints.is_file():
+            tree.add(f"{prefix}/constraints-api.txt", constraints.read_text())
     if name in _ARCHIVE_SERVICES:
         _copy_tree_into(repo_root / "libs" / "wip-archive", tree, f"{prefix}/wip-archive")
 
@@ -552,7 +558,8 @@ def _render_dev_compose_yaml(
     if volumes:
         top["volumes"] = volumes
 
-    return yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    rendered: str = yaml.safe_dump(top, sort_keys=False, default_flow_style=False)
+    return rendered
 
 
 def _stamp_config_hash(block: dict[str, Any], workload_hash: str | None) -> None:

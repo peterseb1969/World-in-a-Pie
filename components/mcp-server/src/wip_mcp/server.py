@@ -135,13 +135,16 @@ item updates or deletes, a term relation's source or target) names it by a
 key several entities carry is answered error_code ambiguous_reference, and
 the request still answers 200. details.candidates lists the bearers (at most
 10); details.total and details.truncated say when there are more. Address it
-by canonical ID or a qualified value. The identifier is resolved in the
-item's namespace: with none known (no namespace given, a key not scoped to
-one) it is passed through as sent and a value reads as not_found. A term
-name inside a document's data follows the term rule instead (wip://data-model):
-on an identity field an ambiguous name fails the item as validation_failed
-with code ambiguous_term in details.errors, on any other field it resolves to
-the first bearer with a warning.
+by canonical ID or a qualified value. Those candidates are only the bearers
+your key can read: a value whose every bearer sits in a namespace you cannot
+read is not ambiguous to you — it is passed through unresolved and the door
+answers it as naming nothing, like a value no entity bears. The identifier is
+resolved in the item's namespace: with none known (no namespace given, a key
+not scoped to one) it is passed through as sent and a value reads as not_found.
+A term name inside a document's data follows the term rule instead
+(wip://data-model): on an identity field an ambiguous name fails the item as
+validation_failed with code ambiguous_term in details.errors, on any other field
+it resolves to the first bearer with a warning.
 
 ## Timeouts: a Timed-Out Write May Still Land
 A tool that times out reports "timed out waiting for WIP": the client stopped
@@ -409,6 +412,20 @@ on templates): a closed namespace does not confirm its entities to a writer
 who cannot read it. "Not found" on a cross-namespace reference may therefore
 mean "no read" — give the key read on the target, or open the target's
 inbound_references.
+
+**A hidden entity reads as unknown, by what the door shows.** Wherever an
+identifier names an entity the caller may not see, the answer is exactly what
+an identifier naming nothing gets. Which entities count depends on the door:
+- a door that fetches an entity by its id (a template, term, terminology or
+  document read) shows its contents, so it needs read on the entity's
+  namespace;
+- a door where the identifier only selects or references (a filter such as
+  template_id, extends or term_id, a traversal start, validation, import,
+  migrate, a file's allowed_templates) follows the inbound gate: the entity is
+  visible when the caller can read its namespace or that namespace accepts
+  references from every writer ("wip", or inbound_references open).
+So a key that cannot read "wip" still filters its own documents by
+"wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
 
 **Being permitted is not the same as being addressable.** The two gates
 decide WHETHER a namespace may be referenced; the identifier decides WHICH
@@ -5333,12 +5350,12 @@ async def start_restore(
         align_templates: Merge only — for an archive from another install,
             whose template version numbers do not line up with the target's
             (a fresh bootstrap holds v1 while the archive's history runs to
-            v6). Templates match by value; each archive version maps onto
+            v6). Templates match by value. Only versions the arriving
+            documents use are decided (with the versions those name); the
+            rest are history, never judged. Each decided version maps onto
             the target version whose schema can take its documents (same
             schema, or only added optional fields and removed fields the
             documents leave empty), and documents are re-pinned to it.
-            Only versions the arriving documents use are decided (with the
-            versions those name); the rest are history, never judged.
             Documents no target version can take are listed on the job
             (result template_alignment.unplaceable_documents) and not
             merged. Each version's outcome (mapped, unplaced, held, history,
@@ -5414,15 +5431,15 @@ async def validate_namespace(
 ) -> str:
     """Check that a namespace's data is internally consistent. Returns a job.
 
-    Verifies three things across every document in the namespace: that every
+    Verifies four things across every document in the namespace: that every
     reference resolves — template, term, document, file — that every
-    document's stored identity hash still matches its own data, and that each
+    document's stored identity hash still matches its own data, that each
     document's current version has a value for every field its pinned template
     version declares mandatory (nested objects and array items against their
-    own pinned versions). A document is
-    validated only when written, so one placed on a version it does not
-    satisfy is otherwise found only when its next PATCH is refused. A pin to a
-    template version that was retired later is a finding only on a document's
+    own pinned versions), and that no `document_id` is held by two namespaces. A
+    document is validated only when written, so one placed on a version it does
+    not satisfy is otherwise found only when its next PATCH is refused. A pin to
+    a template version that was retired later is a finding only on a document's
     current version: a superseded version keeps its pin as expected history, so
     an evolved namespace validates clean.
 
@@ -5442,7 +5459,10 @@ async def validate_namespace(
     it completes, and `result.status` is healthy, warning, error or
     incomplete (a check could not run because a store did not answer), with
     `result.issues` carrying a capped sample and `result.issues_truncated`
-    saying how many more there were.
+    saying how many more there were. A check these parameters switched off is
+    neither a finding nor an unchecked one: `result.summary.checks_disabled`
+    names it, so a `healthy` with a check listed there covers less than the
+    same verdict with an empty list.
 
     The identity check is the one nothing else performs. A document's identity
     hash decides whether a write becomes a new version or a new document, it

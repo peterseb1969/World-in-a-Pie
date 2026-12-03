@@ -19,6 +19,22 @@ A best-effort step whose service could not be REACHED (connection refused,
 timeout, 5xx) is different from one that was refused: the service may simply
 be starting. Such a step stays "pending" with its error noted, the journal
 stays "in_progress", and a background recovery loop retries it until it runs.
+
+Ownership is the same question in three places — may this step delete under the
+name, may this run give the name back, is this journal the one to resume — and
+one rule answers it: a journal owns the namespace lock it took, by name. Taking
+the lock stamps the journal's id on the namespace record (_lock_is_this_deletion
+reads it back), so a namespace created again under the prefix — including by an
+ID-preserving restore, which reproduces the namespace id — is never mistaken for
+the deletion's own. A run unlocks only the lock its journal holds, and only
+while it still holds the journal's claim. Recovery is armed at startup, again
+after any run that leaves a journal open, and again when a step defers; a key
+batch nothing references is reclaimed by the startup sweep.
+
+"completed_with_warnings" is terminal and holds the prefix no longer, yet
+resume-delete still takes it: deletes are idempotent, and a degraded file or
+reporting step has no other remedy — its keys are authorised only against the
+running deletion, so a batch dropped at close could never be re-run.
 """
 
 import asyncio
@@ -70,31 +86,71 @@ _RESUMABLE = ("in_progress", "failed", "completed_with_warnings")
 _HOLDS_PREFIX = OPEN_STATUSES
 
 
+def _lock_is_this_deletion(ns: Namespace | None, journal: DeletionJournal) -> bool:
+    """Whether the namespace record ``ns`` is the lock this journal's deletion
+    took.
+
+    A deletion stamps its journal id on the namespace in the same write that
+    locks it, so the record names the deletion that owns it. A locked record
+    stamped by another journal belongs to that deletion: this run may neither
+    delete under the name nor give the lock back. A record locked before locks
+    were stamped carries no stamp, and the namespace id is the only evidence
+    there is — an ID-preserving restore reproduces that id, which is what the
+    stamp replaces wherever one exists.
+    """
+    if ns is None or ns.status != "locked":
+        return False
+    if ns.deletion_journal_id is not None:
+        return ns.deletion_journal_id == str(journal.id)
+    return not (journal.namespace_id and ns.namespace_id) or (
+        journal.namespace_id == ns.namespace_id
+    )
+
+
+def _is_another_namespace(ns: Namespace, journal: DeletionJournal) -> bool:
+    """Whether the record under the prefix is provably a namespace other than
+    the one this journal deletes: created again under the name, or locked by
+    another namespace's deletion."""
+    return bool(
+        ns.namespace_id and journal.namespace_id and ns.namespace_id != journal.namespace_id
+    )
+
+
 async def _refuse_resume_onto_live_namespace(journal: DeletionJournal) -> None:
     """Refuse to resume a deletion while a namespace holds its prefix again.
 
     A deletion that completed with warnings does not hold the prefix
     (_HOLDS_PREFIX), so the name can be created again, and an ID-preserving
-    restore gives the new namespace the deleted one's namespace_id and file
-    ids. Every step deletes by namespace: run again, the degraded steps would
-    delete the restored namespace's file bytes and reporting schema, and
-    _namespace_recreated, which compares namespace ids, cannot tell. The
-    deletion's own lock is not such a namespace (it is the one being deleted),
-    and one with another namespace_id is left to _namespace_recreated.
-    What the deletion left behind can no longer be told from the live
-    namespace's data; to remove both, delete the live namespace."""
+    restore gives the new namespace the deleted one's namespace_id. Only the
+    deletion's own lock (_lock_is_this_deletion) is the namespace it is
+    deleting, and a record that is provably another namespace is left to
+    _namespace_recreated, which keeps its data. What is left is a namespace
+    under the name that cannot be told from the one this deletion was asked to
+    remove: no step may run against it, so the resume would record every
+    remaining step as undone and the earlier deletion's leftovers would stay
+    unreachable with no way to retry them.
+    """
     live = await Namespace.find_one({"prefix": journal.namespace})
-    if live is None or live.status == "locked":
+    if live is None or _lock_is_this_deletion(live, journal):
         return
-    if journal.namespace_id and live.namespace_id and live.namespace_id != journal.namespace_id:
+    if _is_another_namespace(live, journal):
         # Another namespace under the name: _namespace_recreated keeps its
         # data (every remaining step is marked kept), so the resume is safe.
         return
+    if live.status == "locked":
+        raise DeletionRefused(
+            f"Namespace '{journal.namespace}' is locked by another deletion "
+            f"(journal {live.deletion_journal_id}) than the one being resumed "
+            f"(journal {journal.id}); finish that deletion first. GET "
+            f"/api/registry/namespaces/{journal.namespace}/deletion-status shows its steps.",
+            409,
+        )
     raise DeletionRefused(
         f"Namespace '{journal.namespace}' exists again, so its earlier deletion "
-        f"({journal.status}) cannot be resumed: every step deletes by namespace and "
-        "would delete the live namespace's data. What that deletion left behind can "
-        "no longer be told apart from it; to remove both, delete the namespace "
+        f"({journal.status}) cannot be resumed: every step deletes by namespace name, "
+        "and none of them may run against the namespace that holds it now. What the "
+        "earlier deletion left behind can no longer be told apart from the live "
+        "namespace's data; to remove both, delete the namespace "
         f"(DELETE /api/registry/namespaces/{journal.namespace}).",
         409,
     )
@@ -444,24 +500,96 @@ async def _drop_batches(batch_ids: list[str]) -> None:
         await _key_batches().delete_many({"_id": {"$in": [ObjectId(b) for b in batch_ids]}})
 
 
+def _lock_fields(journal: DeletionJournal) -> dict[str, Any]:
+    """What a deletion writes as it takes the lock: the status, its time, and
+    the journal that owns it. The stamp is what the three checks that act on
+    the lock read back — each step's guard against a namespace created again,
+    the undo's unlock, and resume's live-name check — to tell this deletion's
+    own lock from one another deletion holds on the name."""
+    return {
+        "status": "locked",
+        "updated_at": datetime.now(UTC),
+        "deletion_journal_id": str(journal.id),
+    }
+
+
+async def _discard_lost_lock(prefix: str, journal: DeletionJournal) -> None:
+    """Remove the journal of a deletion that never got the lock. A journal this
+    cannot remove is the recovery loop's to discard (a building journal whose
+    namespace is unlocked was never started), and its staying costs the caller
+    nothing: the refusal this request earned is still the answer."""
+    try:
+        await _discard_unstarted(journal)
+    except Exception:
+        logger.warning(
+            "Namespace '%s': the journal of a deletion that did not start was not "
+            "discarded; the recovery loop discards it", prefix, exc_info=True,
+        )
+
+
+async def _give_up_a_lost_journal(prefix: str, batches: list[str]) -> None:
+    """The journal went to another run, which owns the deletion and its lock
+    now. Nothing was stored pointing at the batches this run wrote, so they are
+    this run's to drop; a drop that fails leaves them to the next startup
+    sweep."""
+    try:
+        await _drop_batches(batches)
+    except Exception:
+        logger.warning(
+            "Namespace '%s': the key batches of a run that lost its journal were not "
+            "dropped; the next startup sweep removes them", prefix, exc_info=True,
+        )
+    logger.warning(
+        "Namespace '%s': another run took its deletion journal over while this one "
+        "stored the steps; the deletion goes on without this run", prefix,
+    )
+
+
+def _undo_outcome(prior_status: str, undone: bool) -> str:
+    """What an undo leaves the caller told about its namespace."""
+    if undone:
+        return f"Nothing was deleted; the namespace is {prior_status} again."
+    return (
+        "Nothing was deleted yet, but the namespace could not be given back: "
+        "it stays locked, and its deletion is finished by the recovery loop or "
+        "by resume-delete."
+    )
+
+
 async def _undo_start(
     prefix: str, batches: list[str], ns: Namespace, prior_status: str,
     journal: DeletionJournal,
 ) -> bool:
-    """Give a namespace whose deletion did not start back as it was: its key
-    batches dropped, its lock released, every service told, its journal
+    """Give a namespace whose deletion did not start back as it was: its lock
+    released, its key batches dropped, every service told, its journal
     discarded. Runs on the failure path, so a failure here is logged, never
     raised over the error that brought the caller here. Returns whether the
     namespace was given back. The journal is discarded only once the lock is
     released: a namespace that stays locked keeps the journal that finishes
-    its deletion."""
+    its deletion.
+
+    The lock is what the namespace is waiting for, so it is given back first,
+    and on its own: a batch drop that fails costs storage, not the lock — an
+    unreferenced batch is removed by the next startup sweep."""
     try:
-        await _drop_batches(batches)
-        await _unlock(ns, prior_status)
+        unlocked = await _unlock(ns, prior_status, journal)
     except Exception:
         logger.exception(
             "Namespace '%s': undoing a deletion that did not start failed; it stays "
             "locked, and its journal finishes the deletion", prefix,
+        )
+        return False
+    try:
+        await _drop_batches(batches)
+    except Exception:
+        logger.exception(
+            "Namespace '%s': its key batches were not dropped while undoing a deletion "
+            "that did not start; the next startup sweep removes them", prefix,
+        )
+    if not unlocked:
+        logger.warning(
+            "Namespace '%s': undoing a deletion that did not start left its lock on the "
+            "namespace; its journal finishes the deletion", prefix,
         )
         return False
     for undo in (lambda: access_changed(keys=False), lambda: _discard_unstarted(journal)):
@@ -484,15 +612,41 @@ async def _discard_unstarted(journal: DeletionJournal) -> None:
     )
 
 
-async def _unlock(ns: Namespace, status: str) -> None:
+async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     """Give a namespace locked by a deletion that did not start its prior
-    status back, while it is still that namespace and still locked."""
-    query: dict[str, Any] = {"prefix": ns.prefix, "status": "locked"}
-    if ns.namespace_id:
-        query["namespace_id"] = ns.namespace_id
-    await Namespace.get_motor_collection().update_one(
-        query, {"$set": {"status": status, "updated_at": datetime.now(UTC)}},
+    status back, in one conditional write: only the lock still stamped with
+    this journal is given back, so a run never frees a namespace another
+    deletion holds. Returns whether this deletion's lock is gone afterwards —
+    freed by this write, or no longer on the record, since a write that missed
+    is checked against the record again. False means the lock this journal
+    stamped is still in place, so the caller keeps the journal that finishes
+    the deletion.
+    """
+    held: dict[str, Any] = {
+        "prefix": ns.prefix, "status": "locked", "deletion_journal_id": str(journal.id),
+    }
+    result = await Namespace.get_motor_collection().update_one(
+        held,
+        {"$set": {
+            "status": status, "updated_at": datetime.now(UTC), "deletion_journal_id": None,
+        }},
     )
+    if result.matched_count == 1:
+        return True
+    return await Namespace.get_motor_collection().find_one(held, {"_id": 1}) is None
+
+
+async def _stamp_lock(prefix: str, journal: DeletionJournal) -> bool:
+    """Name ``journal`` on the lock of a namespace that was locked with no
+    journal: the stamp is written when the journal already exists, so a lock
+    that is stamped later still names the deletion that owns it. Refuses to
+    overwrite a stamp another journal left. Returns whether it was written.
+    """
+    result = await Namespace.get_motor_collection().update_one(
+        {"prefix": prefix, "status": "locked", "deletion_journal_id": None},
+        {"$set": {"deletion_journal_id": str(journal.id), "updated_at": datetime.now(UTC)}},
+    )
+    return result.matched_count == 1
 
 
 async def sweep_key_batches() -> int:
@@ -517,7 +671,7 @@ async def sweep_key_batches() -> int:
         "_id": {"$nin": list(referenced)},
         "created_at": {"$lt": datetime.now(UTC) - _ORPHAN_BATCH_AGE},
     })
-    return result.deleted_count
+    return int(result.deleted_count)
 
 
 def _claimed_at_creation(journal: DeletionJournal) -> None:
@@ -1021,12 +1175,15 @@ class NamespaceDeletionService:
         journal = await self._open_journal(ns, force, requested_by, requested_note)
 
         # Lock the namespace, in one conditional update: two deletions that
-        # both read it unlocked cannot both take the lock. Nothing written
-        # means another deletion locked it (409) or has already removed it
-        # (404): a namespace that is gone is not answered as in progress.
+        # both read it unlocked cannot both take the lock. The lock names the
+        # journal that owns it, so each later step, the undo and the resume read
+        # who holds the lock instead of inferring it from the namespace id.
+        # Nothing written means another deletion locked it (409) or has already
+        # removed it (404): a namespace that is gone is not answered as in
+        # progress.
         prior_status = ns.status
-        if not await set_unless_locked(ns, {"status": "locked", "updated_at": datetime.now(UTC)}):
-            await _discard_unstarted(journal)
+        if not await set_unless_locked(ns, _lock_fields(journal)):
+            await _discard_lost_lock(prefix, journal)
             status, detail = await unwritten_answer(ns, prefix)
             raise DeletionRefused(detail, status)
         logger.info("Namespace '%s' locked for deletion", prefix)
@@ -1035,32 +1192,39 @@ class NamespaceDeletionService:
         # rest of its lifetime (30 s) while its data is being deleted.
         await access_changed(keys=False)
 
-        # Build the steps and store them in the journal. Nothing is deleted
-        # until they are stored, so a failure here (a database error writing
-        # the key batches or the steps) gives the namespace back as it was:
-        # its batches dropped, its lock released, the journal discarded.
-        batches: list[str] = []
-        try:
-            await self._store_steps(journal, inbound_refs, batches)
-        except Exception as e:
-            undone = await _undo_start(prefix, batches, ns, prior_status, journal)
-            logger.exception("Deletion of namespace '%s' could not be started", prefix)
-            outcome = (
-                f"Nothing was deleted; the namespace is {prior_status} again."
-                if undone else
-                "Nothing was deleted yet, but the namespace could not be given back: "
-                "it stays locked, and its deletion is finished by the recovery loop or "
-                "by resume-delete."
-            )
-            raise DeletionNotStarted(
-                f"The deletion of namespace '{prefix}' could not be started "
-                f"({type(e).__name__}: {e}). {outcome}"
-            ) from e
+        await self._store_the_steps(prefix, journal, ns, prior_status, inbound_refs)
         logger.info("Deletion journal created for '%s' with %d steps", prefix, len(journal.steps))
 
         # Execute
         await self._execute_journal(journal)
         return journal
+
+    async def _store_the_steps(
+        self, prefix: str, journal: DeletionJournal, ns: Namespace, prior_status: str,
+        inbound_refs: list[InboundReference],
+    ) -> None:
+        """Build the steps of a deletion that has locked its namespace and store
+        them in its journal.
+
+        Nothing is deleted until they are stored, so a failure here (a database
+        error writing the key batches or the steps) gives the namespace back as
+        it was: its batches dropped, its lock released, the journal discarded.
+        A run that lost the journal to another run is not a start that failed:
+        the deletion is alive in that run, which owns the lock now, so this one
+        gives nothing back and drops only the batches it wrote itself."""
+        batches: list[str] = []
+        try:
+            await self._store_steps(journal, inbound_refs, batches)
+        except _ClaimLost:
+            await _give_up_a_lost_journal(prefix, batches)
+            raise
+        except Exception as e:
+            undone = await _undo_start(prefix, batches, ns, prior_status, journal)
+            logger.exception("Deletion of namespace '%s' could not be started", prefix)
+            raise DeletionNotStarted(
+                f"The deletion of namespace '{prefix}' could not be started "
+                f"({type(e).__name__}: {e}). {_undo_outcome(prior_status, undone)}"
+            ) from e
 
     async def resume_deletion(
         self, prefix: str, force: bool = False, requested_by: str | None = None,
@@ -1082,8 +1246,9 @@ class NamespaceDeletionService:
         made whole, so the deletion is finished, never abandoned.
 
         Refused (409) while a namespace holds the prefix again
-        (_refuse_resume_onto_live_namespace): every step deletes by
-        namespace, so it would delete the live namespace's data.
+        (_refuse_resume_onto_live_namespace): every step deletes by namespace
+        name, and none of them may run against a namespace this journal does
+        not own.
         """
         journal = await DeletionJournal.find_one(
             {"namespace": prefix, "status": {"$in": list(_RESUMABLE)}},
@@ -1221,6 +1386,12 @@ class NamespaceDeletionService:
                 f"({type(e).__name__}: {e}). Nothing was deleted; the namespace "
                 "stays locked, and resume-delete can be tried again."
             ) from e
+        if not await _stamp_lock(prefix, journal):
+            logger.warning(
+                "Namespace '%s': its lock was not stamped with the journal built for it "
+                "(another deletion's stamp, or the name is no longer locked); its steps "
+                "keep whatever the name holds", prefix,
+            )
         return journal
 
     async def _store_steps(
@@ -1260,19 +1431,17 @@ class NamespaceDeletionService:
     async def _finish_building(self, journal: DeletionJournal) -> bool:
         """Take over a journal whose run died before storing its steps.
 
-        The namespace locked (by this deletion: same id) means the deletion
+        The namespace locked by this deletion — the record whose lock names this
+        journal, or, for a lock taken before locks were stamped, one that still
+        carries the namespace id the journal recorded — means the deletion
         started: its steps are built and stored as its request asked
-        (journal.force, journal.requested_by), and the run goes on. Not
-        locked means the run died before the lock, or gave the namespace back:
-        nothing was deleted, the journal is discarded, and False is returned.
-        A failure building the steps drops their batches and raises; the
-        journal stays building, for the next run."""
+        (journal.force, journal.requested_by), and the run goes on. Any other
+        record means this journal never locked the name, so nothing was deleted:
+        the journal is discarded and False is returned. A failure building the
+        steps drops their batches and raises; the journal stays building, for
+        the next run."""
         ns = await Namespace.find_one({"prefix": journal.namespace})
-        locked = (
-            ns is not None and ns.status == "locked"
-            and (not journal.namespace_id or ns.namespace_id == journal.namespace_id)
-        )
-        if not locked:
+        if not _lock_is_this_deletion(ns, journal):
             await _discard_unstarted(journal)
             logger.warning(
                 "Namespace '%s': discarded a deletion journal whose run stopped before "
@@ -1734,6 +1903,12 @@ class NamespaceDeletionService:
                     "Deletion of namespace '%s': the cache flush was not announced",
                     journal.namespace, exc_info=True,
                 )
+            # A run that stops with its journal still open leaves work the
+            # recovery loop exists for, and the loop has retired once its last
+            # pass found none: re-arm it here, or the journal waits for a
+            # service restart. A journal this run closed is not the loop's.
+            if journal.status == "in_progress":
+                self.start_recovery()
 
     async def _run_steps(self, journal: DeletionJournal):
         if journal.building and not await self._finish_building(journal):
@@ -1877,23 +2052,18 @@ class NamespaceDeletionService:
         namespace this journal deletes: one created again under the name.
 
         While the steps run, the only record that may hold the prefix is this
-        deletion's own lock: the namespace is locked before its journal is
-        written. Any other record is a namespace created again, whatever its
-        id. An ID-preserving restore gives the new namespace the deleted one's
-        namespace_id, and one that lands between a resume's up-front check
-        (_refuse_resume_onto_live_namespace) and its claim must still be kept.
-        A locked record with another namespace_id is another namespace's own
-        deletion.
+        deletion's own lock: the record whose lock names this journal, and for a
+        lock taken before locks were stamped, one that still carries this
+        journal's namespace id. Any other record is a namespace created again,
+        whatever its id — an ID-preserving restore gives the new namespace the
+        deleted one's namespace_id, and a name that lands between a resume's
+        up-front check (_refuse_resume_onto_live_namespace) and its claim must
+        still be kept, as must one another deletion holds locked.
         """
         live = await Namespace.find_one({"prefix": journal.namespace})
         if live is None:
             return False
-        if live.status != "locked":
-            return True
-        return bool(
-            journal.namespace_id and live.namespace_id
-            and live.namespace_id != journal.namespace_id
-        )
+        return not _lock_is_this_deletion(live, journal)
 
     async def _execute_step(self, step: DeletionStep, namespace: str, journal_id: str) -> int:
         """Execute a single journal step. Returns count of deleted items."""

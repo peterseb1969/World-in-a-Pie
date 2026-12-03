@@ -2,8 +2,8 @@
 
 import logging
 import math
-from collections.abc import Awaitable
-from typing import Literal
+from collections.abc import Coroutine
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
@@ -116,6 +116,11 @@ async def create_templates(
     value is a version event, not an error — identical schemas return
     'unchanged', any difference creates the next version and reports the
     diff. Namespace is specified per item (required — no default).
+
+    A Registry that stops answering part-way is reported on that item and every
+    one after it (`registry_error`, `details.rule: registry_unavailable`) inside
+    the 200; the templates it wrote before it stand. A 503 from this route
+    means nothing was written.
     """
     if on_conflict not in ("error", "validate"):
         raise HTTPException(
@@ -168,6 +173,7 @@ async def list_templates(
     if extends:
         extends = await resolve_or_404(
             extends, "template", namespace, param_name="extends", strict=True,
+            readable=True,
         )
 
     templates, total = await TemplateService.list_templates(
@@ -444,24 +450,53 @@ async def get_template_versions_by_id(template_id: str):
     )
 
 
+class _RegistryOutage:
+    """One batch's remembered Registry outage.
+
+    The Registry can go silent part-way through a batch, after the items before
+    it were written and cannot be recalled. The outage is then reported on the
+    item that met it and on every item after it, inside the 200: a
+    whole-request 503 would promise nothing had been written and send a caller
+    into a retry that re-applies the writes that landed. Remembering it also
+    keeps the bound the 503 had — an outage is one answer per batch, not one
+    timeout per remaining item.
+    """
+
+    def __init__(self) -> None:
+        self.error: RegistryUnavailableError | None = None
+
+
 async def _item_result(
-    i: int, item_id: str, verb: str, op: Awaitable[BulkResultItem],
+    i: int, item_id: str, verb: str,
+    op: Coroutine[Any, Any, BulkResultItem],
+    registry: _RegistryOutage,
 ) -> BulkResultItem:
     """Await one bulk item's operation and turn a refusal or fault into that
     item's error. A refusal keeps its code; a Registry rejection is
     registry_error; an unexpected fault is internal_error (logged), never a
-    500 that loses every other item's result. A 403/404 or a Registry outage
-    (503) is the whole request's answer and propagates."""
+    500 that loses every other item's result. A Registry that does not answer
+    is the batch's outage: this item and every one after it is refused with it
+    (`registry_error`, `details.rule: registry_unavailable`), since the items
+    before it are already committed. A 403/404 is the whole request's answer
+    and propagates."""
+    if registry.error is not None:
+        op.close()  # the item is not attempted; drop the coroutine unstarted
+        return BulkResultItem(
+            index=i, status="error", id=item_id, **error_fields(registry.error),
+        )
     try:
         return await op
     except ValueError as e:
+        return BulkResultItem(index=i, status="error", id=item_id, **error_fields(e))
+    except RegistryUnavailableError as e:
+        registry.error = e
         return BulkResultItem(index=i, status="error", id=item_id, **error_fields(e))
     except RegistryError as e:
         return BulkResultItem(
             index=i, status="error", id=item_id,
             error=f"Registry error: {e!s}", error_code="registry_error",
         )
-    except (HTTPException, RegistryUnavailableError):
+    except HTTPException:
         raise
     except Exception as e:
         logger.exception("Template %s failed for %s", verb, item_id)
@@ -478,6 +513,11 @@ async def update_templates(
 
     The template_id is stable across versions — updates create a new version
     document with the same template_id but incremented version number.
+
+    A Registry that stops answering part-way is reported on that item and every
+    one after it (`registry_error`, `details.rule: registry_unavailable`) inside
+    the 200; the updates before it stand. A 503 from this route means nothing
+    was written.
     """
     # A miss names each id as submitted, so a hidden template reads as unknown.
     submitted = SubmittedIds(items, "template_id")
@@ -534,8 +574,9 @@ async def update_templates(
             warnings=result.warnings,
         )
 
+    registry = _RegistryOutage()
     results = [
-        await _item_result(i, item.template_id, "update", update_one(i, item))
+        await _item_result(i, item.template_id, "update", update_one(i, item), registry)
         for i, item in enumerate(items)
     ]
     return submitted.answer(held.answer(BulkResponse(
@@ -594,6 +635,11 @@ async def delete_templates(
     status references it, or when Document Store cannot confirm there is
     none; force does not apply to it. Templates that other templates extend
     cannot be deleted either way.
+
+    A Registry that stops answering part-way is reported on that item and every
+    one after it (`registry_error`, `details.rule: registry_unavailable`) inside
+    the 200; the deletions before it stand. A 503 from this route means nothing
+    was deleted.
     """
     # A miss names each id as submitted, so a hidden template reads as unknown.
     submitted = SubmittedIds(items, "id")
@@ -743,8 +789,9 @@ async def delete_templates(
         else:
             return BulkResultItem(index=i, status="deleted", id=item.id)
 
+    registry = _RegistryOutage()
     results = [
-        await _item_result(i, item.id, "delete", delete_one(i, item))
+        await _item_result(i, item.id, "delete", delete_one(i, item), registry)
         for i, item in enumerate(items)
     ]
     return submitted.answer(held.answer(BulkResponse(
@@ -821,7 +868,7 @@ async def activate_template(
     # was issued.
     if await Template.find_one({"template_id": template_id}) is None:
         raise HTTPException(status_code=404, detail=await miss_detail(
-            raw_id, "template", namespace, f"Template '{template_id}' not found", "template_id",
+            raw_id, "template", namespace, f"Template '{raw_id}' not found", "template_id",
         ))
     # Write on the template's own namespace too, as every other write by id:
     # a canonical id names a template wherever it lives.

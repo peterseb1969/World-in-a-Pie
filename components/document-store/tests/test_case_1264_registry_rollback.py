@@ -24,6 +24,7 @@ from document_store.services.registry_client import (
     RegistryClient,
     RegistryError,
     RegistryUnreachableError,
+    SynonymFailure,
 )
 from wip_auth.registry_client import RegistryUnavailableError
 
@@ -66,7 +67,7 @@ async def test_a_bulk_create_whose_auto_synonym_is_refused_releases_that_entry(
     client: AsyncClient, auth_headers: dict, monkeypatch, released,
 ):
     async def refuse_first(self, items, namespace, created_by):
-        return ["refused"] + [None] * (len(items) - 1)
+        return [SynonymFailure("refused", False)] + [None] * (len(items) - 1)
 
     monkeypatch.setattr(RegistryClient, "register_auto_synonyms_per_item", refuse_first)
     response = await client.post(

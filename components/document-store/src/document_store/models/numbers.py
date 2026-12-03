@@ -8,7 +8,9 @@ later read of it fail. Both are refused on the way in, wherever they sit.
 """
 
 import math
-from typing import Any
+from typing import Any, TypeVar
+
+_Value = TypeVar("_Value")
 
 INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
 
@@ -35,7 +37,7 @@ def storable(number: int | float) -> bool:
     return INT64_MIN <= number <= INT64_MAX
 
 
-def refuse_unstorable_numbers(value: Any, what: str) -> Any:
+def refuse_unstorable_numbers(value: _Value, what: str) -> _Value:
     """value, or ValueError naming each number in it that cannot be stored
     (a whole number outside 64 bits, NaN, Infinity)."""
     bad = [path for path, number in numbers_in(value) if not storable(number)]

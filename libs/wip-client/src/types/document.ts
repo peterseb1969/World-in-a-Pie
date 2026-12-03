@@ -135,6 +135,9 @@ export interface DocumentQueryParams {
   namespace?: string
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  /** Only documents pinned to this template version. With `status: 'active'`,
+   * the documents whose current version uses it. */
+  template_version?: number
 }
 
 export interface DocumentListResponse extends PaginatedResponse<Document> {

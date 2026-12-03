@@ -12,6 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy requirements and install dependencies
 # Note: wip-auth is mounted and installed at runtime via docker-compose
 COPY requirements-docker.txt .
+# The repo's constraints-api.txt pins FastAPI and pydantic for every pip
+# install in this image, the ones that follow included: the served OpenAPI
+# document comes from them, and CI compares it with schemas/ on the same
+# versions. The build scripts copy the file into this build context.
+COPY constraints-api.txt .
+ENV PIP_CONSTRAINT=/app/constraints-api.txt
 RUN pip install --no-cache-dir -r requirements-docker.txt
 
 # Copy application source

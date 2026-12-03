@@ -70,7 +70,11 @@ class IntegritySummary(BaseModel):
     inactive_terminology_refs: int = 0
     inactive_template_refs: int = 0
     checks_skipped: int = Field(
-        default=0, description="References that could not be checked (see checks_skipped)"
+        default=0,
+        description=(
+            "References that could not be checked; the reference behind each "
+            "count is the top-level checks_skipped list"
+        ),
     )
     truncated: bool = Field(
         default=False,
@@ -84,8 +88,11 @@ class IntegrityCheckResult(BaseModel):
     status: str = Field(
         ...,
         description=(
-            "Overall status: healthy, warning, error, or unknown (a reference "
-            "could not be checked; nothing wrong was found among the rest)"
+            "Overall status: error when a reference is orphaned; incomplete "
+            "when a reference could not be checked (the checks_skipped list "
+            "beside this status names each one) and nothing was orphaned; "
+            "warning for a retired-but-present reference; healthy only when "
+            "every check ran and found nothing"
         ),
     )
     checked_at: datetime = Field(
@@ -239,7 +246,7 @@ def _overall_status(summary: IntegritySummary) -> str:
     if summary.orphaned_terminology_refs or summary.orphaned_template_refs:
         return "error"
     if summary.checks_skipped:
-        return "unknown"
+        return "incomplete"
     if summary.inactive_terminology_refs or summary.inactive_template_refs:
         return "warning"
     return "healthy"

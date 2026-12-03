@@ -22,11 +22,16 @@ from wip_auth.registry_client import RegistryUnavailableError
 
 from .registry_client import RegistryClient, RegistryError, get_registry_client
 
-# RegistryUnavailableError is the platform's one Registry-outage error
-# (wip_auth); modules that import it from here get that class. Isolation
-# that cannot be read is unknown, so the reference check refuses rather than
-# passing: a check skipped whenever the Registry is slow or down lets a
-# strict namespace accept references it forbids.
+# RegistryUnavailableError (wip_auth) is the class a Registry outage takes on
+# the read paths; modules that import it from here get that class, and an
+# answer it produces is the outage the service reports. document-store's write
+# client has its own outage class, RegistryUnreachableError, which is a
+# RegistryError so every write path's per-item handler catches it; the two
+# share no base, so what tells an outage from a refusal in an answer is its
+# ``details.rule: registry_unavailable``, never the class. Isolation that
+# cannot be read is unknown, so the reference check refuses rather than
+# passing: a check skipped whenever the Registry is slow or down lets a strict
+# namespace accept references it forbids.
 
 logger = logging.getLogger(__name__)
 
@@ -235,10 +240,21 @@ class ReferenceValidator:
         return placed
 
     async def _place(self, document_namespace: str, entity_ids: list[str]) -> dict[str, str]:
-        """Look up the namespaces of ``entity_ids`` in one Registry request."""
+        """Look up the namespaces of ``entity_ids`` in one Registry request.
+
+        An outage keeps the class the Registry call gave it, and gains the
+        namespace it was checking for; anything else that left the namespaces
+        unknown — a request the Registry did not answer, a connection that
+        failed — is reported as the outage it is, because isolation could not
+        be read."""
         registry = self._registry or get_registry_client()
         try:
             return await registry.lookup_entry_namespaces(entity_ids, raise_on_error=True)
+        except RegistryUnavailableError as e:
+            raise RegistryUnavailableError(
+                f"Cannot check the namespaces of references from '{document_namespace}': {e}",
+                e.operation,
+            ) from e
         except (RegistryError, httpx.HTTPError) as e:
             raise RegistryUnavailableError(
                 f"Cannot check the namespaces of references from '{document_namespace}': {e}"

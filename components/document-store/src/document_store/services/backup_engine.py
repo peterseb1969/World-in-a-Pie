@@ -20,6 +20,7 @@ import logging
 import os
 import socket
 from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
@@ -83,7 +84,7 @@ from .remap_restore import (
     remap_file,
     template_definition,
 )
-from .reporting_client import ReportingSyncClient
+from .reporting_client import ReportingSyncClient, is_refused
 from .template_store_client import get_template_store_client
 
 logger = logging.getLogger("document_store.backup_engine")
@@ -684,8 +685,9 @@ class RestoreRequester(NamedTuple):
       the Registry validates itself); ``{}`` when auth is off. Held in
       memory for the run, never written to the job record. None when the
       requester's credential cannot be passed on (a login a gateway
-      forwarded, whose request carries the gateway's key): such a restore
-      cannot create or configure a namespace.
+      forwarded: the gateway hands on identity headers and no key, and the
+      request arrived under the app's own key, which is not the requester's
+      to lend): such a restore cannot create or configure a namespace.
     - ``platform_admin``: whether the requester is in the platform admin
       groups — the restore then applies the archive's namespace settings.
     - ``actor``: who the requester is, sent with the upsert as a note. The
@@ -756,7 +758,7 @@ def _template_index(
 
 
 def _resolve_template_ref(
-    ref: str, namespace: str,
+    ref: object, namespace: str,
     versions: dict[str, list[int]], by_value: dict[tuple[str, str], str],
 ) -> str | None:
     """The template_id a ref (``extends`` or a nested slot) names among the
@@ -1875,8 +1877,8 @@ def _would_restore(
             if not _left_out(entity_type, row, skipped, dropped)
         )
     if entry is not None:
-        return getattr(entry.counts, entity_type, 0)
-    return reader.entity_count(entity_type, namespace=src)
+        return int(getattr(entry.counts, entity_type, 0))
+    return int(reader.entity_count(entity_type, namespace=src))
 
 
 def _recorded_export_time(manifest: Any) -> datetime | None:
@@ -1979,21 +1981,35 @@ def _resync_command(namespace: str, verdict: str) -> str:
     return f"POST /api/reporting-sync/sync/batch?namespace={namespace}{force}"
 
 
-def _parity_rows(parity: dict[str, Any]) -> int:
-    """The rows the namespace's reporting tables hold, document tables and
-    the term tables alike: the signal that a sync landing its pages is making
-    progress. The definitions sweep writes only term tables, so counting the
-    document tables alone read it as stalled."""
+def _parity_surface_rows(parity: dict[str, Any], surface: str) -> int:
+    """The rows this answer counted on one surface: ``templates`` (document
+    tables) or ``derived_tables`` (the term tables)."""
     return sum(
         int(t.get("actual_rows") or 0)
-        for key in ("templates", "derived_tables")
-        for t in parity.get(key) or []
+        for t in parity.get(surface) or []
         if isinstance(t, dict)
     )
 
 
+def _parity_rows(parity: dict[str, Any]) -> int:
+    """The rows the namespace's reporting tables hold, document tables and
+    the term tables alike: the signal that a sync landing its pages is making
+    progress. The definitions sweep writes only term tables, so counting the
+    document tables alone read it as stalled.
+
+    Only the document tables have an expectation here (``_parity_expected``),
+    and it is in documents, so this sum is for stall detection and never for a
+    progress line of its own against that expectation."""
+    return _parity_surface_rows(parity, "templates") + _parity_surface_rows(
+        parity, "derived_tables"
+    )
+
+
 def _parity_expected(parity: dict[str, Any]) -> int:
-    """The rows reporting expects for the namespace."""
+    """The document rows reporting expects for the namespace. The term tables
+    are not in it: their counts are in terms and closure rows, not documents,
+    and an all_versions template contributes nothing (both of its counts are
+    null)."""
     return sum(
         int(t.get("expected_documents") or 0) for t in parity.get("templates") or []
     )
@@ -2420,9 +2436,20 @@ def _check_advance_answer(resp: Any, batch: list[str]) -> None:
         )
 
 
+def _shared_document_id_error(mode: str, src: str, tgt: str, detail: str) -> str:
+    """The refusal of a run that would leave one document_id in two namespaces."""
+    into = "" if src == tgt else f" into '{tgt}'"
+    return (
+        f"{mode} of '{src}'{into} refused — {detail}. A document_id is unique "
+        "install-wide, and reads and deletes resolve a document by its id alone, "
+        "so one id cannot live in two namespaces. Run it as mode='fresh' to "
+        "re-mint the ids, or take the namespace that holds them out first."
+    )
+
+
 def _written_rows(
     chain: list[dict[str, Any]], held: set[str], head_only: set[str],
-    held_rows: dict[tuple[str, int], int] | None, dropped: set[str] = frozenset(),
+    held_rows: dict[tuple[str, int], int] | None, dropped: AbstractSet[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The rows of one archived chain the merge writes, counting the ones the
     target holds back into ``held_rows``. A dropped chain writes nothing and
@@ -2459,10 +2486,11 @@ def _alignment_rows(
     """Per (template, version) of the alignment: the documents with a row
     the merge writes pinned to it, and how many of those rows fill each
     field the target version lacks. A held document writes no row, and a
-    head-only one only its head row (appended on top of the target's copy);
-    the rows not written are counted per version into ``held_rows`` when
-    given. A dropped document (left out of the merge) is not counted at
-    all."""
+    head-only one only its head row — appended on top of the target's head on
+    a ``versioned: true`` template, replacing its single row on a
+    ``versioned: false`` one. The rows not written are counted per version
+    into ``held_rows`` when given. A dropped document (left out of the merge)
+    is not counted at all."""
     rows_per_version: dict[tuple[str, int], list[str]] = {}
     carrying: dict[tuple[str, int], dict[str, int]] = {}
     for chain in chains:
@@ -2486,11 +2514,12 @@ def _alignment_rows(
 
 def _alignment_outcome(version: Any, held_rows: int) -> str:
     """What alignment did with one archive version: ``mapped`` onto a target
-    version; ``refused`` (arriving documents use a version that cannot be
-    merged, which refuses the merge); ``unplaced`` (used, but no target
-    version takes it: its documents are left out); ``held`` (used only by
-    documents the target already holds, so not decided); ``history`` (used
-    by nothing that arrives, so not decided)."""
+    version; ``refused`` (a version in scope — pinned by arriving rows, or
+    named by a version they pin — that cannot be merged at all, which refuses
+    the merge); ``unplaced`` (used, but no target version takes it: its
+    documents are left out); ``held`` (used only by documents the target
+    already holds, so not decided); ``history`` (used by nothing that arrives,
+    so not decided)."""
     if version.refused:
         return "refused"
     if version.target_version is not None:
@@ -2498,6 +2527,34 @@ def _alignment_outcome(version: Any, held_rows: int) -> str:
     if version.history:
         return "held" if held_rows else "history"
     return "unplaced"
+
+
+def _rewind_alignment(plan: DefinitionsPlan, tallied: tuple[int, int, int]) -> None:
+    """Undo one settling pass's tallies, so a pass that repeats leaves the
+    plan as the last pass found it.
+
+    ``settle_alignment`` counts every version it maps and reports each field
+    the target kept, and a repeated pass produces the whole set again:
+    without rewinding, the second pass would double the count of aligned
+    versions and list the same refusals and kept fields twice."""
+    aligned, wins, refusals = tallied
+    plan.aligned = aligned
+    del plan.target_wins[wins:]
+    del plan.incompatibilities[refusals:]
+
+
+def _report_left_out(
+    report: dict[str, Any], left_out: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Put every document the alignment left out on the report, across all the
+    rounds it took: a document an earlier round removed is no longer among the
+    rows the last round counted, but it is still the one that stayed out."""
+    report["unplaceable_documents"] = list(left_out.values())[:ALIGNMENT_UNPLACEABLE_SAMPLE]
+    report["unplaceable_count"] = len(left_out)
+    report["unplaceable_truncated"] = max(
+        0, len(left_out) - ALIGNMENT_UNPLACEABLE_SAMPLE
+    )
+    return report
 
 
 def _alignment_report(
@@ -2556,6 +2613,16 @@ def _pinned_versions(
         alignment, chains, held, head_only=head_only, dropped=dropped,
     )
     return set(rows_per_version)
+
+
+def _clash_identity_map(plan: Any, archived_ids: set[str]) -> dict[str, str]:
+    """Archived document id -> the target's id it clashes with, for every
+    clash the target holds under another id. The target keeping that copy is
+    true whatever the merge writes for the archived one."""
+    return {
+        old_id: new_id for old_id, new_id in plan.mapping.items()
+        if old_id in archived_ids
+    }
 
 
 def _archived_clash_ids(plan: Any, archived_ids: set[str]) -> dict[int, str]:
@@ -2656,6 +2723,15 @@ class DirectRestoreEngine:
         # Per-namespace reporting verdicts (verified / failed / unverified,
         # as reporting-sync computed them), put on the result at completion.
         self._reporting_verdicts: dict[str, dict[str, Any]] = {}
+        # Namespaces whose stale-reporting-schema gate did not run — the parity
+        # question went unanswered or was refused — by the reason why. Named in
+        # one warning at the end of the validation phase, so a run that checked
+        # some targets' shadows is never read as one that checked all of them.
+        # Only a run that lost an answer has entries: an install without
+        # reporting-sync (no client injected) never had the gate to lose, and
+        # says nothing rather than warning about a service it does not deploy.
+        self._precondition_unchecked: dict[str, str] = {}
+        self._reporting_off = False
         self._registry_url = registry_base_url or os.getenv(
             "REGISTRY_URL", "http://localhost:8001"
         )
@@ -2727,6 +2803,12 @@ class DirectRestoreEngine:
             )
 
             # Phase 1: validate ALL targets empty before writing anything.
+            # An id another namespace already holds is refused in the same
+            # phase, ahead of the reporting precondition as well: a refusal
+            # should leave nothing behind but what it read.
+            await self._refuse_document_ids_held_elsewhere(
+                reader, targets, skip_documents=skip_documents, mode="Restore",
+            )
             # The reporting precondition runs alongside: the namespace's
             # reporting schema must be absent/empty too, or stale tables
             # would shadow the restored data (fossil-schema incident class).
@@ -2736,6 +2818,7 @@ class DirectRestoreEngine:
                 await self._check_reporting_precondition(
                     tgt, drop_stale_reporting, dry_run=dry_run
                 )
+            self._name_unchecked_preconditions()
 
             self._check_identity_rows(reader, targets, allow_missing_identity)
 
@@ -3221,6 +3304,7 @@ class DirectRestoreEngine:
                 await self._check_reporting_precondition(
                     target, drop_stale_reporting, dry_run=dry_run
                 )
+            self._name_unchecked_preconditions()
 
             entries = {e.prefix: e for e in manifest.namespaces}
             remap_sources = self._collect_remap_sources(
@@ -4969,10 +5053,12 @@ class DirectRestoreEngine:
         stay active.
 
         ``align_templates`` matches templates by value instead of by
-        ``(value, version)``: each archive version maps onto the target
-        version whose schema can take its documents, documents are re-pinned
-        accordingly, and a document whose versions map nowhere is listed and
-        left out (docs/design/merge-template-version-alignment.md).
+        ``(value, version)``. Only the versions the arriving documents use are
+        decided (with the versions those name); the rest are history, never
+        judged. Each decided version maps onto the target version whose schema
+        can take its documents, documents are re-pinned accordingly, and a
+        document whose versions map nowhere is listed and left out
+        (docs/design/merge-template-version-alignment.md).
 
         The merge writes each archived namespace back to itself, except where
         it is redirected: ``target_namespace`` sends a single-namespace
@@ -5042,9 +5128,13 @@ class DirectRestoreEngine:
             # namespace to exist (creating it would be a plain restore), and
             # its reporting schema is expected to be there already.
             self._emit("phase_validate", "Checking target namespaces", percent=2)
+            await self._refuse_document_ids_held_elsewhere(
+                reader, targets, skip_documents=skip_documents, mode="Merge",
+            )
             for _src, tgt in targets:
                 await self._check_namespace_exists(tgt)
                 await self._check_merge_reporting_precondition(tgt)
+            self._name_unchecked_preconditions()
 
             entry_by_prefix = {e.prefix: e for e in manifest.namespaces}
             # Nothing is written yet: every namespace is planned and checked
@@ -5291,32 +5381,31 @@ class DirectRestoreEngine:
         already holds writes nothing under ``on_clash=skip``, nor when its copy
         is identical, nor under ``newer`` when the archive's copy is not the
         newer one: its rows pin nothing and it is never left out, the target
-        keeps its own copy. Under ``overwrite`` or ``newer`` a held document
-        the archive wins writes only its head row, appended on top of the
-        target's, so only that row pins a version. Which documents the target
-        holds is what pass 2 finds, files and documents matched to a fixed
-        point (_held_documents), so an identity fed by another archived
-        document or a file is compared by the id it has on the target.
-        ``dropped`` are documents the merge leaves out before this (edges to
-        an endpoint this install lacks): they write nothing and count
-        nowhere. With ``skip_documents`` no document arrives: every version
-        is history."""
+        keeps its own copy. Under ``overwrite`` or ``newer`` a clash the
+        archive wins writes only its head row — appended on top of the
+        target's head on a ``versioned: true`` template, replacing its single
+        row in place on a ``versioned: false`` one — so only that row pins a
+        version. Which documents the target holds is what pass 2 finds, files
+        and documents matched to a fixed point (_held_documents), so an
+        identity fed by another archived document or a file is compared by the
+        id it has on the target. ``dropped`` are documents the merge leaves
+        out before this (edges to an endpoint this install lacks): they write
+        nothing and count nowhere. With ``skip_documents`` no document arrives:
+        every version is history.
+
+        Leaving a document out moves it out of the target's held set as well,
+        so the settling runs to a fixed point (_leave_out_unplaceable)."""
         dropped = dropped or set()
         if skip_documents:
             doc_groups = {}
-        held: set[str] = set()
-        head_only: set[str] = set()
-        if not skip_documents:
-            held, head_only = await self._held_documents(
-                reader, manifest, targets, src, tgt, archive_entities, doc_groups,
-                remapper, redirects, on_clash=on_clash,
-            )
-        pinned = await self._off_loop(
-            _pinned_versions, definitions.alignment, reader, src, doc_groups, held,
-            head_only, dropped,
+        tallied = (
+            definitions.aligned, len(definitions.target_wins), len(definitions.incompatibilities),
         )
-        kept_before = len(definitions.target_wins)
-        planner.settle_alignment(definitions, pinned)
+        doc_groups, left_out, report = await self._leave_out_unplaceable(
+            definitions, planner, reader, manifest, targets, src, tgt,
+            archive_entities, doc_groups, remapper, redirects,
+            on_clash=on_clash, dropped=dropped, tallied=tallied,
+        )
         phase = "phase_dry_run" if dry_run else "phase_definitions"
         if definitions.aligned:
             self._emit(
@@ -5324,11 +5413,8 @@ class DirectRestoreEngine:
                 f"[{tgt}] templates: {definitions.aligned} version(s) aligned onto "
                 "a target version",
             )
-        self._emit_kept(tgt, definitions.target_wins[kept_before:], phase)
-        unplaceable, report = await self._off_loop(
-            self._settle_alignment,
-            definitions.alignment, reader, src, doc_groups, held, head_only, dropped,
-        )
+        self._emit_kept(tgt, definitions.target_wins[tallied[1]:], phase)
+        report = _report_left_out(report, left_out)
         self._emit_alignment(tgt, report, dry_run=dry_run)
         self._enforce_definitions_gate(tgt, definitions, alignment_report=report)
         remapper.version_map = {
@@ -5336,9 +5422,107 @@ class DirectRestoreEngine:
             for archive_id, alignment in definitions.alignment.items()
             for version, target_version in alignment.version_map().items()
         }
-        if unplaceable:
-            doc_groups = _drop_merge_rows(archive_entities, doc_groups, unplaceable)
-        return doc_groups, report, unplaceable
+        return doc_groups, report, set(left_out)
+
+    async def _leave_out_unplaceable(
+        self,
+        definitions: DefinitionsPlan,
+        planner: DefinitionsPlanner,
+        reader: ArchiveReader,
+        manifest: Any,
+        targets: list[tuple[str, str]],
+        src: str,
+        tgt: str,
+        archive_entities: dict[str, list[dict[str, Any]]],
+        doc_groups: dict[str, list[dict[str, Any]]] | None,
+        remapper: _AligningRemapper,
+        redirects: dict[str, str],
+        *,
+        on_clash: str,
+        dropped: set[str],
+        tallied: tuple[int, int, int],
+    ) -> tuple[dict[str, list[dict[str, Any]]] | None, dict[str, dict[str, Any]], dict[str, Any]]:
+        """Settle the versions, and take back the rows that no target version
+        can take, until a settling pass leaves nothing new out.
+
+        A document identified through another archived document is matched only
+        while that other document arrives. So a pass that leaves a document out
+        unholds the document identified through it, which then pins a version
+        the first pass never counted. Each pass hands the held probe the rows
+        the merge still writes, which is what pass 2 receives, so the probe
+        cannot plan a document the merge will not write. Only rows leave, none
+        return, so the passes end.
+
+        A document the target holds keeps the identity it holds it under even
+        when its own row stays out: the target still has that copy, and a
+        reference naming the archived document resolves to it rather than
+        making the referencing document a second copy.
+
+        Returns the rows pass 2 gets, and every document left out with the
+        version it named and why that version has no place, and the report of
+        the last pass."""
+        # The rows the versions are judged on: what arrives, less what a clash
+        # policy holds back. A document a pass leaves out keeps counting here —
+        # its head row is the row no target version would take, which is why it
+        # stayed out — while pass 2 receives the rows without it.
+        arriving = doc_groups
+        judged_head_only: set[str] = set()
+        left_out: dict[str, dict[str, Any]] = {}
+        while True:
+            held, head_only, mapped = await self._held_documents(
+                reader, manifest, targets, src, tgt, archive_entities, doc_groups,
+                remapper, redirects, on_clash=on_clash,
+            )
+            judged_head_only |= head_only
+            unplaced, report = await self._settle_versions(
+                definitions, planner, reader, src, arriving, held,
+                head_only | (judged_head_only & left_out.keys()), dropped,
+                rewound=bool(left_out), tallied=tallied,
+            )
+            new = set(unplaced) - left_out.keys()
+            if not new:
+                break
+            for doc_id in new:
+                target_id = mapped.get(doc_id)
+                if target_id is not None:
+                    remapper.add_document_mapping(doc_id, target_id)
+            left_out.update({doc_id: unplaced[doc_id] for doc_id in new})
+            doc_groups = _drop_merge_rows(archive_entities, doc_groups, new)
+        return doc_groups, left_out, report
+
+    async def _settle_versions(
+        self,
+        definitions: DefinitionsPlan,
+        planner: DefinitionsPlanner,
+        reader: ArchiveReader,
+        src: str,
+        arriving: dict[str, list[dict[str, Any]]] | None,
+        held: set[str],
+        head_only: set[str],
+        dropped: set[str],
+        *,
+        rewound: bool,
+        tallied: tuple[int, int, int],
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        """One settling pass: the versions the arriving rows pin, decided
+        against the target, and the documents among those rows whose pin has
+        no place.
+
+        ``rewound`` is a repeat pass: it re-decides every version the first
+        pass decided along with the new ones, so it starts from the tallies
+        this plan had before any settling, and the plan ends holding exactly
+        what this pass found."""
+        pinned = await self._off_loop(
+            _pinned_versions, definitions.alignment, reader, src, arriving, held,
+            head_only, dropped,
+        )
+        if rewound:
+            _rewind_alignment(definitions, tallied)
+        planner.settle_alignment(definitions, pinned)
+        return await self._off_loop(
+            self._settle_alignment,
+            definitions.alignment, reader, src, arriving, held, head_only, dropped,
+        )
 
     async def _held_documents(
         self,
@@ -5353,9 +5537,10 @@ class DirectRestoreEngine:
         redirects: dict[str, str],
         *,
         on_clash: str,
-    ) -> tuple[set[str], set[str]]:
+    ) -> tuple[set[str], set[str], dict[str, str]]:
         """The archived documents the target already holds, as pass 2 finds
-        them, split by what the merge writes for each: (held, head_only).
+        them, split by what the merge writes for each: (held, head_only), with
+        the id each archived document the target holds it under.
 
         Files, then documents, are planned against the target until no new
         mapping appears, on copies, so nothing here reaches the real pass 2.
@@ -5369,14 +5554,18 @@ class DirectRestoreEngine:
         ``overwrite`` / ``newer`` the ones the archive does not win
         (_archive_wins: an identical copy, or under ``newer`` a copy that is
         not strictly newer). ``head_only`` are the clashes the archive wins:
-        only their head row is appended."""
+        only their head row is written, appended as a new version on a
+        ``versioned: true`` template and replaced in place on a
+        ``versioned: false`` one. The mapping covers every clash under
+        another id — the id the target's copy survives under, which is what a
+        reference to the archived document has to name."""
         probe_entities = {
             entity_type: archive_entities[entity_type]
             for entity_type in ("files", "documents")
             if archive_entities.get(entity_type) is not None
         }
         if not probe_entities.get("documents"):
-            return set(), set()
+            return set(), set(), {}
         archived_ids = {
             str(row.get("document_id")) for row in probe_entities["documents"]
         }
@@ -5387,10 +5576,11 @@ class DirectRestoreEngine:
         )
         plan = built.get("documents")
         if plan is None or not plan.clashes:
-            return set(), set()
+            return set(), set(), {}
         archive_id_of = _archived_clash_ids(plan, archived_ids)
+        held_map = _clash_identity_map(plan, archived_ids)
         if on_clash == "skip":
-            return set(archive_id_of.values()), set()
+            return set(archive_id_of.values()), set(), held_map
         heads = await self._off_loop(
             _archived_heads, reader, src, probe_groups, probe_remapper,
             set(archive_id_of.values()),
@@ -5399,7 +5589,10 @@ class DirectRestoreEngine:
         full_heads = await self._full_target_heads(
             self._mongo[db_name][coll_name], tgt, plan.clashes,
         )
-        return self._split_by_policy(plan.clashes, archive_id_of, heads, full_heads, on_clash)
+        held, head_only = self._split_by_policy(
+            plan.clashes, archive_id_of, heads, full_heads, on_clash,
+        )
+        return held, head_only, held_map
 
     def _split_by_policy(
         self,
@@ -6194,18 +6387,26 @@ class DirectRestoreEngine:
         held: set[str] | None = None,
         head_only: set[str] | None = None,
         dropped: set[str] | None = None,
-    ) -> tuple[set[str], dict[str, Any]]:
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """Finish the template alignment against the arriving documents.
 
         A version mapped onto a target version that lacks some of its fields
         holds only if those fields are empty in every arriving row pinned to
         it. Then every document with a row pinned to a version that maps
         nowhere is unplaceable: a document is placed whole or not at all.
-        ``held`` are documents that will not arrive (the target holds them
-        and the clash policy skips them): their rows are counted as held.
-        ``dropped`` are documents the merge leaves out for another reason
-        (an unresolved edge): their rows are not counted at all.
-        Returns the unplaceable document ids and the report for the job.
+        ``held`` are documents the merge writes nothing for: every clash under
+        ``skip``, and under ``overwrite`` / ``newer`` those the archive does
+        not win (_archive_wins: an identical copy, or under ``newer`` a copy
+        that is not strictly newer). Their rows count as held. ``head_only``
+        are the clashes the archive wins: only their head row is written,
+        appended as a new version on a ``versioned: true`` template and
+        replaced in place on a ``versioned: false`` one, so only that row pins
+        a version and the rest of the chain counts as held rows. ``dropped``
+        are documents the merge leaves out for another reason (an unresolved
+        edge): their rows are not counted at all.
+        Returns the documents that pin a version mapping nowhere, by id, each
+        with the version it names and why that version has no place, and the
+        report for the job.
         """
         chains: Any = (
             doc_groups.values() if doc_groups is not None else iter_chains(reader, src)
@@ -6227,11 +6428,11 @@ class DirectRestoreEngine:
         unplaceable: dict[str, dict[str, Any]] = {}
         for (template_id, number), doc_ids in rows_per_version.items():
             template = alignment[template_id]
-            version = template.versions.get(number)
-            if version is not None and version.target_version is not None:
+            settled = template.versions.get(number)
+            if settled is not None and settled.target_version is not None:
                 continue
             reason = (
-                version.reason if version is not None
+                settled.reason if settled is not None
                 else "the archive does not carry this template version"
             )
             for doc_id in doc_ids:
@@ -6241,7 +6442,7 @@ class DirectRestoreEngine:
                 entry["versions"][str(number)] = reason
 
         report = _alignment_report(alignment, rows_per_version, unplaceable, held, held_rows)
-        return set(unplaceable), report
+        return unplaceable, report
 
     def _emit_alignment(
         self, namespace: str, report: dict[str, Any], *, dry_run: bool
@@ -6267,8 +6468,12 @@ class DirectRestoreEngine:
                 "warning",
                 f"[{namespace}] {report['unplaceable_count']} document(s) not merged: "
                 "a version they pin maps onto no target version. They are listed "
-                "on the job (template_alignment.unplaceable_documents); reshape "
-                "them with wip-toolkit migrate, export again and merge again.",
+                "on the job (template_alignment.unplaceable_documents). Migrating "
+                "them and exporting again does not help: a migrated document's "
+                "superseded rows still pin the old version, which then has to map "
+                "too. Give the target a version whose schema can take them, merge "
+                "again with align_templates, then retire that version "
+                "(docs/design/restore-modes-merge-and-new-namespace.md).",
             )
 
     def _emit_kept(self, namespace: str, notes: list[Any], phase: str) -> None:
@@ -6654,7 +6859,12 @@ class DirectRestoreEngine:
                 f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
                 "Merging them would import references that resolve to nothing. "
                 "Include the missing entities in the archive, or merge the "
-                "namespace that holds them first."
+                "namespace that holds them first. One of them may be an edge "
+                "document that drop_unresolved_edges left out because its "
+                "endpoint is not on this install, though it is in the archive "
+                "(the run warns about each edge it leaves out for that "
+                "reason): merge without the documents that reference it, or "
+                "bring its endpoint onto this install first."
             )
 
     def _enforce_merge_gates(
@@ -7009,7 +7219,12 @@ class DirectRestoreEngine:
     ) -> bool:
         """Replace the single row of a versioned:false document in place, only
         if it still holds the revision the merge read. False when another
-        write landed on it meanwhile (or it is gone): nothing is replaced."""
+        write landed on it meanwhile (or it is gone): nothing is replaced and
+        the target's row stands. The alignment was settled before this write,
+        on the row it counted as written, so the template version that row
+        pins can still read ``mapped`` in its report when the replace is
+        refused; the refusal is tallied as ``changed_meanwhile`` and warned
+        about."""
         row["version"] = target_head.get("version", 1)
         # Replacing the row in place is a write like any other: its
         # if_match token moves on, so a writer still holding the old
@@ -7033,7 +7248,7 @@ class DirectRestoreEngine:
             },
             row,
         )
-        return result.matched_count > 0
+        return int(result.matched_count) > 0
 
     async def _flush_overwrites(
         self,
@@ -7365,11 +7580,13 @@ class DirectRestoreEngine:
         bookkeeping — which would make the merge complete with a silently
         broken reporting layer — still refuses.
         """
-        if not self._reporting:
+        reporting = self._gate_can_ask(namespace)
+        if reporting is None:
             return
-        parity = await self._reporting.parity(namespace, include_counts=False)
+        parity = self._gate_parity(
+            namespace, await reporting.parity(namespace, include_counts=False),
+        )
         if parity is None:
-            self._reporting_unavailable(namespace, "precondition check")
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
@@ -7677,6 +7894,91 @@ class DirectRestoreEngine:
                 f"[{namespace}] claimed {claimed} composite key(s)",
             )
 
+    async def _refuse_document_ids_held_elsewhere(
+        self,
+        reader: ArchiveReader,
+        targets: list[tuple[str, str]],
+        *,
+        skip_documents: bool,
+        mode: str,
+    ) -> None:
+        """Refuse an ID-preserving run that would leave one document_id in two
+        namespaces, before anything is written.
+
+        A document_id is unique install-wide (docs/uniqueness-and-identity.md
+        Tier 1), and the store indexes it that way — but neither guard stands on
+        this path: the run writes the archive's rows straight to MongoDB, and
+        documents go BEFORE the Registry entries whose global index does refuse.
+        A collision therefore used to land first and fail last, leaving the id in
+        two namespaces, after which every resolution by id alone (get, soft
+        delete, hard delete) answers from whichever row Mongo returns — and a
+        hard delete asks ``deletion_mode`` of that row's namespace, one nobody
+        named.
+
+        Two ways the run creates the state itself: an id some other namespace on
+        this install already holds, and one the archive carries under two of the
+        namespaces the run writes.
+        """
+        if skip_documents:
+            return
+        claimed: dict[str, str] = {}
+        for src, tgt in targets:
+            ids = [
+                str(row["document_id"])
+                for row in reader.read_entities("documents", namespace=src) or []
+                if row.get("document_id")
+            ]
+            shared = next((doc_id for doc_id in ids if doc_id in claimed), None)
+            if shared is not None:
+                raise RestoreEngineError(
+                    _shared_document_id_error(
+                        mode, src, tgt,
+                        f"document_id '{shared}' is carried by both "
+                        f"'{claimed[shared]}' and '{src}'",
+                    )
+                )
+            await self._refuse_ids_held_on_installation(mode, src, tgt, ids)
+            if len(targets) > 1:
+                claimed.update(dict.fromkeys(ids, src))
+
+    # The ids of one archived namespace, matched against the store in batches:
+    # past a few hundred, a single $in outgrows one BSON document.
+    _DOCUMENT_ID_BATCH = 500
+
+    async def _refuse_ids_held_on_installation(
+        self, mode: str, src: str, tgt: str, ids: list[str]
+    ) -> None:
+        """Refuse the archived document ids this install already holds outside
+        the namespace this pair writes to."""
+        if not ids:
+            return
+        db_name, coll_name = COLLECTION_MAP["documents"]
+        collection = self._mongo[db_name][coll_name]
+        taken: list[dict[str, Any]] = []
+        for start in range(0, len(ids), self._DOCUMENT_ID_BATCH):
+            batch = ids[start:start + self._DOCUMENT_ID_BATCH]
+            async for row in collection.find(
+                {"document_id": {"$in": batch}, "namespace": {"$ne": tgt}},
+                {"document_id": 1, "namespace": 1},
+            ):
+                taken.append(row)
+                if len(taken) >= 5:
+                    break
+            if len(taken) >= 5:
+                break
+        if not taken:
+            return
+        detail = "; ".join(
+            f"{row['document_id']} (already in '{row['namespace']}')" for row in taken[:5]
+        )
+        raise RestoreEngineError(
+            _shared_document_id_error(
+                mode, src, tgt,
+                f"its documents are still held on this instance in another "
+                f"namespace: {detail}",
+            )
+        )
+
     async def _check_namespace_empty(self, namespace: str) -> None:
         """Verify no data exists for this namespace across all collections."""
         non_empty: list[str] = []
@@ -7743,10 +8045,13 @@ class DirectRestoreEngine:
 
     # -- Reporting verification (restore-verification design) ---------------
     #
-    # A restore never stops on reporting: the documents are what a restore
-    # protects, and the reporting tables are derived from them. There is one
-    # reporting phase, after the documents, and it records what reporting-sync
-    # says rather than judging the layer here.
+    # A restore never stops on reporting once its documents are written: the
+    # documents are what a restore protects, and the reporting tables are
+    # derived from them. Of the two reporting checks, only the one before any
+    # write can refuse the job — _check_reporting_precondition, over stale or
+    # unusable reporting tables. Verification is the one phase after the
+    # documents, and it records what reporting-sync says rather than judging
+    # the layer here.
     #
     # Poll pacing: the batch sync of a full document set takes minutes for a
     # large namespace, so the wait follows progress — it lasts while reporting
@@ -7772,6 +8077,82 @@ class DirectRestoreEngine:
             namespace, _UNVERIFIED, f"reporting-sync unreachable during {what}"
         )
         self._reporting = None
+        self._reporting_off = True
+
+    def _reporting_refused(self, namespace: str, what: str, parity: dict[str, Any]) -> str:
+        """reporting-sync answered and would not run this check.
+
+        A refusal is one namespace's news, not the run's: the service is up and
+        may answer the next question, so nothing is switched off here. What the
+        refusal costs is the check that did not run, and that is named — for
+        this namespace in the warning, and for the whole run in the summary the
+        validation phase ends with. The verdict itself is left to the phase that
+        owns it (the verification after the documents), which asks again.
+        Returns the one line saying why.
+        """
+        reason = _reason_line(_parity_reasons(parity)) or f"HTTP {parity.get('http_status')}"
+        self._emit(
+            "warning",
+            f"[{namespace}] reporting-sync refused the {what}: {reason} — this "
+            "namespace's reporting layer was not checked. Reporting stays in "
+            "service for the rest of the run.",
+        )
+        return reason
+
+    def _note_precondition_unchecked(self, namespace: str, why: str) -> None:
+        """Remember that this target's stale-reporting-schema gate did not run,
+        so the validation phase can say which targets lost it."""
+        self._precondition_unchecked.setdefault(namespace, why)
+
+    def _gate_can_ask(self, namespace: str) -> ReportingSyncClient | None:
+        """The reporting-sync this gate may ask, or None when it may not.
+
+        None for an install that deploys no reporting-sync — nothing was lost,
+        so nothing is warned about — and for one that stopped answering earlier,
+        which is a gate this target never got and says so."""
+        if self._reporting is None and self._reporting_off:
+            self._note_precondition_unchecked(
+                namespace, "reporting-sync stopped answering earlier in this run",
+            )
+        return self._reporting
+
+    def _gate_parity(
+        self, namespace: str, parity: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """The parity answer this gate can act on, or None when it got none.
+
+        A service that gave no answer costs the run its reporting checks; a
+        service that answered and refused costs only this namespace, since it
+        will hear the next question. Either way the gate did not run here, and
+        that is recorded rather than passed over."""
+        if parity is None:
+            self._reporting_unavailable(namespace, "precondition check")
+            self._note_precondition_unchecked(namespace, "reporting-sync did not answer")
+            return None
+        if is_refused(parity):
+            self._note_precondition_unchecked(
+                namespace, self._reporting_refused(namespace, "precondition check", parity),
+            )
+            return None
+        return parity
+
+    def _name_unchecked_preconditions(self) -> None:
+        """One warning naming every target whose stale-schema gate did not run.
+
+        It is the only gate that refuses a restore over reporting tables left
+        behind by an earlier life of the namespace, and those tables shadow the
+        restored data while looking complete. A run that lost the gate for some
+        targets must not read as a run that held it for all."""
+        if not self._precondition_unchecked:
+            return
+        named = "; ".join(f"{ns}: {why}" for ns, why in self._precondition_unchecked.items())
+        self._emit(
+            "warning",
+            f"the stale-reporting-schema precondition did not run for "
+            f"{len(self._precondition_unchecked)} target(s) — {named}. Check "
+            "GET /api/reporting-sync/parity?namespace=<ns> for each before "
+            "trusting its reporting tables.",
+        )
 
     def _set_reporting_verdict(
         self,
@@ -7825,12 +8206,19 @@ class DirectRestoreEngine:
         (that is the information a dry run exists to surface), but never
         mutates: with ``drop_stale`` set it reports the schema that would be
         dropped instead of dropping it.
+
+        A parity question that got no answer, or an answer that refused, leaves
+        this gate unmade for this namespace: recorded as such, and named with the
+        others at the end of the phase. It does not switch reporting off for the
+        run — a service that refused one namespace answers the next.
         """
-        if not self._reporting:
+        reporting = self._gate_can_ask(namespace)
+        if reporting is None:
             return
-        parity = await self._reporting.parity(namespace, include_counts=False)
+        parity = self._gate_parity(
+            namespace, await reporting.parity(namespace, include_counts=False),
+        )
         if parity is None:
-            self._reporting_unavailable(namespace, "precondition check")
             return
         if not parity.get("bookkeeping_tables_ok", True):
             raise RestoreEngineError(
@@ -7855,7 +8243,7 @@ class DirectRestoreEngine:
                     "(drop_stale_reporting is set)",
                 )
                 return
-            if not await self._reporting.drop_namespace_schema(namespace):
+            if not await reporting.drop_namespace_schema(namespace):
                 raise RestoreEngineError(
                     f"Could not drop stale reporting schema for '{namespace}' "
                     "(drop_stale_reporting was set) — refusing to restore "
@@ -7877,12 +8265,13 @@ class DirectRestoreEngine:
         owns the tables and knows its own jobs. This engine records what it is
         told and re-derives no verdict of its own.
 
-        A restore never stops on reporting. The documents are what a restore
-        protects, and the tables are derived from them: a namespace whose
+        Nothing here halts the restore: the documents are what a restore
+        protects, and the tables are derived from them, so a namespace whose
         reporting tables were missing for the whole restore ends up complete
-        once the batch sync lands. So a ``failed`` or ``unverified`` verdict is
-        a warning naming the re-sync to run, never a halt that leaves the
-        namespace half-written.
+        once the batch sync lands. A ``failed`` or ``unverified`` verdict is
+        therefore a warning naming the re-sync to run, never a halt that leaves
+        the namespace half-written. The gate that can refuse a job is the
+        precondition before any write, not this phase.
 
         The wait is for the sync to settle, not for a green answer: it lasts
         while reporting-sync says the namespace is still syncing, which it stops
@@ -7935,10 +8324,13 @@ class DirectRestoreEngine:
             rows = _parity_rows(parity)
             if rows != last_rows:
                 last_rows, last_change = rows, now
+                doc_rows = _parity_surface_rows(parity, "templates")
+                term_rows = _parity_surface_rows(parity, "derived_tables")
                 self._emit(
                     "phase_reporting_parity",
-                    f"[{namespace}] reporting catching up: {rows} of "
-                    f"{_parity_expected(parity)} rows",
+                    f"[{namespace}] reporting catching up: {doc_rows} of "
+                    f"{_parity_expected(parity)} document rows, "
+                    f"{term_rows} term-table rows",
                 )
             if now - last_change >= self._REPORTING_SYNC_STALL_S:
                 return _waited_out(
@@ -8624,6 +9016,7 @@ class DirectRestoreEngine:
         rows, blobs = _dry_run_blob_scope(
             set(checksums), set(reader.list_blobs()), only=only, new_ids=new_ids,
         )
+        unchecked: list[str]
         if new_ids:
             missing, unchecked = sorted(rows - blobs), []
         else:

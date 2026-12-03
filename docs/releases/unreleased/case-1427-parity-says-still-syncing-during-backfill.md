@@ -21,12 +21,13 @@ across its waits as well as its writes — the wait for its source and the backo
 after a listing that came back short, which is where most of a slow start goes. A
 check that lands mid-backfill answers `unverified` with `sync_running`, and the
 restore engine waits on that answer instead of recording a gap that was never
-one. The claim is bounded: after five failed attempts in a row a step stops
-reporting itself as progress and simply keeps retrying, because a step that has
-not reached its source is waiting on an outage rather than writing, and the
-instance-wide scope it would otherwise hold answers `sync_running` for every
-namespace and leaves the standing parity check nothing to do until the source
-returns. A term-closure rebuild waiting on its debounce counts as in flight too —
+one. The claim is bounded: after five attempts in a row that reach no further
+than the ones before them a step stops reporting itself as progress and simply
+keeps retrying, because a step that has not reached its source is waiting on an
+outage rather than writing, and the instance-wide scope it would otherwise hold
+answers `sync_running` for every namespace and leaves the standing parity check
+nothing to do until the source returns. A term-closure rebuild waiting on its
+debounce counts as in flight too —
 that is exactly the window in which `term_closure` legitimately lags its terms —
 and the service and the event worker now share one rebuild queue, so the rebuild
 a term event queued is the one parity knows about.

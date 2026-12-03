@@ -54,6 +54,7 @@ describe('Service classes via createWipClient', () => {
       const result = await client.defStore.createTerminology({
         value: 'GENDER',
         label: 'Gender',
+        namespace: 'wip',
       })
 
       expect(result.status).toBe('created')
@@ -63,7 +64,7 @@ describe('Service classes via createWipClient', () => {
       expect(url).toContain('/api/def-store/terminologies')
       expect(options.method).toBe('POST')
       const body = JSON.parse(options.body)
-      expect(body).toEqual([{ value: 'GENDER', label: 'Gender' }])
+      expect(body).toEqual([{ value: 'GENDER', label: 'Gender', namespace: 'wip' }])
     })
 
     it('createTerm carries error_code and details onto the thrown error', async () => {
@@ -108,7 +109,7 @@ describe('Service classes via createWipClient', () => {
       })
 
       await expect(
-        client.defStore.createTerminology({ value: 'GENDER', label: 'Gender' }),
+        client.defStore.createTerminology({ value: 'GENDER', label: 'Gender', namespace: 'wip' }),
       ).rejects.toThrow(WipBulkItemError)
     })
 
@@ -165,6 +166,7 @@ describe('Service classes via createWipClient', () => {
 
       await client.defStore.getParents('0190b000-0000-7000-0000-000000000002', {
         relation_type: 'part_of',
+        namespace: 'wip',
       })
 
       const [url] = fetchMock.mock.calls[0]
@@ -280,7 +282,7 @@ describe('Service classes via createWipClient', () => {
       })
 
       const res = await client.defStore.importTerminology({
-        terminology: { value: 'COUNTRY', label: 'Country' },
+        terminology: { value: 'COUNTRY', label: 'Country', namespace: 'wip' },
         terms: [],
       })
 
@@ -293,7 +295,7 @@ describe('Service classes via createWipClient', () => {
       mockJsonResponse({ terminology: {}, terms_result: { results: [] } })
 
       await client.defStore.importTerminology({
-        terminology: { value: 'COUNTRY', label: 'Country' },
+        terminology: { value: 'COUNTRY', label: 'Country', namespace: 'wip' },
         terms: [],
         options: { skip_duplicates: false, update_existing: true, registry_batch_size: 50 },
       })
@@ -469,7 +471,7 @@ describe('Service classes via createWipClient', () => {
     it('activateTemplate sends POST with options', async () => {
       mockJsonResponse({ activated: ['0190c000-0000-7000-0000-000000000001', 'TPL-2'] })
 
-      const result = await client.templates.activateTemplate('0190c000-0000-7000-0000-000000000001', { dry_run: true })
+      const result = await client.templates.activateTemplate('0190c000-0000-7000-0000-000000000001', { namespace: 'wip', dry_run: true })
 
       expect(result.activated).toEqual(['0190c000-0000-7000-0000-000000000001', 'TPL-2'])
       const [url, options] = fetchMock.mock.calls[0]
@@ -601,6 +603,7 @@ describe('Service classes via createWipClient', () => {
 
       const result = await client.documents.createDocument({
         template_id: '0190c000-0000-7000-0000-000000000001',
+        namespace: 'wip',
         data: { name: 'Test' },
       })
 
@@ -610,7 +613,7 @@ describe('Service classes via createWipClient', () => {
       expect(url).toContain('/api/document-store/documents')
       expect(options.method).toBe('POST')
       const body = JSON.parse(options.body)
-      expect(body).toEqual([{ template_id: '0190c000-0000-7000-0000-000000000001', data: { name: 'Test' } }])
+      expect(body).toEqual([{ template_id: '0190c000-0000-7000-0000-000000000001', namespace: 'wip', data: { name: 'Test' } }])
     })
 
     it('createDocument throws WipBulkItemError on error result', async () => {
@@ -622,7 +625,7 @@ describe('Service classes via createWipClient', () => {
       })
 
       await expect(
-        client.documents.createDocument({ template_id: '0190c000-0000-7000-0000-000000000001', data: {} }),
+        client.documents.createDocument({ template_id: '0190c000-0000-7000-0000-000000000001', namespace: 'wip', data: {} }),
       ).rejects.toThrow(WipBulkItemError)
     })
 
@@ -638,8 +641,8 @@ describe('Service classes via createWipClient', () => {
       })
 
       const result = await client.documents.createDocuments([
-        { template_id: '0190c000-0000-7000-0000-000000000001', data: { name: 'A' } },
-        { template_id: '0190c000-0000-7000-0000-000000000001', data: { name: 'B' } },
+        { template_id: '0190c000-0000-7000-0000-000000000001', namespace: 'wip', data: { name: 'A' } },
+        { template_id: '0190c000-0000-7000-0000-000000000001', namespace: 'wip', data: { name: 'B' } },
       ])
 
       expect(result.succeeded).toBe(2)
@@ -1149,7 +1152,7 @@ describe('Service classes via createWipClient', () => {
 
       const result = await client.documents.startBackup('aa', {
         include_files: false,
-        latest_only: true,
+        skip_documents: true,
       })
 
       expect(result.job_id).toBe('bkp-abc123')
@@ -1159,7 +1162,7 @@ describe('Service classes via createWipClient', () => {
       expect(options.method).toBe('POST')
       expect(JSON.parse(options.body)).toEqual({
         include_files: false,
-        latest_only: true,
+        skip_documents: true,
       })
     })
 
@@ -1689,11 +1692,11 @@ describe('Service classes via createWipClient', () => {
     })
 
     it('getNamespaceStats fetches stats', async () => {
-      mockJsonResponse({ total_entries: 100, active_entries: 95 })
+      mockJsonResponse({ prefix: 'wip-terms', status: 'active', entity_counts: { terms: 95, documents: 5 } })
 
       const result = await client.registry.getNamespaceStats('wip-terms')
 
-      expect(result.total_entries).toBe(100)
+      expect(result.entity_counts.terms).toBe(95)
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/registry/namespaces/wip-terms/stats')
     })
@@ -1902,7 +1905,7 @@ describe('Service classes via createWipClient', () => {
       const call = method === 'deactivateEntry'
         ? client.registry.deactivateEntry('E-001')
         : (client.registry[method] as (r: never) => Promise<unknown>)({} as never)
-      const err = await call.catch((e) => e)
+      const err = (await call.catch((e: unknown) => e)) as WipBulkItemError
 
       expect(err).toBeInstanceOf(WipBulkItemError)
       expect(err.message).toBe(`refused: ${status}`)
@@ -2046,11 +2049,14 @@ describe('Service classes via createWipClient', () => {
     })
 
     it('getDownloadUrl fetches presigned URL', async () => {
-      mockJsonResponse({ url: 'https://minio.local/files/F-001', expires_in: 3600 })
+      mockJsonResponse({
+        file_id: 'F-001', filename: 'a.pdf', content_type: 'application/pdf', size_bytes: 10,
+        download_url: 'https://minio.local/files/F-001', expires_in: 3600,
+      })
 
       const result = await client.files.getDownloadUrl('F-001', 3600)
 
-      expect(result.url).toContain('minio.local')
+      expect(result.download_url).toContain('minio.local')
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/document-store/files/F-001/download')
       expect(url).toContain('expires_in=3600')
@@ -2201,11 +2207,11 @@ describe('Service classes via createWipClient', () => {
     })
 
     it('checkIntegrity sends GET', async () => {
-      mockJsonResponse({ total_files: 50, issues: [] })
+      mockJsonResponse({ status: 'healthy', checked_at: '2026-01-01T00:00:00Z', summary: { storage_checked: 50 }, issues: [] })
 
       const result = await client.files.checkIntegrity()
 
-      expect(result.total_files).toBe(50)
+      expect(result.summary.storage_checked).toBe(50)
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/document-store/files/health/integrity')
     })
@@ -2367,11 +2373,19 @@ describe('Service classes via createWipClient', () => {
     })
 
     it('getEntityReferences sends GET', async () => {
-      mockJsonResponse({ references: [{ type: 'term', id: '0190b000-0000-7000-0000-000000000001' }] })
+      mockJsonResponse({
+        entity: {
+          entity_type: 'document', entity_id: 'D-001', entity_value: null, entity_label: null,
+          entity_status: 'active', version: 1, created_at: null, updated_at: null, data: null,
+          references: [{ ref_type: 'term', ref_id: '0190b000-0000-7000-0000-000000000001', ref_value: 'GB', ref_label: null, field_path: 'country', status: 'valid', error: null }],
+          valid_refs: 1, broken_refs: 0, inactive_refs: 0,
+        },
+        error: null,
+      })
 
       const result = await client.reporting.getEntityReferences('document', 'D-001')
 
-      expect(result.references).toHaveLength(1)
+      expect(result.entity?.references).toHaveLength(1)
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/reporting-sync/entity/document/D-001/references')
     })
@@ -2567,7 +2581,7 @@ describe('Service classes via createWipClient', () => {
         row_count: 100,
       })
 
-      const result = await client.reporting.getTableSchema('DND_MONSTER')
+      const result = await client.reporting.getTableSchema('DND_MONSTER', 'wip')
 
       expect(result.template_value).toBe('DND_MONSTER')
       expect(result.columns).toHaveLength(1)

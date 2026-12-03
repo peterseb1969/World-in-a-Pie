@@ -22,7 +22,7 @@ import uuid
 import pytest
 
 from document_store.models.document import Document, DocumentStatus
-from document_store.services.registry_client import RegistryClient
+from document_store.services.registry_client import RegistryClient, SynonymFailure
 from registry.models.entry import RegistryEntry
 
 from .conftest import SAMPLE_TEMPLATES, VERSIONED_TEMPLATE_OVERRIDES
@@ -93,7 +93,7 @@ async def test_bulk_create_fails_a_document_whose_auto_synonym_is_refused(
 
     async def refuse_first(self, documents, namespace, created_by=None):
         out = await real(self, documents[1:], namespace, created_by)
-        return ["Failed to register auto-synonym: status=error", *out]
+        return [SynonymFailure("Failed to register auto-synonym: status=error", False), *out]
 
     monkeypatch.setattr(RegistryClient, "register_auto_synonyms_per_item", refuse_first)
     results = await _post(client, auth_headers, [

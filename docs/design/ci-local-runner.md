@@ -4,16 +4,21 @@
 v5.2.2, `~/gitea-runner/`, launchd agent `local.gitea-runner`) holds
 `ubuntu-latest`. The Pi runner stays registered with only `pi-host:host` (its
 config backup: `~/act_runner/config.yaml.bak-20261024`). First real run on
-the Mac (all 16 jobs, green): about 1 min 45 s; the Pi took about 10 min.
+the Mac (all 16 legs it had then, green): about 1 min 45 s; the Pi took about
+10 min. `test.yaml` has grown since: 17 jobs, 22 legs (see **Runner setup**,
+step 2, *concurrency*).
 **Goal:** run the Gitea Actions CI (triggered by pushes to `gitea`) on the
 development Mac instead of `act_runner` on `wip-pi.internal`, without CI and local
 development interfering with each other.
 
 ## What was checked (2026-10-24)
 
-- **Workflows.** `.gitea/workflows/test.yaml` (lint, vendored tarballs,
-  security audit and 11 test jobs), `build.yaml` (release images on `v*`
-  tags) and `quality-audit.yaml` (on `v*` tags and manually). Every job is
+- **Workflows.** `.gitea/workflows/test.yaml` as it stood then — lint,
+  vendored tarballs, security audit and ten test jobs, which ran as sixteen
+  legs once `test-services`' four-component matrix was expanded (the counts
+  have since grown; see **Runner setup**, step 2, *concurrency*) — plus
+  `build.yaml` (release images on `v*` tags) and `quality-audit.yaml` (on
+  `v*` tags and manually). Every job is
   `runs-on: ubuntu-latest`. The only actions used are `actions/checkout@v4`
   and, in `build.yaml`, `actions/upload-artifact@v4`.
 - **Today's test databases** are started by the jobs themselves through
@@ -127,16 +132,32 @@ containers and lock.
      `container.options` (and list the volume in `container.valid_volumes`),
      so job containers share one pip cache instead of downloading from
      scratch;
-   - **concurrency:** `runner.capacity: 16`, one slot per job in
-     `test.yaml`. No job `needs:` another, so a push runs all of them at
-     once.
+   - **logs:** add `--log-driver k8s-file --log-opt max-size=10m` to
+     `container.options`, so job containers log to a capped file instead of
+     the Podman machine's journal, where CI wrote about half of a day's lines
+     (2026-12-01: 340,719 of 726,319). That covers the job container only. A
+     job's service containers (MongoDB, NATS, PostgreSQL) cannot be given a
+     log driver from the workflow: the runner ignores `--log-driver` and
+     `--log-opt` in a service's `options` unless privileged mode is on ("not
+     allowed when privileged mode is disabled"). They follow podman's default
+     instead, which `scripts/podman-machine-tune.sh` sets to a capped file;
+   - **concurrency:** `runner.capacity` was set to 16, one slot per job in
+     the `test.yaml` of the day. It is a host setting
+     (`~/gitea-runner/config.yaml`, outside this repo), so the number in force
+     is read there — and 16 no longer covers a push: `test.yaml` now has 17
+     jobs, and two of them expand, `test-services` one leg per component (4)
+     and `test-ts-libs` one leg per library (3), so a push is 22 legs: 19
+     tests, plus lint, the library-output check and the security audit. At
+     capacity 16 the first 16 start at once and 6 queue. No job `needs:`
+     another, so nothing waits for any reason beyond capacity; raising it is a
+     host edit plus a runner restart, not a workflow change.
 
    **Measured (2026-10-24, `gitea-runner exec` of the whole `test.yaml`
-   with these options, while the WIP dev stack was stopped):** all 16 jobs
-   passed (5,199 tests) in 82 s with a partly warm pip cache, and in 79 s
-   with a fully warm one (0 downloads). The longest job is def-store
-   (55 s of tests). The 8 database jobs at once used about 1 GB of the VM's
-   8 GB.
+   with these options, while the WIP dev stack was stopped):** all 16 legs the
+   workflow then had passed (5,199 tests) in 82 s with a partly warm pip cache,
+   and in 79 s with a fully warm one (0 downloads). The longest job is
+   def-store (55 s of tests). The 8 database jobs at once used about 1 GB of
+   the VM's 8 GB.
 3. **Run it as a launchd user agent**, so it starts at login and restarts if it
    dies.
 4. **Release builds** (`build.yaml`) call `podman`, which a job container
@@ -248,6 +269,23 @@ the services `cmd:` key (Open question 4).
   Gitea and runs when the runner reconnects. Keep the Pi runner registered but
   without the `ubuntu-latest` label only as the rollback path (see Cutover).
 
+- **Container logs go to capped files, not the machine's journal (2026-12-01,
+  applied on the Mac; CASE-1431).** CI job containers were about half of a
+  day's journal lines on the runner's Podman machine (340,719 of 726,319). The
+  runner's `container.options` carries `--log-driver k8s-file` and
+  `--log-opt max-size=10m`, which covers the job container (Runner setup
+  step 2). The same options cannot be set per service from the workflow: the
+  runner drops what it does not allow ("container option --log-driver in the
+  workflow is not allowed when privileged mode is disabled and will be
+  ignored"), and doing it there left MongoDB on journald — 31,814 lines in
+  90 s — so it was reverted. Service containers follow podman's default
+  instead, and that default is now capped: `scripts/podman-machine-tune.sh`
+  writes the machine drop-in
+  `/etc/containers/containers.conf.d/wip-log-driver.conf` with
+  `log_driver = "k8s-file"` and `log_size_max` 10 MB, which overrides the
+  vendor `journald` for every container created without its own driver — CI's
+  services, and a WIP install's containers when they are recreated.
+
 ## Verification
 
 - A deliberately failing test on the branch turns the run red; fixing it turns
@@ -255,6 +293,13 @@ the services `cmd:` key (Open question 4).
 - While a CI run is in progress, `./scripts/wip-test.sh reporting-sync` runs
   locally at the same time, and neither is disturbed.
 - Two pushes in quick succession run in parallel without interfering.
+- **The job's containers log to a capped file.** On the runner machine
+  `podman info --format '{{.Host.LogDriver}}'` prints `k8s-file` — the same
+  readout `scripts/podman-machine-tune.sh` prints as it applies the setting —
+  and `podman inspect --format '{{.HostConfig.LogConfig.Type}}' <container>`
+  prints `k8s-file` for a job container and for its service containers alike.
+  Seen on the Mac's machine with the tune script applied: a new container came
+  up on k8s-file capped at 10.49 MB, and `podman logs` read it.
 
 ## Effort
 

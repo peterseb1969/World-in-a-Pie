@@ -60,6 +60,14 @@ _resolution_cache: dict[CacheKey, tuple[str, float]] = {}
 # Registry's word that an entity lost its names (wip_auth.cache_events) drops
 # every spelling cached for it. Kept in step with _resolution_cache.
 _keys_by_id: dict[str, set[CacheKey]] = {}
+# The namespace each resolved entity lives in, by canonical id (see
+# entity_namespace). Same TTL, read only where a resolution may be, and
+# dropped with the entity's resolutions.
+_namespace_by_id: dict[str, tuple[str, float]] = {}
+# Namespace settings by prefix (see namespace_settings): the reference
+# settings every store caches for the same 5 seconds.
+_settings_by_prefix: dict[str, tuple[dict[str, Any] | None, float]] = {}
+_SETTINGS_TTL = 5
 # Moves on every invalidation. A resolve reads it before asking the Registry
 # and caches its answer only if it has not moved meanwhile: an invalidation
 # handled while the answer was in flight would otherwise be undone by caching
@@ -359,6 +367,8 @@ def clear_resolution_cache() -> None:
     _cache_epoch += 1
     _resolution_cache.clear()
     _keys_by_id.clear()
+    _namespace_by_id.clear()
+    _settings_by_prefix.clear()
 
 
 def forget_resolutions(entity_ids: Iterable[str]) -> int:
@@ -369,6 +379,7 @@ def forget_resolutions(entity_ids: Iterable[str]) -> int:
     _cache_epoch += 1
     dropped = 0
     for entity_id in entity_ids:
+        _namespace_by_id.pop(entity_id, None)
         for cache_key in list(_keys_by_id.get(entity_id, ())):
             _drop_key(cache_key)
             dropped += 1
@@ -669,6 +680,91 @@ async def _post_lookup_by_id(
     if total > 1:
         raise AmbiguousEntityError(value, entity_type, candidates, total)
     return cast(str, candidates[0]["entry_id"]) if candidates else None
+
+
+async def entity_namespace(
+    entry_id: str, entity_type: str, *, bypass_cache: bool = False,
+) -> str | None:
+    """The namespace of the entity with this canonical id, or None when the
+    Registry holds no active entry under it (a namespace locked for deletion
+    included: its entries are readable by no one).
+
+    Resolution names an entity, not where it lives: a canonical id is
+    verified wherever it lives, so a door that must not answer for an entity
+    in a namespace its caller cannot read asks this. Only an exact entry_id
+    match counts. Cached like a resolution, on reads only. Raises
+    RegistryUnavailableError when the Registry does not answer.
+    """
+    if _cache_readable(bypass_cache):
+        cached = _namespace_by_id.get(entry_id)
+        if cached is not None and time.monotonic() <= cached[1]:
+            return cached[0]
+    epoch = cache_epoch()
+    namespace = _exact_entry_namespace(await _lookup_entry(entry_id, entity_type), entry_id)
+    if namespace is not None and epoch == _cache_epoch:
+        _namespace_by_id[entry_id] = (namespace, time.monotonic() + _CACHE_TTL)
+    return namespace
+
+
+async def _lookup_entry(entry_id: str, entity_type: str) -> list[dict[str, Any]]:
+    """The Registry's /lookup/by-id results for one id of this entity type.
+    Raises RegistryUnavailableError when the Registry does not answer."""
+    plural = _registry_entity_type(entity_type)
+    if plural is None:
+        raise ValueError(f"no Registry entity type for {entity_type!r}")
+    try:
+        response = await _get_resolve_client().post(
+            f"{_get_registry_url()}/api/registry/entries/lookup/by-id",
+            headers={"X-API-Key": _get_api_key(), "Content-Type": "application/json"},
+            json=[{"entry_id": entry_id, "entity_type": plural}],
+        )
+    except (httpx.HTTPError, OSError) as e:
+        logger.warning("Registry unreachable for the namespace of %s: %s", entry_id, e)
+        raise registry_unavailable_from("namespace lookup", error=e) from e
+    if response.status_code != 200:
+        raise registry_unavailable_from("namespace lookup", response)
+    return cast(list[dict[str, Any]], response.json().get("results", []))
+
+
+def _exact_entry_namespace(results: list[dict[str, Any]], entry_id: str) -> str | None:
+    """The namespace of a found entry that matched by its exact id, else None."""
+    if not results:
+        return None
+    _raise_item_error(results, "namespace lookup", entry_id)
+    hit = results[0]
+    if hit.get("status") != "found" or hit.get("matched_via") != "entry_id":
+        return None
+    return cast("str | None", hit.get("namespace")) or None
+
+
+async def namespace_settings(prefix: str, *, bypass_cache: bool = False) -> dict[str, Any] | None:
+    """The namespace's Registry record (its reference settings among them),
+    or None when it does not exist. Cached for 5 seconds on reads, like the
+    stores' own namespace-config caches. Raises RegistryUnavailableError when
+    the Registry does not answer: a namespace is never taken as missing, or
+    as open, from a failed lookup.
+    """
+    if _cache_readable(bypass_cache):
+        cached = _settings_by_prefix.get(prefix)
+        if cached is not None and time.monotonic() <= cached[1]:
+            return cached[0]
+    try:
+        client = _get_resolve_client()
+        response = await client.get(
+            f"{_get_registry_url()}/api/registry/namespaces/{prefix}",
+            headers={"X-API-Key": _get_api_key()},
+        )
+    except (httpx.HTTPError, OSError) as e:
+        logger.warning("Registry unreachable for namespace %s: %s", prefix, e)
+        raise registry_unavailable_from("namespace settings", error=e) from e
+    if response.status_code == 404:
+        settings = None
+    elif response.status_code != 200:
+        raise registry_unavailable_from("namespace settings", response)
+    else:
+        settings = cast(dict[str, Any], response.json())
+    _settings_by_prefix[prefix] = (settings, time.monotonic() + _SETTINGS_TTL)
+    return settings
 
 
 class TermNamespaceRequiredError(EntityNotFoundError):

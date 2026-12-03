@@ -141,11 +141,11 @@ describe('RegistryService: attachments, system backup, orphaned grants', () => {
 
   describe('attachments', () => {
     it('upsertAttachments POSTs the items as a bulk list', async () => {
-      respond({ results: [{ index: 0, status: 'created', name: 'aa', path: '/apps/aa' }], total: 1, succeeded: 1, failed: 0 })
+      respond({ results: [{ index: 0, status: 'created', id: 'att-1', name: 'aa' }], total: 1, succeeded: 1, failed: 0 })
       const res = await client.registry.upsertAttachments([
         { name: 'aa', upstream: 'https://aa.example', auth_required: true, allowed_groups: [] },
       ])
-      expect(res.results[0].path).toBe('/apps/aa')
+      expect(res.results[0].name).toBe('aa')
       expect(call()).toMatchObject({
         method: 'POST',
         body: [{ name: 'aa', upstream: 'https://aa.example', auth_required: true, allowed_groups: [] }],

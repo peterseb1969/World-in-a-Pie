@@ -1,0 +1,17 @@
+# The FastAPI and pydantic versions every service image and every CI test job
+# installs, applied as a pip constraint (PIP_CONSTRAINT): it narrows the
+# ranges in the services' requirements files and adds no package.
+#
+# Each service's test suite compares the OpenAPI document its app builds with
+# the committed schemas/<service>.json, which scripts/update-schemas.sh fetched
+# from a running container. Both sides come from these packages, so both must
+# install the same versions; with open ranges, a release that changes the
+# emitted document would turn every spec gate red on a change that touched no
+# route.
+#
+# Bumping a version here is a deliberate change: rebuild the images on it,
+# re-run ./scripts/update-schemas.sh, and commit the specs it rewrites in the
+# same change.
+fastapi==0.162.2
+pydantic==2.14.3
+pydantic-core==2.50.4

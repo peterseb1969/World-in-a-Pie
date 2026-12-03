@@ -117,13 +117,15 @@ async def list_term_relations(
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
         term_id = await resolve_term_by_fields_or_404(
-            term_id, terminology, namespace, param_name="term_id"
+            term_id, terminology, namespace, param_name="term_id", readable=True,
         )
     else:
         # strict: with no namespace to resolve a value in, an identifier
         # that resolves to nothing is refused, not passed through as a raw
         # id that matches nothing (an empty 200)
-        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id", strict=True)
+        term_id = await resolve_or_404(
+            term_id, "term", namespace, param_name="term_id", strict=True, readable=True,
+        )
 
     items, total = await OntologyService.list_term_relations(
         term_id=term_id,
@@ -225,7 +227,7 @@ async def list_all_term_relations(
     if source_terminology_id:
         source_terminology_id = await resolve_or_404(
             source_terminology_id, "terminology", namespace,
-            param_name="source_terminology_id", strict=True,
+            param_name="source_terminology_id", strict=True, readable=True,
         )
 
     items, total = await OntologyService.list_all_term_relations(
@@ -279,10 +281,10 @@ async def get_ancestors(
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
         term_id = await resolve_term_by_fields_or_404(
-            term_id, terminology, namespace, param_name="term_id"
+            term_id, terminology, namespace, param_name="term_id", readable=True,
         )
     else:
-        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id")
+        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id", readable=True)
 
     return await OntologyService.get_ancestors(
         term_id=term_id,
@@ -321,10 +323,10 @@ async def get_descendants(
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
         term_id = await resolve_term_by_fields_or_404(
-            term_id, terminology, namespace, param_name="term_id"
+            term_id, terminology, namespace, param_name="term_id", readable=True,
         )
     else:
-        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id")
+        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id", readable=True)
 
     return await OntologyService.get_descendants(
         term_id=term_id,
@@ -363,10 +365,10 @@ async def get_parents(
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
         term_id = await resolve_term_by_fields_or_404(
-            term_id, terminology, namespace, param_name="term_id"
+            term_id, terminology, namespace, param_name="term_id", readable=True,
         )
     else:
-        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id")
+        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id", readable=True)
 
     return await OntologyService.get_parents(term_id, namespace, relation_type=relation_type)
 
@@ -400,9 +402,9 @@ async def get_children(
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
         term_id = await resolve_term_by_fields_or_404(
-            term_id, terminology, namespace, param_name="term_id"
+            term_id, terminology, namespace, param_name="term_id", readable=True,
         )
     else:
-        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id")
+        term_id = await resolve_or_404(term_id, "term", namespace, param_name="term_id", readable=True)
 
     return await OntologyService.get_children(term_id, namespace, relation_type=relation_type)

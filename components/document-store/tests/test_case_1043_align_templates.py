@@ -3,11 +3,11 @@
 Provenance: CASE-1043 defect 2 (design: docs/design/merge-template-version-
 alignment.md). Version numbers are per install: an archive whose template
 history runs to v3 never lines up with a fresh bootstrap's v1 when templates
-are matched by (value, version). With align_templates, each archive version
-maps onto the target version whose schema can take its documents, documents
-are re-pinned to it, and documents that fit no target version are listed and
-not written. Runs the real engine against the test MongoDB, like
-test_merge_restore.
+are matched by (value, version). With align_templates, the versions the
+arriving documents use are decided, each mapping onto the target version
+whose schema can take its documents, documents are re-pinned to it, and
+documents that fit no target version are listed and not written. Runs the
+real engine against the test MongoDB, like test_merge_restore.
 """
 
 from __future__ import annotations
@@ -145,6 +145,11 @@ class TestAlignment:
         assert await _rows(mongo, "documents") == []
         warning = next(e for e in events if e.phase == "warning" and "not merged" in e.message)
         assert "1 document(s)" in warning.message
+        # The remedy the warning points at is the target-side converge, not a
+        # migrate of the archive: a migrated document's superseded rows still
+        # pin the old version, which then has to map too.
+        assert "restore-modes-merge-and-new-namespace.md" in warning.message
+        assert "wip-toolkit migrate" not in warning.message
         report = _result(events)
         [entry] = report["unplaceable_documents"]
         assert entry["document_id"] == "D1"

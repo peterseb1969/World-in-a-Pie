@@ -66,9 +66,13 @@ class HealthProbeFilter(logging.Filter):
         if not isinstance(args, tuple) or len(args) < 5:
             return True
         _client, method, path, _version, status = args[:5]
+        # uvicorn passes the status as an int; any other shape is not an
+        # access record this filter knows, so it is kept.
+        if not isinstance(status, (int, str)):
+            return True
         try:
             ok = int(status) < 400
-        except (TypeError, ValueError):
+        except ValueError:
             return True
         return not (
             ok and str(method) in _PROBE_METHODS and _PROBE_PATH.match(str(path))

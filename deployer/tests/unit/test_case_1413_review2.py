@@ -22,7 +22,6 @@ verbs were fixed:
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -189,18 +188,15 @@ def test_user_import_keeps_the_hashes_only_when_the_spec_is_saved(
 # ── the evidence a failed compose up is judged by reaches the real runtime ──
 
 
-@pytest.mark.skipif(
-    not (shutil.which("podman") or shutil.which("docker")), reason="no container runtime on PATH",
-)
-def test_the_container_listing_is_accepted_by_the_runtime() -> None:
+def test_the_container_listing_is_accepted_by_the_runtime(container_runtime: str) -> None:
     """The listing that decides whether a failed `compose up` moved anything
     asked for a field podman does not have (`{{.Id}}`): podman refused the
     format, the listing was None, and every failed up counted as a change.
     The unit tests mock the listing, and a runtime formats nothing (and so
     refuses nothing) without a row, so this lists every container."""
-    cli = "podman" if shutil.which("podman") else "docker"
     listing = subprocess.run(
-        [cli, "ps", "-a", "--format", _CONTAINER_ROW_FORMAT], capture_output=True, text=True,
+        [container_runtime, "ps", "-a", "--format", _CONTAINER_ROW_FORMAT],
+        capture_output=True, text=True, timeout=30,
     )
     assert listing.returncode == 0, listing.stderr
     if not listing.stdout.strip():

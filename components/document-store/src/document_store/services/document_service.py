@@ -16,7 +16,7 @@ from wip_auth.document_identity import (
     build_referent_resolutions,
     substitute_resolved_referents,
 )
-from wip_auth.registry_client import DependencyUnavailableError
+from wip_auth.registry_client import DependencyUnavailableError, registry_row_is_outage
 from wip_auth.synonym_lifecycle import (
     record_entry_lifecycle,
     undo_entry_lifecycle,
@@ -65,6 +65,7 @@ from .reference_validator import (
 from .registry_client import (
     RegistryError,
     RegistryUnreachableError,
+    SynonymFailure,
     get_registry_client,
     qualified_synonym_values,
 )
@@ -112,15 +113,35 @@ class _ItemOutcome(NamedTuple):
     counter: str
 
 
+def _synonym_failure_fields(failure: SynonymFailure) -> dict[str, Any]:
+    """The item fields for a document whose auto-synonym the Registry did not
+    record: the outage's when its own failure caused it, so a caller that
+    stops on an outage sees one; a refusal's when it settled the key."""
+    if not failure.outage:
+        return {"error": failure.reason, "error_code": "registry_error"}
+    return error_fields(RegistryUnreachableError(failure.reason))
+
+
+def _registry_row_fields(registry_result: dict) -> dict[str, Any]:
+    """The item fields for a Registry row that reports a failure.
+
+    The row is read by what it codes: the Registry's own failure is reported
+    as the outage the single-item path reports for the same fault, so a
+    caller that stops on an outage sees one; a row that settled this item is
+    reported with the code and details the Registry gave it."""
+    if registry_row_is_outage(registry_result):
+        return error_fields(RegistryUnreachableError(str(registry_result.get("error") or "")))
+    return {
+        "error": registry_result.get("error", "Failed to generate ID"),
+        "error_code": registry_result.get("error_code") or "registry_error",
+        "details": registry_result.get("details"),
+    }
+
+
 def _registry_error_outcome(i: int, registry_result: dict) -> _ItemOutcome:
     """The failed outcome of an item the Registry answered with an error."""
     return _ItemOutcome(
-        BulkResultItem(
-            index=i, status="error",
-            error=registry_result.get("error", "Failed to generate ID"),
-            error_code=registry_result.get("error_code") or "registry_error",
-            details=registry_result.get("details"),
-        ),
+        BulkResultItem(index=i, status="error", **_registry_row_fields(registry_result)),
         None,
         "failed",
     )
@@ -131,7 +152,11 @@ def _retired_stamps(doc: "Document") -> dict[Any, tuple[datetime | None, str | N
     insert fails: the row's _id and its own updated_at / updated_by, when the
     write takes it from active to inactive. Empty when the row is already
     inactive (the deleted head of a revival): there is nothing to give back,
-    and reactivating it would undelete the document."""
+    and reactivating it would undelete the document. The retire step still
+    stamps that head with the reviver's actor and time, and a failed revival
+    leaves those stamps there: the row is deleted either way, and its stamps
+    report the write that last ran on it. Only the delete's ``actor_note``
+    survives, since the retire step writes no note."""
     if doc.status != DocumentStatus.ACTIVE:
         return {}
     return {doc.id: (doc.updated_at, doc.updated_by)}
@@ -1869,10 +1894,15 @@ class DocumentService:
         is either the version the write retired or a successor that did land
         inactive behind it. ``prior`` maps each row the write took from active
         to inactive to the (updated_at, updated_by) it had before the write
-        stamped it, and those are restored with its status. A document none
-        of whose rows is in ``prior`` was not active before the write (a
-        revival of a deleted document), and is left as it is. True when a row
-        was reactivated.
+        stamped it, and those are restored with its status — so the stamps go
+        back only for a row this write took from active. A document none of
+        whose rows is in ``prior`` was not active before the write (a revival
+        of a deleted document): its status is left alone, so a failed revival
+        leaves the document deleted, and the stamp the retire step left on the
+        head stays — the repair holds no delete's stamps to put back. The
+        guard reads ``prior`` alone: a caller that omits it asserts nothing
+        about what it retired, and any document left without an active row is
+        reactivated. True when a row was reactivated.
         """
         coll = Document.get_motor_collection()
         if prior is not None and not await coll.find_one(
@@ -2546,8 +2576,11 @@ class DocumentService:
         self, document_id: str, revival: bool, namespace: str, actor: str,
     ) -> None:
         """Retire the Registry entry again after a revival whose write failed
-        — unless the document came back anyway (the write landed and what
-        failed came after it), when the Registry is right as it is."""
+        — unless the document has an active version after the failure, whoever
+        wrote it: this write landed and what failed came after it, or a
+        concurrent writer's head that the repair of a lost insert gave back.
+        Then the revival the Registry recorded is true, and retiring the entry
+        would leave an active document with a retired one."""
         if not revival:
             return
         latest = await self._find_latest_by_document_id(document_id, namespace)
@@ -4800,20 +4833,23 @@ class DocumentService:
         The candidates are the items reported ``created`` at version 1 that
         were not pinned to a version (a restore carries its archived synonyms
         instead) — the same rule as _create_new_document. One Registry call
-        covers them all; a document whose synonym is refused is rolled back
-        (its row deleted, its file references released) and its result turns
-        into a ``registry_error`` item. Returns the rolled-back document ids.
+        covers them all; a document whose synonym was not recorded is rolled
+        back (its row deleted, its file references released) and its result
+        turns into a ``registry_error`` item, labelled with the outage rule
+        when the Registry's own failure caused it. Returns the rolled-back
+        document ids.
         """
         candidates = _auto_synonym_candidates(results, validation_results)
         if not candidates:
             return set()
 
-        # A Registry that does not answer refuses every candidate as an
-        # outage (details.rule registry_unavailable), not as a refusal: a
-        # caller that stops on an outage (an import) must see it as one.
-        outage: dict[str, Any] | None = None
+        # A Registry that does not answer fails every candidate as an outage
+        # (details.rule registry_unavailable), not as a refusal: a caller that
+        # stops on an outage (an import) must see it as one. A row that codes
+        # the same fault for one document makes that document's item an
+        # outage too — the answer says nothing about the document.
         try:
-            refusals = await get_registry_client().register_auto_synonyms_per_item(
+            failures = await get_registry_client().register_auto_synonyms_per_item(
                 [
                     {
                         "document_id": results[pos].document_id,
@@ -4827,12 +4863,11 @@ class DocumentService:
                 created_by=actor,
             )
         except RegistryUnreachableError as e:
-            outage = error_fields(e)
-            refusals = [outage["error"]] * len(candidates)
-        reasons: dict[str, str] = {}
-        for (pos, _item, _vr), refusal in zip(candidates, refusals, strict=True):
-            if refusal is not None:
-                reasons[cast(str, results[pos].document_id)] = refusal
+            failures = [SynonymFailure(str(e), True)] * len(candidates)
+        reasons: dict[str, SynonymFailure] = {}
+        for (pos, _item, _vr), failure in zip(candidates, failures, strict=True):
+            if failure is not None:
+                reasons[cast(str, results[pos].document_id)] = failure
         # The document was born in this batch (its version 1 is), so every row
         # of it is this batch's: later items of the same identity wrote its
         # successors. All of them go, and every result naming it fails.
@@ -4852,11 +4887,11 @@ class DocumentService:
             ).delete()
             await self._release_entry_if_minted(document_id, minted=document_id in minted)
         for pos, result in enumerate(results):
-            if result.document_id in reasons and result.status != "error":
-                fields = outage or {
-                    "error": reasons[result.document_id], "error_code": "registry_error",
-                }
-                results[pos] = BulkResultItem(index=result.index, status="error", **fields)
+            failure = reasons.get(result.document_id or "")
+            if failure is not None and result.status != "error":
+                results[pos] = BulkResultItem(
+                    index=result.index, status="error", **_synonym_failure_fields(failure),
+                )
         return set(reasons)
 
     async def bulk_create(

@@ -35,7 +35,7 @@ import copy
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from wip_archive.remap import IDRemapper
 
@@ -114,9 +114,10 @@ _DRAFT_STATUS = "draft"
 # never refuses the merge: the target keeps its own status, and the difference
 # is reported like a cosmetic one. Unlike a term's, this retirement does not
 # travel — deactivating a target template or terminology is an operator's
-# decision, never a merge side effect. A draft is the exception, and is judged
-# by _status_split: a definition that was never activated differs from one
-# that was.
+# decision, never a merge side effect. A draft is the exception, and only a
+# template has one (a terminology is active or inactive): judged by
+# _status_split, a definition that was never activated differs from one that
+# was.
 _DEFINITION_LIFECYCLE_FIELDS = frozenset({"status"})
 
 # Vocabulary metadata. A difference here does not make two definitions
@@ -183,8 +184,9 @@ class VersionAlignment:
     # through a version reference: it is the source's history, reported but
     # never compared, mapped or refused.
     history: bool = False
-    # Arriving documents use it, and it cannot be merged at all (an archived
-    # draft): the merge is refused.
+    # In scope for the merge — arriving documents pin it, or a version they pin
+    # names it — and it cannot be merged at all (an archived draft): the merge
+    # is refused.
     refused: bool = False
 
 
@@ -409,9 +411,10 @@ def _status_split(
     the target is an operator's decision and never a merge side effect.
 
     A draft is not a retirement. It marks a definition that was never activated
-    — never reference-validated, and not usable by documents — so a draft
-    against an active definition is a real difference about what the two sides
-    hold, and it refuses the pair rather than silently keeping one of them."""
+    — never reference-validated, and not usable by documents — so a draft on
+    either side, against an active or an inactive definition, is a real
+    difference about what the two sides hold, and it refuses the pair rather
+    than silently keeping one of them."""
     differing = _status_differs(fields, archive, target)
     if not differing:
         return [], []
@@ -469,12 +472,13 @@ def _judge_aligned_pair(
 
 
 def _pinned_draft(value: str, version: int) -> Incompatibility:
-    """The refusal of an archived draft version that arriving documents use."""
+    """The refusal of an archived draft version the merge takes in scope."""
     return Incompatibility(
         entity_type="templates",
         name=f"{value} v{version}",
         reason=(
-            "is a draft in the archive, yet arriving documents use it: no "
+            "is a draft in the archive, yet the merge takes it in scope "
+            "(arriving documents pin it, or a version they pin names it): no "
             "document can be written against a draft, so the archive does not "
             "hold what it claims"
         ),
@@ -498,7 +502,7 @@ def _judge_aligned_version(
         plan.incompatibilities.append(_pinned_draft(value, version.archive_version))
         version.target_version = None
         version.refused = True
-        version.reason = "a draft, yet arriving documents use it"
+        version.reason = "a draft, yet in scope for the merge"
         return False
     if version.target_version is None:
         return False
@@ -1380,7 +1384,8 @@ class DefinitionsPlanner:
         # that matched and was dropped afterwards was dropped by the versions it
         # pins, not by its own fields.
         matched_on_schema = {key: bool(versions) for key, versions in candidates.items()}
-        _narrow(candidates, context)
+        # _narrow only filters each list, so no None enters these int lists.
+        _narrow(cast(dict[_VersionKey, list[int | None]], candidates), context)
         chosen = _choose(candidates, context)
         for key in rows_by_key:
             plan.alignment[key[0]].versions[key[1]] = VersionAlignment(
@@ -1473,9 +1478,10 @@ class DefinitionsPlanner:
         status follows the rule every other template pair follows
         (_status_split): active against inactive is reported as the target's
         kept. A target draft is never mapped onto (_preferred_targets). An
-        archive draft that arriving documents use is refused, mapped or not:
-        no document can be written against a draft, so an archive whose
-        documents pin one does not hold what it claims."""
+        archive draft in scope — pinned by arriving rows, or named by a
+        version they pin — is refused, mapped or not: no document can be
+        written against a draft, so an archive that takes one in scope does
+        not hold what it claims."""
         by_version = {int(t.get("version") or 1): t for t in targets}
         for row in rows:
             version = alignment.versions.get(int(row.get("version") or 1))

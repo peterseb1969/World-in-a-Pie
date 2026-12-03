@@ -234,6 +234,8 @@ build_python_with_libs() {
     # Copy service files into temp build context
     cp "${svc_dir}/Dockerfile" "$tmpdir/"
     cp "${svc_dir}/requirements-docker.txt" "$tmpdir/"
+    # The FastAPI/pydantic pins the service Dockerfiles install under
+    cp "${PROJECT_ROOT}/constraints-api.txt" "$tmpdir/"
     [[ -d "${svc_dir}/src" ]] && cp -r "${svc_dir}/src" "$tmpdir/src"
     [[ -d "${svc_dir}/config" ]] && cp -r "${svc_dir}/config" "$tmpdir/config"
 

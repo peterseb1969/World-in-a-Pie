@@ -243,10 +243,14 @@ def _restore_requester(request: Request, identity: UserIdentity) -> RestoreReque
     when it creates or configures a namespace: with the caller's own
     credential, passed on as it arrived, so the Registry judges the caller.
     An API key and an OIDC login's bearer token are passed on; with auth off
-    there is nothing to pass (the Registry runs the same mode). A login a
-    gateway forwarded has no credential of its own here — the request carries
-    the gateway's key — so it has none to pass on. The credential lives only
-    in the job's memory."""
+    there is nothing to pass (the Registry runs the same mode). A login the
+    auth gateway forwarded has no credential of its own: the gateway hands on
+    identity headers and no key, and the request reached this service under the
+    app's key, which is not the requester's to lend — so there is none to pass
+    on, and the restore cannot create or configure a namespace. That is the
+    settled shape rather than a provisional one: an app request is authorized as
+    the app, so a gateway-forwarded login brings no user credential here. The
+    credential lives only in the job's memory."""
     from ..services.backup_engine import RestoreRequester
 
     config = get_auth_config()
@@ -544,7 +548,9 @@ async def start_restore(
         False,
         description=(
             "Merge only — match templates by value instead of by version "
-            "number: each archive template version maps onto the target "
+            "number. Only the versions the arriving documents use are "
+            "decided (with the versions those name); the rest are history, "
+            "never judged. Each decided version maps onto the target "
             "version whose schema can take its documents, documents are "
             "re-pinned to it, and documents no target version can take are "
             "listed and not merged. For an archive from another install, "
@@ -1102,10 +1108,11 @@ async def start_validation(
     """Check that a namespace's data is internally consistent.
 
     Every reference resolves — template, term, document, file — every
-    document's stored identity hash still matches its own content, and each
+    document's stored identity hash still matches its own content, each
     document's current version has a value for every field its pinned
     template version declares mandatory (nested objects and array items
-    against their own pinned versions). This is the
+    against their own pinned versions), and no `document_id` is held by two
+    namespaces. This is the
     referential twin of reporting-sync's parity check: that one compares
     MongoDB against PostgreSQL, this one compares MongoDB against itself.
 
@@ -1118,7 +1125,9 @@ async def start_validation(
     Findings do not fail the job. The check ran and its answer is the
     deliverable: the job completes, `result.status` is healthy / warning /
     error / incomplete (a check could not run because a store did not
-    answer), and `result.issues` carries a capped sample.
+    answer), and `result.issues` carries a capped sample. A check these
+    parameters switched off is named in `result.summary.checks_disabled` —
+    the record then says what the run never looked at.
     """
     await check_namespace_permission(identity, namespace, "read")
 

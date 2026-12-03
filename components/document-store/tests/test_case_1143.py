@@ -122,6 +122,8 @@ async def test_pattern_and_range_rules_hold_only_under_their_conditions(client, 
     {"type": "dependency", "conditions": [{"field": "kind", "operator": "exists"}]},
     {"type": "pattern", "target_field": "code"},
     {"type": "no_such_rule", "target_field": "code"},
+    # An unhashable type is not a dict key: it is refused like any unknown one.
+    {"type": ["pattern"], "target_field": "code"},
 ])
 async def test_a_rule_that_cannot_be_evaluated_is_refused_not_a_500(client, auth_headers, rule):
     errors = await _validate(client, auth_headers, FIELDS, [{"kind": "ship", "code": "X"}], [rule])

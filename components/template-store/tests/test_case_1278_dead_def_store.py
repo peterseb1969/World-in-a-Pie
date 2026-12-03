@@ -95,9 +95,9 @@ async def test_a_dead_def_store_is_asked_once_for_the_whole_scan(
                return_value=down):
         resp = await client.get(INTEGRITY, headers=auth_headers, params={"limit": 0})
 
-    assert resp.status_code == 503, resp.text
+    assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] != "healthy", body
+    assert body["status"] == "incomplete", body
     assert len(down.calls) == 1, f"Def-Store was asked {len(down.calls)} times"
     reasons = [s["reason"] for s in _skips_for(body, mine)]
     assert len(reasons) == 3, reasons
@@ -155,7 +155,8 @@ async def test_the_next_scan_asks_again(client: AsyncClient, auth_headers):
     with patch("template_store.services.integrity_service.get_def_store_client",
                return_value=_CountingDefStore(DefStoreError("connection refused", unavailable=True))):
         first = await client.get(INTEGRITY, headers=auth_headers, params={"limit": 0})
-    assert first.status_code == 503, first.text
+    assert first.status_code == 200, first.text
+    assert _skips_for(first.json(), mine), "the outage scan named nothing unchecked"
 
     up = _CountingDefStore()
     with patch("template_store.services.integrity_service.get_def_store_client",

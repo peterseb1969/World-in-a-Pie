@@ -6,6 +6,10 @@ the same file, and release notes stop conflicting on rebase. CI
 (`scripts/release-notes.py check`) refuses a malformed fragment and refuses a
 recreated `docs/releases/unreleased.md`.
 
+A change that alters a documented rule corrects the unreleased fragments that
+state it, in the same commit, so the note and the rule it describes never
+disagree on `develop`.
+
 ## A fragment
 
 `case-<n>-<short-slug>.md`. Two entries on one case are two files.
@@ -47,5 +51,14 @@ fences (the section heading comes from `section`).
 - Versions are never edited for a fix: libraries compute theirs, and the
   platform components keep the last release's number until the next cut.
 
-The `000-pre-fragments-*.md` files are the old `unreleased.md`, frozen at the
-cut-over, one per section it had.
+The `000-pre-fragments-*.md` files are the old `unreleased.md`, kept as it
+stood at the cut-over, one per section it had. Nothing is added to them and no
+entry is dropped, but the next cut ships their text as it stands — so a
+statement the platform has since reversed is corrected where it stands. An edit
+to one of these files is allowed for that: one correction per commit, naming
+the case. They stay outside the no-shared-file rule because nothing is appended
+to them: an edit rewrites an entry that is already there, where every lane
+would otherwise add its own line. That removes the append conflict, not every
+conflict — two lanes correcting the same entry still overlap, and the lane that
+rebases second resolves it. Which is why a correction stays one commit and
+names its case.

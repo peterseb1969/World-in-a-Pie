@@ -29,6 +29,7 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
     "prepack": "npm run build",
     "clean": "rm -rf dist",
     "generate-types": "tsx scripts/generate-types.ts",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@types/node": "^24.19.4",
     "@vitest/coverage-v8": "^3.0.0",
     "eslint": "^9.0.0",
     "openapi-typescript": "^7.6.0",

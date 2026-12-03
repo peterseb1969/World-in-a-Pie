@@ -240,7 +240,10 @@ class TestVerifyPhase:
         await eng._reporting_phase_verify("ns1", skip_documents=False)
         assert not any(ev.phase == "warning" for ev in events)
         messages = [ev.message for ev in events if ev.phase == "phase_reporting_parity"]
-        assert any("reporting catching up: 10 of 1000 rows" in m for m in messages)
+        assert any(
+            "reporting catching up: 10 of 1000 document rows, 0 term-table rows" in m
+            for m in messages
+        )
         assert "reporting verified" in messages[-1]
 
     @pytest.mark.asyncio
@@ -267,6 +270,14 @@ class TestVerifyPhase:
         await eng._reporting_phase_verify("ns1", skip_documents=False)
         assert not any(ev.phase == "warning" for ev in events)
         assert eng._reporting_verdicts["ns1"]["status"] == "verified"
+        # Term rows are terms, not documents: the progress line keeps them
+        # beside the document count instead of adding them into a sum that is
+        # then compared against an expectation in documents, which the total
+        # could exceed.
+        assert any(
+            "reporting catching up: 100 of 100 document rows, 5 term-table rows" in m
+            for m in (ev.message for ev in events if ev.phase == "phase_reporting_parity")
+        )
 
     @pytest.mark.asyncio
     async def test_no_progress_gives_up_after_the_stall_window(self):

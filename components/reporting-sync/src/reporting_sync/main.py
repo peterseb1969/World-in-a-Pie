@@ -13,9 +13,10 @@ import io
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 from urllib.parse import quote
 
 import asyncpg
@@ -503,13 +504,18 @@ async def _retire_archived_status(pool: asyncpg.Pool) -> None:
 # overall deadline — a step that cannot complete keeps trying until it does.
 _BACKFILL_FIRST_DELAY = 5.0
 _BACKFILL_MAX_DELAY = 60.0
-# How long one step may report itself as progress: after this many failed
-# attempts in a row it releases its definitions scope. A source that has not
-# answered five times is an outage of that source, and holding the scope for it
-# would tell every namespace in the install that its reporting is still being
-# written, which stops every check that could name a real gap. The retries go
-# on; only the claim ends — the rule the closure maintainer applies to its own
-# rebuild retries (term_closure.REPORTED_AS_GAP_AFTER_FAILURES).
+# How long one step may report itself as progress: after this many attempts in a
+# row that got no further than the ones before it, it releases its definitions
+# scope. A source that has not answered five times is an outage of that source,
+# and a listing that stops reaching more rows is a fault retrying will not heal;
+# holding the scope through either would tell every namespace in the install that
+# its reporting is still being written, which stops every check that could name a
+# real gap. An attempt that reached more rows than any earlier one is progress and
+# starts the count over, because rows are landing and the tables are not a gap
+# anyone should be told to rebuild. The retries go on in both cases; only the
+# claim ends — the same bound the closure maintainer puts on its rebuild retries,
+# where one is as good as no progress because a rebuild is one transaction
+# (term_closure.REPORTED_AS_GAP_AFTER_FAILURES).
 _BACKFILL_CLAIM_LIMIT = 5
 _backfill_sleep = asyncio.sleep  # replaced in tests
 
@@ -521,6 +527,18 @@ async def _source_healthy(base_url: str) -> bool:
             return (await client.get(f"{base_url}/health")).status_code == 200
     except httpx.HTTPError:
         return False
+
+
+def _reached_more_rows(total: Any, best: int) -> int | None:
+    """An attempt's row count, when it got further than any attempt before it.
+
+    A sweep reports how many rows it got through, so a larger count means its
+    listing advanced. A listing that fails at the same point every attempt
+    reports the same count and re-upserts what is already there: rows are not
+    landing, and calling that progress would hold the instance-wide claim for the
+    life of a fault retrying cannot heal.
+    """
+    return total if isinstance(total, int) and total > best else None
 
 
 async def _backfill_until_complete(
@@ -540,22 +558,28 @@ async def _backfill_until_complete(
     While the step has attempts left to claim (`claim` is its definitions
     scope, held across the wait as well as the write), the tables hold what the
     attempts so far wrote and no listing has been proved complete, so a parity
-    check landing there has to hear "still syncing", not a proven gap. Past
-    `_BACKFILL_CLAIM_LIMIT` failed attempts in a row the claim is dropped:
-    a step that cannot reach its source is not progress, and claiming it for
-    the life of the outage holds the whole instance's reporting open and
-    silences every check that could name a gap. Retrying continues either way.
+    check landing there has to hear "still syncing", not a proven gap. An
+    attempt that reached more rows than any earlier one is progress and restarts
+    the count: the sweep is filling the tables, and calling that state a gap the
+    operator should rebuild would drop rows a sync is writing. Past
+    `_BACKFILL_CLAIM_LIMIT` attempts in a row that got no further the claim is
+    dropped: a step that cannot reach its source, or whose listing is stuck at
+    one page, is not progress, and claiming it for the life of the fault holds
+    the whole instance's reporting open and silences every check that could name
+    a gap. Retrying continues either way.
     """
     delay = _BACKFILL_FIRST_DELAY
     attempt = 0
-    failures = 0
+    stalls = 0
+    best_total = 0
     while True:
         attempt += 1
         async with contextlib.AsyncExitStack() as held:
-            if claim is not None and failures < _BACKFILL_CLAIM_LIMIT:
+            if claim is not None and stalls < _BACKFILL_CLAIM_LIMIT:
                 await held.enter_async_context(claim())
             if not await _source_healthy(source_url):
                 outcome = f"{source_url} not healthy"
+                total = None
             else:
                 try:
                     result = await sync()
@@ -565,13 +589,19 @@ async def _backfill_until_complete(
                     logger.info(f"Initial {label} sync complete (attempt {attempt}): {result}")
                     return
                 outcome = f"listing incomplete: {result}"
-            failures += 1
-            if failures == _BACKFILL_CLAIM_LIMIT:
-                logger.warning(
-                    f"Initial {label} sync has failed {failures} times in a row: it stops "
-                    "reporting itself as progress, so parity checks run against what the "
-                    "tables hold; retrying continues"
-                )
+                total = result.get("total")
+            further = _reached_more_rows(total, best_total)
+            if further is not None:
+                best_total = further
+                stalls = 0
+            else:
+                stalls += 1
+                if stalls == _BACKFILL_CLAIM_LIMIT:
+                    logger.warning(
+                        f"Initial {label} sync has made no progress in {stalls} attempts "
+                        "in a row: it stops reporting itself as progress, so parity "
+                        "checks run against what the tables hold; retrying continues"
+                    )
             logger.warning(
                 f"Initial {label} sync not complete (attempt {attempt}, {outcome}); "
                 f"retrying in {delay:.0f}s"
@@ -595,11 +625,12 @@ async def _initial_metadata_sync(batch_sync_service: BatchSyncService) -> None:
 
     A step holds the definitions scope while it still claims progress — across
     its waits included, since between two attempts the tables hold what the
-    attempts so far wrote and no parity check may read that as a proven gap.
-    Once a step cannot reach its source, that claim ends after a bounded number
-    of attempts (see _BACKFILL_CLAIM_LIMIT): the outage is one source's, and the
-    instance-wide scope it would otherwise hold keeps every namespace's parity
-    check from answering.
+    attempts so far wrote and no parity check may read that as a proven gap. A
+    step that gets further with each attempt keeps that claim, however many
+    attempts it takes; once a step stops reaching more rows than before, the
+    claim ends after a bounded number of attempts (see _BACKFILL_CLAIM_LIMIT):
+    the fault is one source's, and the instance-wide scope it would otherwise
+    hold keeps every namespace's parity check from answering.
     """
     async def step(label: str, source_url: str, sweep: Callable[[], Awaitable[dict[str, Any]]]) -> None:
         await _backfill_until_complete(
@@ -1867,14 +1898,23 @@ class AggregatedIntegrityResult(BaseModel):
             "service's scan did not cover everything: some checks could not "
             "run, or the limit cut the scan short; services_incomplete and "
             "services_truncated say which), healthy only when every service "
-            "checked everything"
+            "checked everything. A check the caller switched off is not one "
+            "that went unchecked: it changes no verdict here and is named in "
+            "checks_disabled, so a healthy can cover less than a full scan did"
         ),
     )
     checked_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC)
     )
     services_checked: list[str] = Field(default_factory=list)
-    services_unavailable: list[str] = Field(default_factory=list)
+    services_unavailable: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Services that gave no verdict at all: unreachable, or an answer "
+            "that carries no scan result. A service that answered and could not "
+            "check everything is in services_incomplete, not here"
+        ),
+    )
     services_incomplete: list[str] = Field(
         default_factory=list,
         description=(
@@ -1889,16 +1929,27 @@ class AggregatedIntegrityResult(BaseModel):
             "the window was checked, the rest was not scanned"
         ),
     )
+    checks_disabled: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Checks the stores report that the request switched off "
+            "(check_term_refs=false), by the check names the stores' summaries "
+            "use. What the caller did not ask for is not an unchecked check: it "
+            "changes no verdict and appears in no services_* list — but the run "
+            "covered less than a full scan, and the answer says so"
+        ),
+    )
     summary: IntegritySummary = Field(default_factory=IntegritySummary)
     issues: list[IntegrityIssue] = Field(default_factory=list)
 
 
-# Upstream statuses meaning "nothing found, but not everything was checked"
-# (document-store: incomplete; template-store: unknown). A store decides its
-# status by its worst finding first, so one that found something and also
-# could not run every check answers warning or error: its skipped-check
+# Upstream statuses meaning "not everything was checked". Both stores answer
+# `incomplete`; `unknown` is what template-store answered before the platform
+# settled on one word for it, and is still read. The status alone is never the
+# signal: a store that found orphans answers error, and the two stores rank a
+# skipped check against a found issue differently, so the skipped-check
 # counters (document-store summary.checks_not_run, template-store
-# summary.checks_skipped) are read as well, whatever the status.
+# summary.checks_skipped) are read whatever the status.
 _UPSTREAM_INCOMPLETE = ("incomplete", "unknown")
 
 # Budget for template-store's scan. Document-store's scales with its limit:
@@ -1910,14 +1961,42 @@ def _document_store_timeout(document_limit: int) -> float:
     return 1800.0 if document_limit == 0 else max(120.0, document_limit * 0.012)
 
 
+class _StoreScan(NamedTuple):
+    """One store's answer to the integrity scan.
+
+    `body` is its verdict, or None when nothing readable as a verdict arrived.
+    `refused` says the store answered with a failure status (5xx): its scan
+    stopped short somewhere, so even a clean-looking body is not a full one.
+    """
+
+    body: dict[str, Any] | None
+    refused: bool
+
+
+def _verdict_body(body: Any) -> dict[str, Any] | None:
+    """The body when it carries a scan verdict, else None.
+
+    A verdict is the store's own result shape — a status and a summary. An
+    error envelope (`{"detail": …}`), an HTML error page or a proxy's answer
+    says nothing about the data, and reading one as a clean scan would be the
+    worse mistake.
+    """
+    if isinstance(body, dict) and "status" in body and "summary" in body:
+        return cast(dict[str, Any], body)
+    return None
+
+
 async def _ask_store_integrity(
     name: str, base_url: str, params: dict[str, Any], timeout: float
-) -> dict[str, Any] | None:
-    """One store's integrity body, or None when it gave no verdict.
+) -> _StoreScan:
+    """One store's integrity answer.
 
-    Unreachable, or any status but 200: the store could not check, so the
-    aggregator names it as unavailable. It never raises — one dead store does
-    not cost the other store's verdict.
+    A verdict is folded whatever the status code: a store that scanned and
+    could not check everything still found things worth reporting, and it says
+    so in its body. No answer at all — unreachable, a body that is not JSON,
+    or one that carries no verdict — is the only case with nothing to fold, and
+    the aggregator names that store unavailable. It never raises — one dead
+    store does not cost the other store's verdict.
     """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -1928,18 +2007,25 @@ async def _ask_store_integrity(
             )
     except Exception as e:
         logger.error(f"Failed to reach {name} for integrity check: {e}")
-        return None
-    if response.status_code != 200:
-        logger.warning(f"{name} integrity check failed: {response.status_code}")
-        return None
+        return _StoreScan(None, False)
+    refused = response.status_code >= 400
+    if refused:
+        logger.warning(f"{name} integrity check answered {response.status_code}")
     try:
         body = response.json()
     except ValueError:
-        # A 200 that is not JSON (an unrouted path through Caddy answers 200
-        # with an empty body) is no verdict either.
-        logger.warning(f"{name} integrity check answered 200 without a JSON body")
-        return None
-    return cast(dict[str, Any], body) if isinstance(body, dict) else None
+        # Not JSON (an unrouted path through Caddy answers 200 with an empty
+        # body, a proxy answers an error page) is no verdict either.
+        logger.warning(
+            f"{name} integrity check answered {response.status_code} without a JSON body"
+        )
+        return _StoreScan(None, refused)
+    verdict = _verdict_body(body)
+    if verdict is None:
+        logger.warning(
+            f"{name} integrity check answered {response.status_code} without a verdict body"
+        )
+    return _StoreScan(verdict, refused)
 
 
 def _fold_template_store(
@@ -2008,6 +2094,17 @@ def _fold_document_store(
     return incomplete, truncated, issues
 
 
+def _store_disabled_checks(body: dict[str, Any]) -> list[str]:
+    """What this store's answer says the caller switched off.
+
+    The store owns the naming — it lists the checks it did not do because it was
+    told not to — and the aggregate mirrors them, deduped in scan order. A run
+    the operator aimed at a subset then reads differently from one that scanned
+    everything, in this answer and in whatever keeps it.
+    """
+    return [str(check) for check in body.get("summary", {}).get("checks_disabled") or []]
+
+
 @router.get("/health/integrity", dependencies=[_PRIVILEGED], response_model=AggregatedIntegrityResult)
 async def aggregated_integrity_check(
     template_status: str | None = None,
@@ -2034,7 +2131,9 @@ async def aggregated_integrity_check(
         document_status: Filter documents by status ('active', 'inactive')
         template_limit: Maximum templates to check (default 0 = unbounded / full scan)
         document_limit: Maximum documents to check (default 0 = unbounded / full scan)
-        check_term_refs: Whether to check term references in documents (default true)
+        check_term_refs: Whether to check term references in documents (default
+            true). Off, the answer names it in `checks_disabled` — the run
+            covered less than a full scan, and says so.
         recent_first: Scan the most-recently-updated documents first (default false)
 
     Returns:
@@ -2053,7 +2152,7 @@ async def aggregated_integrity_check(
 
     # Both stores are asked at once: one after the other makes the worst case
     # the sum of their budgets instead of the larger of the two.
-    template_body, document_body = await asyncio.gather(
+    template_answer, document_answer = await asyncio.gather(
         _ask_store_integrity(
             "template-store", settings.template_store_url, tpl_params, _TEMPLATE_STORE_TIMEOUT,
         ),
@@ -2067,20 +2166,28 @@ async def aggregated_integrity_check(
     services_unavailable: list[str] = []
     services_incomplete: list[str] = []
     services_truncated: list[str] = []
+    checks_disabled: list[str] = []
     all_issues: list[IntegrityIssue] = []
     summary = IntegritySummary()
 
     # Folded in a fixed order (not completion order), so the lists and the
     # issue order read the same every run.
-    for name, body, fold in (
-        ("template-store", template_body, _fold_template_store),
-        ("document-store", document_body, _fold_document_store),
+    for name, answer, fold in (
+        ("template-store", template_answer, _fold_template_store),
+        ("document-store", document_answer, _fold_document_store),
     ):
-        if body is None:
+        if answer.body is None:
             services_unavailable.append(name)
             continue
         services_checked.append(name)
-        incomplete, truncated, issues = fold(body, summary)
+        incomplete, truncated, issues = fold(answer.body, summary)
+        for check in _store_disabled_checks(answer.body):
+            if check not in checks_disabled:
+                checks_disabled.append(check)
+        # A store that answered on a failure status did not finish its scan,
+        # even when its body lists no skipped check: it could say the count,
+        # not the answer.
+        incomplete = incomplete or answer.refused
         if incomplete:
             services_incomplete.append(name)
         elif truncated:
@@ -2108,6 +2215,7 @@ async def aggregated_integrity_check(
         services_unavailable=services_unavailable,
         services_incomplete=services_incomplete,
         services_truncated=services_truncated,
+        checks_disabled=checks_disabled,
         summary=summary,
         issues=all_issues,
     )
@@ -2553,7 +2661,7 @@ def _base_tables_by_schema(raw_tables: list[Any]) -> dict[str, set[str]]:
     return by_schema
 
 
-def _entity_of_relation(tname: str, tables: set[str] = frozenset()) -> str | None:
+def _entity_of_relation(tname: str, tables: AbstractSet[str] = frozenset()) -> str | None:
     """The entity a doc_* relation belongs to: doc_x, doc_x__v3 and
     doc_x__entities all belong to x, and so does the truncated name
     PostgreSQL stores for a long base's __entities view (``tables``, the
@@ -2567,7 +2675,7 @@ def _entity_of_relation(tname: str, tables: set[str] = frozenset()) -> str | Non
     return re.sub(r"__v\d+$", "", base)
 
 
-def _entities_view_base(tname: str, tables: set[str]) -> str | None:
+def _entities_view_base(tname: str, tables: AbstractSet[str]) -> str | None:
     """The base whose identity-core view this name is: ``<base>__entities``,
     or the name PostgreSQL stored for it when ``<base>__entities`` was
     longer than 63 bytes. That truncated name is recognised by a version
@@ -2724,7 +2832,7 @@ def _entity_entry(entities: dict[tuple[str, str], dict], schema: str, base: str)
 
 def _group_relation(
     entities: dict[tuple[str, str], dict], schema: str, tname: str, is_view: bool,
-    count: int | None, tables: set[str] = frozenset(),
+    count: int | None, tables: AbstractSet[str] = frozenset(),
 ) -> None:
     """Place a doc_* relation under its entity: a version table adds a
     version and its rows, the __entities view and the bare view mark the

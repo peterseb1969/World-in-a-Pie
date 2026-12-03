@@ -67,8 +67,11 @@ async def _start_deletion(prefix: str, force: bool, deleted_by: str | None):
               "stopped on a failed step and must be finished with resume-delete first "
               "(the namespace stays locked for that one), or the deletion that held "
               "the name finished while this one was being stored"},
-        503: {"description": "The deletion could not be started (its journal could not be "
-              "stored); nothing was deleted and the namespace is unlocked again"},
+        503: {"description": "The deletion could not be started (its journal or its steps "
+              "could not be stored); nothing was deleted. The detail says what the "
+              "namespace was left as: not locked at all, given its prior status back, "
+              "or, when its lock could not be released, still locked until resume-delete "
+              "finishes its deletion"},
     },
 )
 async def delete_namespace(
@@ -237,9 +240,10 @@ async def deletion_step_keys(
         400: {"description": "A namespace locked with no journal has inbound references "
               "that need force"},
         404: {"description": "No unfinished deletion of this namespace"},
-        409: {"description": "The deletion is running already, or a namespace holds "
-              "the prefix again with the deleted one's id (an ID-preserving restore): "
-              "resuming would delete its data"},
+        409: {"description": "The deletion is running already; or a namespace holds the "
+              "prefix again and cannot be told from the one that deletion was to remove "
+              "(an ID-preserving restore, or an id missing on either side); or the "
+              "namespace's lock names another deletion's journal"},
         503: {"description": "The journal of a namespace locked with no journal could not "
               "be built; nothing was deleted, and it stays locked"},
     },
@@ -260,9 +264,11 @@ async def resume_deletion(
     reporting rows), and runs every step not completed. A namespace locked
     with no journal gets one, requested by the caller; its inbound references
     need force as they do for a deletion. 409 while the deletion is running
-    already, and while a namespace holds the prefix again under the deleted
-    one's id (an ID-preserving restore): every step deletes by namespace, so
-    resuming would delete its data.
+    already, while a namespace holds the prefix again and cannot be told from
+    the one that deletion was to remove (an ID-preserving restore reproduces
+    its namespace id), or while the namespace's lock names another deletion's
+    journal: every step deletes by namespace name, and none of them may run
+    against the namespace that holds it now.
     There is no abandon: a partly deleted namespace is finished, not undone.
     """
     try:

@@ -40,6 +40,9 @@ export interface CreateTerminologyRequest {
   unique_names?: boolean
   metadata?: Partial<TerminologyMetadata>
   created_by?: string
+  /** Pre-assigned terminology id, for restore and migration: the Registry uses it
+   * as it is instead of generating one. */
+  terminology_id?: string
 }
 
 export interface UpdateTerminologyRequest {
@@ -119,6 +122,9 @@ export interface CreateTermRequest {
   translations?: TermTranslation[]
   metadata?: Record<string, unknown>
   created_by?: string
+  /** Pre-assigned term id, for restore and migration: the Registry uses it as it
+   * is instead of generating one. */
+  term_id?: string
 }
 
 /** A term's value is its identity and cannot be updated: create the new

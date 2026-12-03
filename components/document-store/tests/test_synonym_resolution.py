@@ -40,7 +40,10 @@ class TestDocumentSynonymResolution:
         returned 500 because contextlib.suppress passed the unresolved synonym
         directly to MongoDB.
         """
-        with patch("wip_auth.fastapi_helpers.resolve_entity_id", side_effect=mock_resolve):
+        # The filter also asks where the resolved template lives (a hidden one
+        # reads as unknown); the mocked id has no Registry entry to ask.
+        with patch("wip_auth.fastapi_helpers.resolve_entity_id", side_effect=mock_resolve), \
+                patch("wip_auth.fastapi_helpers.entity_namespace", return_value="test-ns"):
             resp = await client.get(
                 "/api/document-store/documents?template_id=PERSON&namespace=test-ns",
                 headers=auth_headers,

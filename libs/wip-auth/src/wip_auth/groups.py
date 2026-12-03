@@ -23,8 +23,24 @@ SERVICES_GROUP: Final = "wip-services"
 # Groups whose callers act for the platform rather than for one namespace:
 # their keys are never scoped (namespaces=None, see privileged_scope_error),
 # and they pass the platform-level gates (system endpoints, reserved
-# synonyms, stack-wide backup). Not a permission on namespace data: that is
-# the Registry's answer per request.
+# synonyms, stack-wide backup). Membership is not the per-namespace
+# permission: the stores ask the Registry that question, and its answer
+# gives admin everywhere to wip-admins alone, leaving a wip-services key
+# with its grants. At the Registry's own doors the group is wider, read AND
+# write, on every namespace not locked for deletion: resolution and search,
+# synonym add/remove/merge (which ask write through the same flag), and the
+# entry allocation and mutation routes — register, provision, reserve,
+# activate, PUT and DELETE /entries — which need a privileged key and
+# consult no namespace at all.
+#
+# The stores gate a further set of doors by group rather than by namespace,
+# and a services key passes those too: reporting-sync's raw SQL (POST /query,
+# POST /export/csv) runs a privileged key on the reader pool, which reads
+# every namespace's schema, and reporting-sync's operator routes, the
+# integrity scans (GET /health/integrity) and namespace storage-object
+# deletion are listed by group precisely because a service key holds no
+# grants to gate them with. So "no further than its grants" holds of the
+# per-namespace permission check, and of nothing on either list above.
 PRIVILEGED_GROUPS: Final = frozenset({ADMIN_GROUP, SERVICES_GROUP})
 
 

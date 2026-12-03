@@ -24,6 +24,14 @@ import pytest
 
 from reporting_sync.batch_sync import BatchSyncService
 from reporting_sync.models import SyncStatus
+from reporting_sync.parity import (
+    FAILED,
+    UNVERIFIED,
+    DerivedTableParity,
+    NamespaceParityResult,
+    TemplateParity,
+    _set_verdict,
+)
 from reporting_sync.parity_monitor import ParityMonitor
 from reporting_sync.worker import SyncWorker
 
@@ -96,6 +104,26 @@ def _stub_sweep(monkeypatch: pytest.MonkeyPatch, service: BatchSyncService, body
         return {"synced": 0, "failed": 0, "total": 0, "complete": True}
 
     monkeypatch.setattr(service, body, fake)
+
+
+def _half_written_terms() -> NamespaceParityResult:
+    """What a parity check computes over term tables a sweep has filled part-way:
+    the structure is there and the documents match, the term rows are short."""
+    return NamespaceParityResult(
+        namespace=NS,
+        schema_name=NS,
+        schema_present=True,
+        table_count=1,
+        templates=[TemplateParity(
+            template_value="T1", table_present=True, version_tables=[1],
+            view_present=True, bookkeeping_row=True, counts_match=True,
+            expected_documents=0, actual_rows=0,
+        )],
+        derived_tables=[DerivedTableParity(
+            table="terms", expected_rows=2500, actual_rows=1000, issue="terms_mismatch",
+        )],
+        derived_issues=1,
+    )
 
 
 class TestSweepsRecordThemselves:
@@ -482,6 +510,214 @@ class TestTheBackfillWaitsAreCovered:
         asyncio.run(scenario())
 
         assert marks == [True, False]
+
+
+class TestTheClaimFollowsProgress:
+    """A quota of failed attempts bound the claim too wide. A short listing is a
+    "failure" in the step's counting, but an attempt that got through more of the
+    corpus than the one before it wrote rows: the tables are half full because the
+    sweep is still filling them. Releasing the scope there let a ``/parity``
+    landing in the backoff count the rows the sweep had not reached, prove
+    ``terms_mismatch`` and answer ``failed`` — the verdict a restore answers with
+    ``force=true``, dropping the tables that same sweep is writing into.
+
+    So the quota counts attempts that got no further than the ones before them,
+    which is what an outage looks like from here: a source that will not answer, or
+    a listing stuck at one page. Either still ends the claim, because retrying will
+    not heal it and the instance-wide scope silences every namespace's check. An
+    attempt past its previous best starts the quota over. Retrying continues in all
+    of these."""
+
+    @pytest.mark.asyncio
+    async def test_a_backfill_that_reaches_more_rows_each_attempt_keeps_its_claim(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The scenario: def-store answers /health and its scoped reads, but the
+        instance-wide listing fails past a page it already wrote. Every attempt
+        lands more rows and reports incomplete, well past the quota, and the step
+        keeps claiming progress the whole way."""
+        from reporting_sync import main
+
+        service = _service()
+        marks: list[bool] = []
+        attempts = 0
+
+        async def healthy(_url: str) -> bool:
+            marks.append(service.is_namespace_sync_running(NS))
+            return True
+
+        async def no_sleep(_delay: float) -> None:
+            await asyncio.sleep(0)
+
+        async def advancing() -> dict:
+            nonlocal attempts
+            attempts += 1
+            return {
+                "synced": attempts * 100, "failed": 1,
+                "total": attempts * 100 + 1, "complete": False,
+            }
+
+        monkeypatch.setattr(main, "_source_healthy", healthy)
+        monkeypatch.setattr(main, "_backfill_sleep", no_sleep)
+
+        step = asyncio.ensure_future(main._backfill_until_complete(
+            "term", "http://def-store", advancing,
+            claim=lambda: service.definitions_scope_held(None),
+        ))
+        await _wait_until(lambda: attempts > main._BACKFILL_CLAIM_LIMIT)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        assert len(marks) > main._BACKFILL_CLAIM_LIMIT
+        assert set(marks) == {True}, (
+            "a step that keeps writing rows keeps its claim, past its quota of "
+            "short listings"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_listing_stuck_at_the_same_row_count_loses_its_claim(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The bound survives the fix: a bad record at one page makes every
+        attempt reach the same point and re-upsert the same rows. That is a fault
+        retrying will not heal, and holding the instance-wide scope through it
+        answers ``sync_running`` for every namespace in the install."""
+        from reporting_sync import main
+
+        service = _service()
+        monkeypatch.setattr(main, "_BACKFILL_CLAIM_LIMIT", 3)
+        marks: list[bool] = []
+        attempts = 0
+
+        async def healthy(_url: str) -> bool:
+            marks.append(service.is_namespace_sync_running(NS))
+            return True
+
+        async def no_sleep(_delay: float) -> None:
+            await asyncio.sleep(0)
+
+        async def stuck() -> dict:
+            nonlocal attempts
+            attempts += 1
+            return {"synced": 100, "failed": 1, "total": 101, "complete": False}
+
+        monkeypatch.setattr(main, "_source_healthy", healthy)
+        monkeypatch.setattr(main, "_backfill_sleep", no_sleep)
+
+        step = asyncio.ensure_future(main._backfill_until_complete(
+            "term", "http://def-store", stuck,
+            claim=lambda: service.definitions_scope_held(None),
+        ))
+        await _wait_until(lambda: attempts >= 6)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        # The first attempt advanced the tables from nothing, so the quota of
+        # no-progress attempts starts with the second.
+        assert marks[:5] == [True, True, True, True, False]
+        assert not any(marks[5:]), "the scope stays free while the listing stays stuck"
+        assert service.is_namespace_sync_running(NS) is False, "the scope went back with the claim"
+
+    @pytest.mark.asyncio
+    async def test_the_claim_comes_back_when_the_listing_gets_further_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The bound is not a switch off: the bad page clears, the sweep reaches
+        rows it had not written, and parity has to go back to waiting."""
+        from reporting_sync import main
+
+        service = _service()
+        monkeypatch.setattr(main, "_BACKFILL_CLAIM_LIMIT", 3)
+        marks: list[bool] = []
+        attempts = 0
+
+        async def healthy(_url: str) -> bool:
+            marks.append(service.is_namespace_sync_running(NS))
+            return True
+
+        async def no_sleep(_delay: float) -> None:
+            await asyncio.sleep(0)
+
+        async def heals_after_five() -> dict:
+            nonlocal attempts
+            attempts += 1
+            total = 100 if attempts <= 5 else 300
+            return {"synced": total, "failed": 1, "total": total + 1, "complete": False}
+
+        monkeypatch.setattr(main, "_source_healthy", healthy)
+        monkeypatch.setattr(main, "_backfill_sleep", no_sleep)
+
+        step = asyncio.ensure_future(main._backfill_until_complete(
+            "term", "http://def-store", heals_after_five,
+            claim=lambda: service.definitions_scope_held(None),
+        ))
+        await _wait_until(lambda: attempts >= 7)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        assert marks[:7] == [True, True, True, True, False, False, True], (
+            "the attempt that got further than any before took the claim back"
+        )
+
+    @pytest.mark.asyncio
+    async def test_parity_over_an_advancing_backfill_stays_unverified(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The verdict is what a restore branches on, so it is read here against
+        the live claim, on each attempt of the case's own backfill: half-written
+        term tables must stay ``unverified`` with ``sync_running`` past the quota,
+        never the ``failed`` that advises the ``force=true`` sync."""
+        from reporting_sync import main
+        from reporting_sync.main import _namespace_sync_running, state
+
+        service = _service()
+        monkeypatch.setattr(state, "batch_sync_service", service, raising=False)
+        verdicts: list[str] = []
+        issues: list[str | None] = []
+        attempts = 0
+
+        async def healthy(_url: str) -> bool:
+            result = _set_verdict(
+                _half_written_terms(),
+                sync_running=_namespace_sync_running(NS),
+                counts_checked=True,
+            )
+            verdicts.append(result.verdict)
+            issues.append(result.reasons[0].issue if result.reasons else None)
+            return True
+
+        async def no_sleep(_delay: float) -> None:
+            await asyncio.sleep(0)
+
+        async def advancing() -> dict:
+            nonlocal attempts
+            attempts += 1
+            return {
+                "synced": attempts * 100, "failed": 1,
+                "total": attempts * 100 + 1, "complete": False,
+            }
+
+        monkeypatch.setattr(main, "_source_healthy", healthy)
+        monkeypatch.setattr(main, "_backfill_sleep", no_sleep)
+
+        step = asyncio.ensure_future(main._backfill_until_complete(
+            "term", "http://def-store", advancing,
+            claim=lambda: service.definitions_scope_held(None),
+        ))
+        await _wait_until(lambda: attempts > main._BACKFILL_CLAIM_LIMIT)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        assert len(verdicts) > main._BACKFILL_CLAIM_LIMIT
+        assert set(verdicts) == {UNVERIFIED}
+        assert set(issues) == {"sync_running"}
+        assert _set_verdict(
+            _half_written_terms(), sync_running=False, counts_checked=True,
+        ).verdict == FAILED, "the same gap is a proven one once nothing is writing"
 
 
 class TestTheEventWorkerSharesTheQueue:

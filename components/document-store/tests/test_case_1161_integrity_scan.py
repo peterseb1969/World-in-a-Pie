@@ -105,11 +105,13 @@ ISSUE_TYPES = [
     "identity_hash_mismatch", "identity_field_missing",
     "identity_resolution_missing", "template_version_not_found",
     "mandatory_field_missing", "nested_template_not_found",
+    "duplicate_document_id",
 ]
 
 # What the summary counts besides the per-type counters.
 _NON_COUNTER_FIELDS = {
     "total_documents", "documents_checked", "documents_with_issues", "checks_not_run",
+    "checks_disabled",
 }
 
 

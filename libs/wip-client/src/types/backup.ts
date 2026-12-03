@@ -183,6 +183,16 @@ export interface NamespaceIntegritySummary {
    * makes the status `incomplete`.
    */
   checks_not_run: Record<string, number>
+  /**
+   * Checks the request switched off, by the same `'<check>'` names
+   * `checks_not_run` uses (`'term_reference'`, `'identity_hash'`). What the
+   * caller did not ask for is not an unchecked check and never makes the
+   * status `incomplete` — but the run covered less than a full scan.
+   */
+  checks_disabled: string[]
+  /** Document ids held in more than one namespace, one per id. A document id is
+   * unique install-wide, so any is corruption. */
+  duplicate_document_ids?: number
 }
 
 /**
@@ -197,7 +207,9 @@ export interface NamespaceIntegrityResult {
   /**
    * `error` / `warning` by the worst issue; `incomplete` when some checks
    * could not run (`summary.checks_not_run`) and nothing was found;
-   * `healthy` only when every check ran.
+   * `healthy` when every check ran. A check `check_term_refs` or
+   * `check_identity` switched off is not one that could not run: it leaves
+   * the status alone and is named in `summary.checks_disabled`.
    */
   status: 'healthy' | 'warning' | 'error' | 'incomplete'
   summary: NamespaceIntegritySummary

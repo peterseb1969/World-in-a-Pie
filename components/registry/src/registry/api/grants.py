@@ -322,12 +322,21 @@ async def resolve_accessible_namespaces(identity: UserIdentity) -> list[str]:
 class NamespaceAccess:
     """A direct caller's permission per namespace, memoised for one request.
 
-    Privileged callers (wip-admins, wip-services) are unrestricted: they are
-    the platform services calling with the install's key, and they act on
-    every namespace on behalf of their own callers — except a namespace
-    locked for deletion, which is closed to them as to everyone. Everyone
-    else gets exactly what _resolve_permission grants — reading an entry
-    needs read on its namespace, changing one needs write.
+    These are the Registry's resolution and search doors: `allows` gates the
+    one namespace a route names — an entry by id, a synonym, a lookup target —
+    and `readable_namespaces` the search doors that answer across namespaces.
+    Privileged callers (wip-admins, wip-services) are unrestricted at both:
+    they are the platform services calling with the install's key, and they
+    act on every namespace on behalf of their own callers — except a namespace
+    locked for deletion, which is closed to them as to everyone. Everyone else
+    gets exactly what _resolve_permission grants — reading an entry needs read
+    on its namespace, changing one needs write.
+
+    That flag is this class's rule, not a standing permission on namespace
+    data. The per-namespace answer, _resolve_permission — which decides the
+    Registry's grant doors and every store's read and write check through
+    /my/check-permission — gives admin everywhere to wip-admins alone, and a
+    wip-services key reaches no further there than its grants.
 
     Isolation rules (open mode, allowed_external_refs) decide what a
     namespace may REFERENCE, never what a caller may READ, so they play no
