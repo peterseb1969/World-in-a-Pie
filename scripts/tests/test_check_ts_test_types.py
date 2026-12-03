@@ -12,6 +12,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -206,6 +207,62 @@ def test_a_lib_without_tests_is_skipped_not_failed(tmp_path, fake_lib):
     result = ck.check_one("fakelib", tmp_path)
     assert result.problems == [] and result.skipped
     assert ck.report([result]) == 0
+
+
+# --------------------------------------------------------------------------
+# The run itself: npm's exit status is part of the answer.
+# --------------------------------------------------------------------------
+
+
+class _Proc:
+    def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _stub_npm(monkeypatch, proc: _Proc) -> None:
+    """The gate's subprocess.run, answering with `proc` and running nothing."""
+    monkeypatch.setattr(ck, "subprocess", SimpleNamespace(run=lambda *a, **kw: proc))
+
+
+def test_a_clean_exit_returns_the_output(monkeypatch, tmp_path):
+    _stub_npm(monkeypatch, _Proc(0, stdout=f"{tmp_path}/tests/a.test.ts\n"))
+    assert ck.run_typecheck(tmp_path) == f"{tmp_path}/tests/a.test.ts\n"
+
+
+def test_a_failing_exit_with_diagnostics_returns_the_output(monkeypatch, tmp_path):
+    """tsc exits non-zero precisely when it found type errors; those are counted,
+    not treated as a broken run."""
+    out = "tests/a.test.ts(1,1): error TS2345: nope.\n"
+    _stub_npm(monkeypatch, _Proc(2, stdout=out))
+    assert ck.run_typecheck(tmp_path) == out
+
+
+def test_a_failing_exit_without_a_diagnostic_raises(monkeypatch, tmp_path):
+    """A run that died before checking names no error; the exit status is all
+    there is, and reading it is what stops this reading as a pass."""
+    _stub_npm(monkeypatch, _Proc(2, stderr="npm ERR! could not determine executable to run\n"))
+    with pytest.raises(RuntimeError) as excinfo:
+        ck.run_typecheck(tmp_path)
+    assert "exited 2" in str(excinfo.value)
+
+
+def test_a_run_that_died_is_blocked_and_fails(tmp_path, monkeypatch, fake_lib):
+    _stub_npm(monkeypatch, _Proc(2, stderr="npm ERR! no such file\n"))
+    result = ck.check_one("fakelib", tmp_path)
+    assert result.total == 0 and len(result.blocked) == 1 and "exited 2" in result.blocked[0]
+    assert ck.report([result]) == 1
+
+
+def test_the_hint_is_printed_only_for_a_run_with_type_errors(capsys):
+    blocked = ck.LibResult(name="fakelib", blocked=["fakelib: npm is not on PATH"])
+    assert ck.report([blocked]) == 1
+    assert "fix them" not in capsys.readouterr().out
+
+    failing = ck.LibResult(name="fakelib", errors={"tests/a.test.ts": {"TS2345": 1}})
+    assert ck.report([failing]) == 1
+    assert "fix them" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------

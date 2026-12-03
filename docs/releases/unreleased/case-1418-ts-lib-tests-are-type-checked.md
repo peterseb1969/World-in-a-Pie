@@ -20,8 +20,9 @@ the API never sent (an upload read as `url` where the answer has
 `scripts/check-ts-test-types.py` runs in CI for each library and fails on any
 type error in its tests. It also refuses to pass while checking nothing, which
 is how the exclusion stayed invisible: a config whose `exclude` re-inherits
-`tests/`, an `include` naming no test file, a test file tsc did not parse, and
-a run where `npm` is absent are each a named failure.
+`tests/`, an `include` naming no test file, a test file tsc did not parse, a
+run where `npm` is absent, and a run that exits non-zero without naming a type
+error are each a named failure.
 
 **Action:** after changing anything under `libs/wip-client/tests/` or
 `libs/wip-react/tests/`, run `npm run typecheck:tests` in that library.

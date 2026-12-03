@@ -62,8 +62,9 @@ class LibResult:
     """What one lib's test type-check produced.
 
     ``blocked`` is a run that did not produce trustworthy numbers at all — the
-    config cannot see the tests, npm was missing, tsc parsed nothing — and is
-    reported apart from the type errors the run did find.
+    config cannot see the tests, npm was missing, the command exited without a
+    tsc diagnostic, tsc parsed nothing — and is reported apart from the type
+    errors the run did find.
     """
 
     name: str
@@ -143,7 +144,9 @@ def run_typecheck(lib_dir: Path) -> str:
     """tsc's full output for the lib's tests, including its file list.
 
     A non-zero exit is how tsc reports type errors, which the output names;
-    a missing npm is not one, and must not read as "no errors".
+    a missing npm is not one, and must not read as "no errors". So a non-zero
+    exit whose output names no diagnostic raises too: without it, a run that
+    died before checking anything comes back as output with no errors in it.
     """
     try:
         proc = subprocess.run(
@@ -166,7 +169,18 @@ def run_typecheck(lib_dir: Path) -> str:
         raise RuntimeError(
             "npm is not on PATH — install the libs' dependencies before running this check"
         ) from exc
-    return proc.stdout + proc.stderr
+    output = proc.stdout + proc.stderr
+    if proc.returncode != 0 and not has_diagnostic(output):
+        raise RuntimeError(
+            f"npm run typecheck:tests exited {proc.returncode} without a tsc diagnostic — "
+            "the run checked nothing"
+        )
+    return output
+
+
+def has_diagnostic(output: str) -> bool:
+    """Whether any output line is a tsc diagnostic, attributed to a file or not."""
+    return any(ERROR_RE.match(line) or ORPHAN_RE.match(line) for line in output.splitlines())
 
 
 def parse_output(output: str, lib_dir: Path) -> tuple[Counted, list[str], list[str]]:
@@ -268,7 +282,10 @@ def report(results: list[LibResult]) -> int:
         else:
             print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
     if any(lib.problems for lib in results):
-        print("fix them: `npm run typecheck:tests` in the lib shows each error where it is")
+        # The hint points at type errors; a run blocked before it checked
+        # anything has none, and `npm run typecheck:tests` would show nothing.
+        if any(lib.total for lib in results):
+            print("fix them: `npm run typecheck:tests` in the lib shows each error where it is")
         return 1
     print("the libs' tests type-check")
     return 0
