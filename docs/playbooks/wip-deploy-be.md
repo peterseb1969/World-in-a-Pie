@@ -91,11 +91,13 @@ not your spec.
 - **Backend services**: each service's `src/` and `libs/wip-auth/src` are
   bind-mounted read-only; uvicorn runs `--reload`. Source edits land on
   save or at worst `podman restart <install>_wip-<svc>` (~3 s). Model/route changes
-  sometimes need the restart even with `--reload`. mcp-server and app-edge are
-  mounted but do not run under uvicorn: they never reload, so every edit
-  takes a restart (the render prints a `note:` for each).
+  sometimes need the restart even with `--reload`. mcp-server, and app-edge
+  if added (`--add app-edge`; no preset includes it), are mounted but do not
+  run under uvicorn: they never reload, so every edit takes a restart (the
+  render prints a `note:` for each one running).
 - **Apps**: built locally from `--app-source NAME=PATH` checkouts
-  (Dockerfile.dev), source bind-mounted rw, deps in a named volume. Details
+  (Dockerfile.dev if present, else the production Dockerfile with a render
+  `note:`), source bind-mounted rw, deps in a named volume. Details
   in the APP playbook. **The path must be the app directory, not
   necessarily the repo root** — some repos keep the app in a subdirectory
   (`WIP-ClinTrial/clintrial-explorer`, `WIP-DnD/apps/dnd-compendium`); the
@@ -129,7 +131,7 @@ unreachable. Fix: `podman machine start`, then `wip-deploy up --name <n>`.
 Data volumes survive; containers come back with their healthchecks.
 
 **Install timed out on one unhealthy app:** the apply *happened* — fix the
-app (its logs: `podman logs wip-<app>`), then either wait for the
+app (its logs: `podman logs <install>_wip-<app>`), then either wait for the
 healthcheck to flip or re-run the same install for a clean green apply.
 Since CASE-455 the state stays truthful either way.
 

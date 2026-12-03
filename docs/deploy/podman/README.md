@@ -115,7 +115,7 @@ wip-deploy install \
 
 First run pulls all images, so give it a few minutes.
 
-> **Hostname / how you reach it.** `--hostname` is baked into the TLS cert and the Dex OIDC issuer. **`localhost` always works on the host.** To reach WIP by a real name (e.g. `wip.internal`) — from the host or across your LAN — that name **must resolve to the host**: a DNS entry, or mDNS (`*.local`; likely works, untested here). No `/etc/hosts` edit is otherwise required. Either way the cert is self-signed, so use `-k` / click through the browser warning.
+> **Hostname / how you reach it.** `--hostname` is baked into the TLS cert and the Dex OIDC issuer. **On the host, `localhost` reaches WIP's API**, but not browser login (the Dex issuer is `--hostname`) or the apps, each served at its own origin `https://<label>.<hostname>/`: those need their names to resolve. To reach WIP by a real name (e.g. `wip.internal`) — from the host or across your LAN — that name **must resolve to the host**: a DNS entry, or mDNS (`*.local`; likely works, untested here). No `/etc/hosts` edit is otherwise required. Either way the cert is self-signed, so use `-k` / click through the browser warning.
 
 > **Run this from inside the cloned repo.** `wip-deploy install`/`render` locate the repo by walking up from your current directory for a `.git` folder (to find the `components/`/`apps/` manifests). From elsewhere you'll get `no .git directory found above ...` — pass `--repo-root /path/to/World-in-a-Pie` or set `WIP_REPO_ROOT`.
 
@@ -163,7 +163,7 @@ Apps are opt-in with `--app <name>`. Each is its own container image (its own ta
 | React Console (admin UI) | `react-console` | `https://rc.<hostname>/` | In the [step 3](#3-install-backend--react-console) default. |
 | WIP-KB (knowledge base) | `wip-kb` | `https://kb.<hostname>/` | On first load it offers to bootstrap its namespace — accept it. |
 
-> The `--image-tag` key is the **image/app name** — the same value you pass to `--app` (`wip-kb`, **not** `kb`; everything WIP-built carries the `wip-` prefix). A mismatched or non-`--app`-enabled key is **silently dropped** and the service falls back to its manifest pin, or to the base `--tag` if it has none — verify what actually deployed with `podman inspect <container> --format '{{.ImageName}}'`.
+> The `--image-tag` key is the **component or app name**: for an app, the value you pass to `--app` (`wip-kb`, **not** `kb`); for a platform component, its name (`registry`, not `wip-registry`). A key that matches no enabled component or app is ignored: the service you meant renders at its manifest pin, or at the base `--tag` if it has none, and install prints a `⚠ --image-tag … matches no enabled component/app` warning with the valid keys. Verify what actually deployed with `podman inspect <container> --format '{{.ImageName}}'`.
 
 > **Apps keep their manifest pin under `--tag`.** An app's manifest pins a tag of its own, because apps are built and tagged in their own repos. The pin wins over the base `--tag`, which sets the platform's images. `--image-tag` still wins over both. An app whose manifest pins no tag renders at the platform tag, which an app's repo rarely publishes, so give such an app its `--image-tag`, or its image cannot be pulled and the app does not start. (`redeploy --tag` keeps each app on the image it already runs.)
 
@@ -215,11 +215,11 @@ Dex logins (`admin`, `editor`, `viewer` by default) and their passwords are cove
 |---|---|
 | Install fails immediately / podman socket errors | podman isn't running. `podman info` should succeed (macOS: `podman machine start`), then re-run install. |
 | `requesting bearer token: ... 403 (Forbidden)` (common on **WSL / Docker Desktop**) | The images are public, so this is **stale/invalid GHCR credentials** being sent by podman — not a privacy issue. Run `podman logout ghcr.io`, and check `~/.docker/config.json` for a `credsStore`/`credHelpers` entry pointing `ghcr.io` at `docker-credential-desktop` (remove it), plus any stale `ghcr.io` entry in `~/.config/containers/auth.json`. Then retry. |
-| An app deployed at the wrong version (e.g. base tag instead of your `--image-tag`) | The `--image-tag` was silently dropped — its key didn't match an `--app`-enabled image name (e.g. `kb` instead of `wip-kb`). Confirm with `podman inspect <container> --format '{{.ImageName}}'` and re-run install with the exact image name as the key. |
+| An app deployed at the wrong version (its manifest pin or the base tag instead of your `--image-tag`) | The `--image-tag` key matched no enabled component or app (e.g. `kb` instead of `wip-kb`), so it was ignored; install printed a `⚠ --image-tag` warning listing the valid keys. Confirm with `podman inspect <container> --format '{{.ImageName}}'` and re-run install with the `--app` name as the key. |
 | `ErrImagePull` / `manifest unknown` on a `ghcr.io/peterseb1969/*` image | The tag doesn't exist **for your arch**. Check the [Packages page](https://github.com/peterseb1969?tab=packages) or the `skopeo` command in step 2. |
 | Containers start but a service crashes on arm64 | You pinned an amd64-only tag. Use a multi-arch tag (e.g. `20260628a`). |
 | `no .git directory found above ...` | You ran `install`/`render` outside the repo. `cd` into the clone, or pass `--repo-root`/set `WIP_REPO_ROOT`. |
-| `curl`/browser to `:8443` refused or cert error | Cert is self-signed — use `-k` / click through. If the port is taken, add `--https-port <port>` at install. A real hostname must resolve to the host (DNS/mDNS); on the host, use `localhost`. |
+| `curl`/browser to `:8443` refused or cert error | Cert is self-signed — use `-k` / click through. If the port is taken, add `--https-port <port>` at install. A real hostname must resolve to the host (DNS/mDNS), and so must each app's `<label>.<hostname>`. On the host, `localhost` reaches the API, not the login or the apps. |
 | Health returns `200` with an empty body | You hit an unrouted path — Caddy returns `200 + ""` on unmatched paths. Use the exact `/api/registry/health` path. |
 
 ---

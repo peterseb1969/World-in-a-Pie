@@ -100,10 +100,10 @@ wip-deploy install \
   --app wip-kb --image-tag wip-kb=20260629a
 ```
 
-- **`--hostname` must be an FQDN that resolves to your ingress.** It's baked into the **Ingress host, the TLS cert SAN, and the Dex OIDC issuer** — all three must agree. A bare or non-resolving host produces the classic failure trio: `404`s, Dex redirecting to the wrong host, and cert-SAN mismatches. Point DNS at the ingress controller first.
+- **`--hostname` must be an FQDN that resolves to your ingress.** It's baked into the **Ingress host, the TLS cert SAN, and the Dex OIDC issuer** — all three must agree. A bare or non-resolving host produces the classic failure trio: `404`s, Dex redirecting to the wrong host, and cert-SAN mismatches. Point DNS at the ingress controller first. Each app is served at its own origin `<label>.<hostname>`, so every such name must resolve to the ingress too (a wildcard record `*.<hostname>` covers them).
 - **`--namespace`** must match `^[a-z][a-z0-9-]*$` (no leading digit).
 - **TLS** is self-signed by default (the deployer generates a cert + a `Secret` named `wip-tls`; override with `--tls-secret-name`, or `--tls external` to bring your own). Browsers/`curl` need `-k` or CA trust.
-- **Apps** work exactly as in the [podman guide](../podman/README.md#installing-apps-react-console-wip-kb): `--app <name>` + `--image-tag <name>=<tag>` (key = the image name, e.g. `wip-kb`; a mismatched key is silently dropped). An app runs at the tag its manifest pins, even when `--tag` is set, because apps are tagged in their own repos. Pass `--image-tag` to run another tag. An app whose manifest pins no tag renders at the platform tag, which its repo rarely publishes, so give such an app its `--image-tag`; without one the pod sits in `ImagePullBackOff`.
+- **Apps** work exactly as in the [podman guide](../podman/README.md#installing-apps-react-console-wip-kb): `--app <name>` + `--image-tag <name>=<tag>` (key = the component or app name, the `--app` value, e.g. `wip-kb`; a key matching no enabled component or app is ignored, and install warns and lists the valid keys). An app runs at the tag its manifest pins, even when `--tag` is set, because apps are tagged in their own repos. Pass `--image-tag` to run another tag. An app whose manifest pins no tag renders at the platform tag, which its repo rarely publishes, so give such an app its `--image-tag`; without one the pod sits in `ImagePullBackOff`.
 - It applies to the **active kubectl context** (re-confirm step 2) and records that cluster: the kubeconfig (`$KUBECONFIG`, else `~/.kube/config`), the context, and the cluster's identity (the UID of its `kube-system` namespace). Every later verb (`redeploy`, `add-app`, `app-deploy`, `user`, `stop`, `start`, `nuke`, `secrets pull`) runs kubectl with that kubeconfig and context, and first checks that the context still reaches the same cluster; if it reaches another one, the verb refuses before changing anything. `status` and `status --diff` check it too.
 - **An install made before clusters were recorded** refuses every verb that changes the cluster until you pin it once: `wip-deploy redeploy --name wip --kube-context <context> [--kubeconfig <path>]`, naming the cluster it lives on. The same command re-pins after a kubeconfig moves or the cluster is rebuilt. `status` still reads, with a warning.
 
@@ -165,7 +165,7 @@ The step-5 command enables both UIs. They're **optional** — drop the `--app`/`
 | React Console (admin UI) | `react-console` | `https://rc.<host>/` |
 | WIP-KB (knowledge base) | `wip-kb` | `https://kb.<host>/` |
 
-Each app is a separate image with its own tag, so pair every `--app <name>` with `--image-tag <name>=<tag>`. The key is the **image name** (`wip-kb`, **not** `kb`; a mismatched key is silently dropped), and on arm64 nodes the app tag must be multi-arch too. Backend-only, then RC and KB added:
+Each app is a separate image with its own tag, so pair every `--app <name>` with `--image-tag <name>=<tag>`. The key is the **component or app name**, the `--app` value (`wip-kb`, **not** `kb`; a key matching no enabled component or app is ignored, and install warns and lists the valid keys), and on arm64 nodes the app tag must be multi-arch too. Backend-only, then RC and KB added:
 
 ```bash
 # headless (no UI):

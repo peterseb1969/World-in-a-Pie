@@ -4,7 +4,7 @@
 
 # WIP Dev Deployment — Hot-Reload (podman, local source)
 
-Run WIP in **hot-reload development mode** on one machine: the **backend runs from this repo's source** (bind-mounted; its uvicorn services run `--reload`, and mcp-server and app-edge take a restart) and **apps run from your local checkouts** (`--app-source`, built from each app's `Dockerfile.dev`, source bind-mounted). Edit code, see it live — no image pulls, no tags.
+Run WIP in **hot-reload development mode** on one machine: the **backend runs from this repo's source** (bind-mounted; its uvicorn services run `--reload`, and mcp-server, and app-edge if you added it, take a restart) and **apps run from your local checkouts** (`--app-source`, built from each app's `Dockerfile.dev` if it has one, else from its production Dockerfile with a render note; source bind-mounted). Edit code, see it live — no image pulls, no tags.
 
 > **Just want to *run* WIP (not develop it)?** Use the **[single-host quickstart (podman + GHCR images)](../podman/README.md)** instead — that's the production-style path.
 >
@@ -18,7 +18,7 @@ Run WIP in **hot-reload development mode** on one machine: the **backend runs fr
 
 ## What you'll end up with
 
-- The WIP backend running from **this repo's `components/*/src`** (bind-mounted; the uvicorn services hot-reload on edit, mcp-server and app-edge need a restart)
+- The WIP backend running from **this repo's `components/*/src`** (bind-mounted; the uvicorn services hot-reload on edit, mcp-server, and app-edge if you added it, need a restart)
 - Any apps you pass via `--app-source`, each built from its **local checkout** and hot-reloading on edit (e.g. React Console at `https://rc.wip.localhost:8443/`, WIP-KB at `https://kb.wip.localhost:8443/`)
 - HTTPS via Caddy on `https://wip.localhost:8443` (self-signed)
 - A starter API key + Dex users, on disk under `~/.wip-deploy/wip/`
@@ -92,7 +92,7 @@ wip-deploy install \
 On success you'll see something like `Services: 13 active, 2 apps` … `✓ Install complete. https://wip.localhost:8443`.
 
 - `--target dev` — bind-mounts backend `src/` + `libs/wip-auth/src` (read-only) and runs each uvicorn service with `--reload`; builds + force-recreates on install and clears stale `wip-*` containers first.
-- `--app-source NAME=PATH` — `NAME` is the app name (`react-console`, `wip-kb`); `PATH` is its app directory. The app is built from that checkout's `Dockerfile.dev`, its source bind-mounted **rw**, deps in a named volume. **Dev-target only.** (To pull an app from a registry image instead of building it, use `--app-from-registry NAME`.)
+- `--app-source NAME=PATH` — `NAME` is the app name (`react-console`, `wip-kb`); `PATH` is its app directory. The app is built from that checkout's `Dockerfile.dev`; without one, from its production `Dockerfile`, and the render prints a `note:` saying so (an app that serves built assets only in production may then not serve them). Its source is bind-mounted **rw**, deps in a named volume. **Dev-target only.** (To pull an app from a registry image instead of building it, use `--app-from-registry NAME`.)
 - `--privileged-app react-console` — the React Console's manifest asks for the install's master key (`privileged_key: true`); the install refuses it unless the operator grants that by name.
 - **No `--registry`/`--tag`** — nothing is pulled by tag; the backend runs from this repo's source and the apps from your checkouts. The exception is an app run from its published image (`--app-from-registry`): it is pulled from `--registry`, so an install with such an app needs one.
 - `--hostname wip.localhost` — the dev default (no `/etc/hosts` magic: every `*.localhost` resolves to this machine, and apps get their origins under it). A resolvable name (DNS/mDNS) works too; `-k` regardless (self-signed).
@@ -112,7 +112,7 @@ Then open the app UIs: **`https://rc.wip.localhost:8443/`** (React Console) and 
 ## 6. The hot-reload loop (the whole point)
 
 - **Backend source** — edit `components/<svc>/src/...` in this repo → `uvicorn --reload` picks it up. Dev stacks inject `WATCHFILES_FORCE_POLLING=1` so reload works across the podman bind mount. If a change doesn't take (model/route edits sometimes don't), fall back to `podman restart <install>_wip-<svc>` (~3 s).
-- **Mounted but not reloading: mcp-server and app-edge.** Their source is bind-mounted too, but neither runs under uvicorn, so nothing watches it: after an edit, `podman restart <install>_wip-mcp-server` or `<install>_wip-app-edge`. The render says so in a `note:` line for each.
+- **Mounted but not reloading: mcp-server, and app-edge if you added it (`--add app-edge`; no preset includes it).** Their source is bind-mounted too, but neither runs under uvicorn, so nothing watches it: after an edit, `podman restart <install>_wip-mcp-server` or `<install>_wip-app-edge`. The render says so in a `note:` line for each one running.
 - **App source** — edit files in your checkout → the app's own dev server (vite / tsx watch) reloads. No deployer involvement.
 - **The boundary — when a reload is *not* enough:**
   - Dependency / `Dockerfile.dev` changes: the app's `node_modules` lives in a named volume and does **not** see a host `npm install` → `wip-deploy rebuild <name> --name wip`.
@@ -121,14 +121,14 @@ Then open the app UIs: **`https://rc.wip.localhost:8443/`** (React Console) and 
 ## 7. Debug a container
 
 ```bash
-podman logs --tail 50 wip-<svc-or-app>          # its output
-podman exec wip-<svc-or-app> env | grep WIP     # what env it actually got
+podman logs --tail 50 wip_wip-<svc-or-app>          # its output (install `wip`)
+podman exec wip_wip-<svc-or-app> env | grep WIP     # what env it actually got
 ```
 
 In dev, apps receive `WIP_BASE_URL=http://wip-router:8080` (in-network, never localhost), `MCP_URL=.../mcp`, `WIP_NAMESPACE`, and `WIP_API_KEY`: the app's own key, with admin on the namespaces it owns, the access its manifest declares elsewhere and read on `wip`; only an app granted `--privileged-app` holds the install's master key instead. To prove a platform endpoint works independently of your app code, probe it from inside the app container with its own env:
 
 ```bash
-podman exec wip-<app> sh -c 'wget -qO- --header="X-API-Key: $WIP_API_KEY" $WIP_BASE_URL/api/registry/health'
+podman exec wip_wip-<app> sh -c 'wget -qO- --header="X-API-Key: $WIP_API_KEY" $WIP_BASE_URL/api/registry/health'
 ```
 
 ## 8. Day-2 operations
