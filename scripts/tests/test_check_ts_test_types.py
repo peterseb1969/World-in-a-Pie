@@ -232,8 +232,8 @@ def test_a_clean_exit_returns_the_output(monkeypatch, tmp_path):
 
 
 def test_a_failing_exit_with_diagnostics_returns_the_output(monkeypatch, tmp_path):
-    """tsc exits non-zero precisely when it found type errors; those are counted,
-    not treated as a broken run."""
+    """A non-zero exit naming diagnostics is tsc reporting type errors: the
+    output comes back so they are counted, not treated as a broken run."""
     out = "tests/a.test.ts(1,1): error TS2345: nope.\n"
     _stub_npm(monkeypatch, _Proc(2, stdout=out))
     assert ck.run_typecheck(tmp_path) == out

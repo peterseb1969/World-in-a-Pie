@@ -17,10 +17,10 @@ import { CLIENT_ONLY, MAPPED, SERVICES, type Mapping } from './types-schema-map'
 // mention is compared with the component of the same name when exactly one
 // service has one; otherwise it must be mapped or listed as client-only, so a
 // new type cannot slip past. A name listed as client-only expires when a
-// component of that name appears, and a type with no properties is still
-// compared with a same-named component: it then lacks every field the component
-// has. Field types and optionality are not compared: the hand-written types
-// keep their narrowed unions and their docs.
+// component of that name appears, and a type with no properties is compared like
+// any other: it then lacks every field the component it maps to has. Field types
+// and optionality are not compared: the hand-written types keep their narrowed
+// unions and their docs.
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libDir = resolve(here, '..')
@@ -127,6 +127,8 @@ describe("@wip/client's types match the served specs", () => {
       if (name in MAPPED) continue
       const hits = sameNamed(name)
       if (name in CLIENT_ONLY) {
+        // Listing a name as client-only says the schemas have nothing of it;
+        // the day they do, the type describes a component and maps to it.
         if (hits.length) problems.push(`${name} is listed as client-only, but the schemas now have a component of that name (${hits.join(', ')}); map it`)
         continue
       }
