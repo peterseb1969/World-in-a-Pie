@@ -5192,7 +5192,8 @@ async def start_backup(
     Args:
         namespace: Source namespace (uses WIP_MCP_DEFAULT_NAMESPACE if unset).
         include_files: Include file blobs in the archive.
-        skip_documents: Skip the documents phase entirely (definitions only).
+        skip_documents: Skip documents: neither their rows nor their Registry
+            entries travel, and the manifest records include_all_versions false.
         include_inactive_templates: Keep every inactive template version.
     """
     try:
