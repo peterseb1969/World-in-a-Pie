@@ -565,7 +565,7 @@ run_python_tests() {
     # so a green run here is green there. A run of chosen tests does not:
     # it is not what CI runs, and the type check is not cheap.
     if (( rc == 0 )) && "$REPO_ROOT/scripts/check-types.sh" --is-gated "$name"; then
-        "$REPO_ROOT/scripts/check-types.sh" "$name" || rc=1
+        "$REPO_ROOT/scripts/check-types.sh" --install "$name" || rc=1
     fi
     return "$rc"
 }
