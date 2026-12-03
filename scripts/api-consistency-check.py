@@ -139,8 +139,7 @@ PERMISSION_ENFORCEMENT_NAMES = frozenset({
     "check_namespace_permission",
     "resolve_namespace_filter",
     "resolve_accessible_namespaces",
-    "_is_superadmin",
-    "is_superadmin",                # wip_auth.groups: the public platform-admin check
+    "is_superadmin",                # wip_auth.permissions: the platform-admin check (ADMIN_GROUP only)
     # wip_auth.permissions helpers built on the ones above.
     "check_entity_permission",      # wip_auth: can_read, then check_namespace_permission
     "entity_write_refusals",        # wip_auth: write_refusals for the namespaces of the entities a bulk write names

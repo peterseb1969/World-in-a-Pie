@@ -193,10 +193,12 @@ class SpecAPIKey(WIPModel):
     thereafter). The Registry imports the key, its scope (`namespaces`) and
     its `grants` into its own records, and every service asks the Registry
     for the key's permissions. Because the file is re-imported, a
-    spec-declared key survives a Mongo wipe/restore intact, unlike a
-    runtime key created via POST /api-keys (whose plaintext is
-    server-generated and unrecoverable once the api_keys collection is
-    rebuilt).
+    spec-declared key and the grants it declares come back after a Mongo
+    rebuild, unlike a runtime key created via POST /api-keys (whose
+    plaintext is server-generated and unrecoverable once the api_keys
+    collection is rebuilt). A key that declares no `grants` comes back
+    without access: its grants were made through the API and go with the
+    database, unless a system backup restores them.
     """
 
     name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9-]*$")

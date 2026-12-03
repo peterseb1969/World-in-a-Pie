@@ -106,3 +106,63 @@ def test_every_uvicorn_image_pins_its_command(disc: Discovery) -> None:
         if cmds and json.loads(cmds[-1])[0] == "uvicorn" and not c.spec.command:
             unpinned.append(c.metadata.name)
     assert unpinned == []
+
+
+# The Dockerfile note is checked against the checkout, and the notes print
+# only where they are news (CASE-1527, review of b04f72a2).
+
+
+def test_an_app_with_neither_dockerfile_is_noted_as_unbuildable(tmp_path: Path, disc: Discovery) -> None:
+    checkout = tmp_path / "wip-kb"
+    checkout.mkdir()
+    notes = _render(tmp_path, disc, app_sources={"wip-kb": checkout}).notes
+    mine = [n for n in notes if n.startswith("wip-kb:")]
+    assert len(mine) == 1, notes
+    assert "neither a Dockerfile.dev nor a Dockerfile" in mine[0]
+    assert "will fail" in mine[0]
+
+
+def _deployment(tmp_path: Path, disc: Discovery):
+    d = Deployment(
+        metadata=DeploymentMetadata(name="t1527"),
+        spec=DeploymentSpec(
+            target="dev",
+            modules={"optional": ["mcp-server"]},  # type: ignore[arg-type]
+            auth=AuthSpec(mode="oidc", gateway=True),
+            network=NetworkSpec(hostname="wip.localhost"),
+            images=ImagesSpec(),
+            platform=PlatformSpec(dev=DevPlatform(mode="simple")),
+            secrets=SecretsSpec(backend="file", location=str(tmp_path / "s")),
+        ),
+    )
+    return d, ensure_secrets(d, disc.components, disc.apps, FileSecretBackend(tmp_path / "s"))
+
+
+def test_a_re_render_prints_the_notes_only_when_asked(
+    tmp_path: Path, disc: Discovery, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """mcp-server always yields a restart note; the mutating verbs' shared
+    re-render keeps it to itself, render and install print it."""
+    from wip_deploy.cli import _render_tree
+
+    d, s = _deployment(tmp_path, disc)
+
+    _render_tree(d, disc.components, disc.apps, s, repo_root=REPO_ROOT)
+    assert "note:" not in capsys.readouterr().err
+
+    _render_tree(d, disc.components, disc.apps, s, repo_root=REPO_ROOT, show_notes=True)
+    assert "note: mcp-server: its source is mounted" in capsys.readouterr().err
+
+
+def test_add_app_shows_the_notes_only_with_a_source(tmp_path: Path) -> None:
+    from tests.unit.test_case_1312_add_app_registry_image import _add, _write_state
+
+    checkout = tmp_path / "wip-kb"
+    checkout.mkdir()
+    result, mutate = _add(_write_state(tmp_path / "a"), "--app-source", str(checkout))
+    assert result.exit_code == 0, result.output
+    assert mutate.call_args.kwargs["show_notes"] is True
+
+    result, mutate = _add(_write_state(tmp_path / "b"), "--app-from-registry")
+    assert result.exit_code == 0, result.output
+    assert mutate.call_args.kwargs["show_notes"] is False

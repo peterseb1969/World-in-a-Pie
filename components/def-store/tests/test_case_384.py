@@ -24,7 +24,7 @@ from httpx import AsyncClient
 
 # Headers shaping a non-admin scoped api-key as the calling identity.
 # Tests inject these directly because the auth_headers fixture provides
-# admin headers, which would bypass via _is_superadmin and skip the new
+# admin headers, which would bypass via is_superadmin and skip the new
 # gates entirely.
 def _scoped_headers(api_key: str, scope_namespace: str) -> dict:
     return {
@@ -41,7 +41,7 @@ def _scoped_headers(api_key: str, scope_namespace: str) -> dict:
 
 
 class TestAdminPathStillWorks:
-    """Admin keys bypass via _is_superadmin; the new gates must be
+    """Admin keys bypass via is_superadmin; the new gates must be
     transparent to admin callers."""
 
     @pytest.mark.asyncio

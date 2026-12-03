@@ -225,9 +225,11 @@ class TestDependencies:
         assert response.status_code == 200
 
     def test_require_groups_without_required_groups(self, app_with_auth):
-        """require_groups should return 403 without required groups."""
+        """require_groups should return 403 without required groups, naming
+        them in sorted order whatever order the caller passed."""
         response = app_with_auth.get("/groups", headers={"X-API-Key": "user_secret"})
         assert response.status_code == 403
+        assert response.json()["detail"] == "Required groups: ['wip-admins', 'wip-editors']"
 
 
 class TestSetupAuth:

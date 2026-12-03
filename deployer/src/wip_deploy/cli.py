@@ -1077,6 +1077,7 @@ def render(
     try:
         tree = _render_tree(
             deployment, components, apps_list, secrets, repo_root=render_root,
+            show_notes=True,
         )
     except (ValueError, LookupError) as e:
         # LookupError: an env reference the render cannot resolve (an inactive
@@ -1379,7 +1380,7 @@ def install(
     try:
         tree = _render_tree(
             deployment, components, apps_list, secrets,
-            repo_root=effective_repo_root,
+            repo_root=effective_repo_root, show_notes=True,
         )
     except (ValueError, LookupError) as e:
         # LookupError: an env reference the render cannot resolve (an inactive
@@ -2625,6 +2626,7 @@ def _apply_and_persist_mutation(
     regenerate: frozenset[str] = frozenset(),
     removes_workloads: bool = False,
     after_persist: Callable[[], None] | None = None,
+    show_notes: bool = False,
 ) -> None:
     """Shared post-mutation lifecycle: validate → render → apply → persist.
 
@@ -2696,6 +2698,7 @@ def _apply_and_persist_mutation(
     try:
         tree = _render_tree(
             deployment, components, apps_list, secrets, repo_root=repo_root,
+            show_notes=show_notes,
         )
     except (ValueError, LookupError) as e:
         # LookupError: an env reference to an inactive component, as in install.
@@ -3215,6 +3218,8 @@ def add_app(
         regenerate=(
             frozenset({fresh_key.secret_name}) if fresh_key is not None else frozenset()
         ),
+        # A new app source is where the dev render's notes are news.
+        show_notes=source is not None,
     )
     if fresh_key is not None:
         _await_app_key(deployment, fresh_key)
@@ -8641,8 +8646,14 @@ def _render_tree(
     secrets: ResolvedSecrets,
     *,
     repo_root: Path | None,
+    show_notes: bool = False,
 ) -> FileTree:
     """Dispatch to the right renderer for the deployment's target.
+
+    `show_notes` prints the dev render's notes (components that need a
+    restart after an edit, an app source built without a Dockerfile.dev).
+    The verbs that create the stack or set an app source pass it; every
+    other re-render would only repeat them.
 
     `repo_root` is the checkout the caller resolved for discovery (and
     stamps into the deployer-state). The dev target bind-mounts its source
@@ -8673,8 +8684,9 @@ def _render_tree(
         tree = render_dev_simple(
             deployment, components, apps_list, secrets, repo_root=repo_root,
         )
-        for note in tree.notes:
-            typer.echo(f"note: {note}", err=True)
+        if show_notes:
+            for note in tree.notes:
+                typer.echo(f"note: {note}", err=True)
         return tree
     typer.echo(
         f"error: renderer for target={deployment.spec.target!r} not implemented yet",

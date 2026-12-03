@@ -327,8 +327,9 @@ def _dev_render_notes(
     app_sources: dict[str, Path],
 ) -> list[str]:
     """What the dev render tells the operator: each mounted component that
-    does not reload (an edit needs a restart), and each --app-source app
-    built from its production Dockerfile for want of a Dockerfile.dev."""
+    does not reload (an edit needs a restart), each --app-source app built
+    from its production Dockerfile for want of a Dockerfile.dev, and each
+    whose checkout has neither, which cannot build."""
     notes: list[str] = []
     install = deployment.metadata.name
     if source_mount:
@@ -345,7 +346,15 @@ def _dev_render_notes(
     enabled = {r.name for r in deployment.spec.apps if r.enabled}
     for a in apps:
         path = app_sources.get(a.metadata.name)
-        if a.metadata.name in enabled and path is not None and not (path / "Dockerfile.dev").is_file():
+        if a.metadata.name not in enabled or path is None or (path / "Dockerfile.dev").is_file():
+            continue
+        if not (path / "Dockerfile").is_file():
+            notes.append(
+                f"{a.metadata.name}: {path} has neither a Dockerfile.dev nor a Dockerfile, "
+                "so its dev build will fail. Add a Dockerfile.dev for a dev server, or point "
+                "--app-source at the app's checkout."
+            )
+        else:
             notes.append(
                 f"{a.metadata.name}: {path} has no Dockerfile.dev, so the dev build uses its "
                 "production Dockerfile, with NODE_ENV=development and the checkout mounted "
@@ -689,7 +698,10 @@ def _dev_service_block(
     # the macOS podman virtiofs/9p bind mount — so --reload is a silent no-op there
     # (edits land on disk but the running process never reloads, manufacturing
     # "the fix isn't deployed" misdiagnoses). WATCHFILES_FORCE_POLLING is the
-    # backend analogue of the apps' CHOKIDAR_USEPOLLING.
+    # backend analogue of the apps' CHOKIDAR_USEPOLLING. It is inert for a
+    # service whose image has no watchfiles (auth-gateway installs plain
+    # uvicorn, not uvicorn[standard]): uvicorn's reload then falls back to its
+    # stat-polling StatReload, which needs no inotify to begin with.
     cmd = _command_for(owner)
     uses_launcher = _hot_reloads(owner)
     if cmd:

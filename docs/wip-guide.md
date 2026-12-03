@@ -346,9 +346,11 @@ the namespaces the key may act in; `grants` gives per-namespace
 declares `grants` decides who owns its grants:
 
 - **Declared** (`{}` included): the file owns them. The key reads each of
-  `namespaces` and holds the declared levels; the API refuses to change
-  them (`managed_by_deployer`), and a grant set through the API on a
-  namespace the file does not declare is removed at the next import.
+  `namespaces` and holds the declared levels; the API refuses every grant
+  change for the key, on any namespace (`managed_by_deployer`). A grant
+  made through the API before the key declared `grants` is replaced at the
+  next import, or removed when it is on a namespace the file does not
+  declare.
 - **Not declared**: the key is rendered without `grants`, and its grants
   stay under the API. The file grants it nothing, not even read on its
   `namespaces`: give it access with `create_grant` / `POST
@@ -357,10 +359,13 @@ declares `grants` decides who owns its grants:
 
 The keys the deployer derives (an app's key, the canary, the app edge's)
 always declare theirs. Because the Registry
-re-imports the file at every start, a spec-declared key keeps working, at
-full declared scope, after any Mongo rebuild (redeploy with a fresh volume,
-`nuke --remove-data`, or the wipe-and-restore remediation ritual). Console
-keys die in exactly those events unless a system backup restores them (§5.7). The
+re-imports the file at every start, a spec-declared key and the grants it
+declares come back after any Mongo rebuild (redeploy with a fresh volume,
+`nuke --remove-data`, or the wipe-and-restore remediation ritual). A key
+that declares no `grants` comes back without access: its grants were made
+through the API and go with the database, unless a system backup restores
+them. Console keys die in exactly those events unless a system backup
+restores them (§5.7). The
 declaration persists in the install's state: plain `redeploy`/`rebuild`
 keep it.
 
