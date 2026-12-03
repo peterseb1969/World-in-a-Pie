@@ -14,8 +14,11 @@ from a variable that was sometimes unset — overwrote it with `undefined`. TanS
 Query reads an undefined `retry` as its own default, 3 retries in the browser, so
 such a page paid for the same server-side work four times.
 
-Both hooks now resolve the key after the options spread
-(`retry: options.retry ?? false`). A caller's explicit `retry` still wins:
+Both hooks now resolve the key after the options spread:
+`retry: queryOptions.retry ?? false` in `useReportQuery`, where `queryOptions` is
+the caller's options minus `maxRows`, `timeoutSeconds` and `namespace`, and
+`retry: options?.retry ?? false` in `useIntegrityCheck`, whose options argument is
+optional. A caller's explicit `retry` still wins:
 `{ retry: 2 }` retries twice, `{ retry: true }` asks for the query layer's
 default.
 

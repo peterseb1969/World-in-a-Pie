@@ -22,7 +22,11 @@ nothing ran, so it still retries — on a GET, and of the five only
 `exportTableCsv` and `getIntegrityCheck` are GETs. A retried attempt gets its own
 full timer. Every call without a floor keeps the configurable retry policy.
 
-**Action:** none required. `retry: { maxRetries: 0 }` on those calls is now
-redundant. A timeout from one means the server did not answer within its own
-limit, so shorten the work — a smaller `document_limit`, a lower
-`timeout_seconds`, a narrower export — instead of calling it again.
+**Action:** none required. `retry: { maxRetries: 0 }` is no longer needed to keep
+a floored call from re-running after a timeout or a dropped connection. There is
+no per-call `retry` in @wip/client, so that same client-level option is still what
+stops `exportTableCsv` and `getIntegrityCheck` from re-issuing on a 502/503/504 —
+on every GET, not just those two. A timeout from a floored call means the server
+did not answer within its own limit, so shorten the work — a smaller
+`document_limit`, a lower `timeout_seconds`, a narrower export — instead of
+calling it again.
