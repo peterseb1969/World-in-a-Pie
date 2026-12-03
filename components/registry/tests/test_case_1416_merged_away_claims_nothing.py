@@ -15,6 +15,7 @@ import pytest
 
 from registry.models.composite_key_claim import CompositeKeyClaim
 from registry.models.entry import RegistryEntry
+from registry.services import rekey_merged as rekey_service
 from registry.services.claims import backfill_claims, merged_away_hashes, reconcile_orphan_claims
 from registry.services.hash import HashService
 
@@ -91,6 +92,42 @@ async def test_rekey_moves_the_survivors_copy_and_keeps_the_merged_away_hash_emp
         {"entry_id": d, "identity_hash": "migrated-1416"},
     ])
     assert again["results"][0]["status"] == "unchanged", again
+
+
+@pytest.mark.asyncio
+async def test_a_rekey_whose_survivor_is_retired_meanwhile_claims_nothing(
+    client, auth_headers, monkeypatch,
+):
+    """P was retired between the re-key's read of it and its write. The copy
+    must not move onto a retired survivor, which would claim D's new key for an
+    entry nothing resolves to: the re-key reports not_found, D keeps its
+    recorded key and the pending claim on the new key goes back."""
+    p, d, d_key = await _merged(client, auth_headers)
+    old_hash = HashService.compute_composite_key_hash(d_key)
+    new_key = {**d_key, "identity_hash": "retired-survivor-1416"}
+    new_hash = HashService.compute_composite_key_hash(new_key)
+    real = rekey_service.apply_to_entry
+
+    async def survivor_retired(entry_id, *args, **kwargs):
+        if entry_id == p:
+            await RegistryEntry.get_motor_collection().update_one(
+                {"entry_id": p}, {"$set": {"status": "inactive"}, "$inc": {"revision": 1}},
+            )
+        return await real(entry_id, *args, **kwargs)
+
+    monkeypatch.setattr(rekey_service, "apply_to_entry", survivor_retired)
+    data = await _post(client, auth_headers, "/entries/rekey-identity", [
+        {"entry_id": d, "identity_hash": "retired-survivor-1416"},
+    ])
+    assert data["results"][0]["status"] == "not_found", data
+
+    survivor = await RegistryEntry.find_one(RegistryEntry.entry_id == p)
+    copy = _copy_of(survivor, d)
+    assert (copy.composite_key, copy.composite_key_hash) == (d_key, old_hash)
+    assert await _claim_owner(new_hash) is None
+    dead = await RegistryEntry.find_one(RegistryEntry.entry_id == d)
+    assert dead.primary_composite_key == d_key  # the recorded key did not follow
+    assert dead.primary_composite_key_hash == ""
 
 
 @pytest.mark.asyncio

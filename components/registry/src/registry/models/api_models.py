@@ -255,7 +255,10 @@ class RekeyIdentityItem(StrictModel):
     The identity-migration leg: the hash representation changed (resolved-
     referent feed), the entity did not. The entry keeps its ID and synonyms;
     only the primary composite key's identity_hash member (and therefore the
-    key hash) is rewritten.
+    key hash) is rewritten. An entry that was merged into another claims
+    nothing: its recorded key moves and its own hash stays empty, while the
+    survivor's synonym holding that identity moves to the new key along with
+    the claim on it.
     """
 
     entry_id: str = Field(..., description="The document entry to re-key")

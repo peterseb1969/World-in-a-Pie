@@ -5,16 +5,19 @@ An entry merged into another has an empty key hash: its key belongs to the
 survivor. Each path that recomputed the hash once had to remember that on its
 own, and three in a row did not (a merge rewrite, the identity rehash,
 /rekey-identity), so a merged-away entry claimed its survivor's key again.
-The rule now lives in wip_auth.composite_key.entry_key_hash. This test finds
-every place a service rewrites the field on an entry that exists (an
-attribute or item assignment, or a copied dict that sets it) and fails on any
-whose value is not the empty string or a call to the rule, so the next new
-writer is caught here rather than in review.
+The rule now lives in wip_auth.composite_key.entry_key_hash. This test scans
+the services and the libraries for a literal write of the field onto an entry
+that exists — an attribute or item assignment, a copied dict that sets it, the
+field staged under "$set", an update() keyword, or a setattr naming it — and
+fails unless the value clears the field, carries an existing hash over, or
+comes from the rule, so the next new writer is caught here rather than in
+review. A field name held in a variable is invisible to it.
 
-Building a new entry (a dict literal without a spread, a keyword argument),
+Building a new entry (a dict literal without a spread, a constructor keyword),
 carrying an entry's hash over as it is, and querying by the field are not
-rewrites and are not checked. Activation is the one allowed direct write: it
-gives a reserved entry, which no merge can have touched, its first key.
+rewrites and are not checked. A value that clears the field is allowed, and
+activation is the one write allowed by name: it gives a reserved entry, which
+no merge can have touched, its first key.
 """
 
 from __future__ import annotations
@@ -31,23 +34,69 @@ ALLOWED = {
 }
 
 
+def _names_field(node: ast.AST) -> bool:
+    """The field named outright: an attribute (``entry.FIELD``) or a literal
+    key (``doc["FIELD"]``)."""
+    return (isinstance(node, ast.Attribute) and node.attr == FIELD) or (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Constant)
+        and node.slice.value == FIELD
+    )
+
+
+def _staged_writes(stage: ast.Dict):
+    """Writes of the field inside a Mongo update stage (``{"$set": {...}}``)."""
+    for key, value in zip(stage.keys, stage.values, strict=True):
+        if isinstance(key, ast.Constant) and key.value == FIELD:
+            yield stage, value
+
+
+def _dict_rewrites(node: ast.Dict):
+    """Rewrites written as a dict literal: a copy of an entry that replaces the
+    field (``{**entry, FIELD: ...}``), or the field staged in an update document
+    (``{"$set": {FIELD: ...}}``). A dict without a spread that names the field
+    builds a new entry, so it is not a rewrite."""
+    builds_a_copy = None in node.keys
+    for key, value in zip(node.keys, node.values, strict=True):
+        if not isinstance(key, ast.Constant):
+            continue
+        if key.value == FIELD:
+            if builds_a_copy:
+                yield node, value
+        elif key.value == "$set" and isinstance(value, ast.Dict):
+            yield from _staged_writes(value)
+
+
+def _call_rewrites(node: ast.Call):
+    """Rewrites through a call: ``record.update(FIELD=...)`` and
+    ``setattr(entry, "FIELD", ...)``."""
+    callee = node.func
+    name = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", "")
+    if name == "update":
+        for keyword in node.keywords:
+            if keyword.arg == FIELD:
+                yield node, keyword.value
+    elif name == "setattr" and len(node.args) == 3:
+        _, field, value = node.args
+        if isinstance(field, ast.Constant) and field.value == FIELD:
+            yield node, value
+
+
 def _rewrites(tree: ast.AST):
-    """(node, value) for every rewrite of the field in ``tree``."""
+    """(node, value) for every literal rewrite of the field in ``tree``: an
+    attribute or item assignment, a copied dict that sets it, the field staged
+    under ``"$set"``, an ``update`` keyword, or a ``setattr`` naming it. The
+    field has to appear as a literal name; one held in a variable is not seen."""
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
-                named = (isinstance(target, ast.Attribute) and target.attr == FIELD) or (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == FIELD
-                )
-                if named and node.value is not None:
+                if _names_field(target) and node.value is not None:
                     yield node, node.value
-        elif isinstance(node, ast.Dict) and None in node.keys:  # {**entry, ...}: a copy
-            for key, value in zip(node.keys, node.values, strict=True):
-                if isinstance(key, ast.Constant) and key.value == FIELD:
-                    yield node, value
+        elif isinstance(node, ast.Dict):
+            yield from _dict_rewrites(node)
+        elif isinstance(node, ast.Call):
+            yield from _call_rewrites(node)
 
 
 def _follows_the_rule(value: ast.expr) -> bool:

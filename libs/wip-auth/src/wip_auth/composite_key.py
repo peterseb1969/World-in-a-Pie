@@ -69,8 +69,16 @@ def entry_key_hash(
     merged_into: str | None, current_hash: str | None, new_key: dict[str, Any],
 ) -> str:
     """The primary key hash a Registry entry carries once its key is written
-    or rewritten: the one rule every writer of ``primary_composite_key_hash``
-    goes through, outside creating an entry.
+    or rewritten: the one rule a rewrite of ``primary_composite_key_hash``
+    computes through.
+
+    Giving an entry its first key is not a rewrite and stands outside this:
+    register and reserve set the hash as the entry is built, and activation
+    sets it on a reserved entry, which no merge can have touched. A rewrite
+    that clears the field returns the empty string only for an entry that is
+    merged away or already hash-less: for any other entry an empty new key
+    hashes to the digest of ``{}``, not to the empty string, so a deliberate
+    clear writes ``""`` at the call site.
 
     Empty for an entry merged into another: its key now belongs to the entry
     it was merged into (as a synonym), and the merged-away entry claims

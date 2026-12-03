@@ -1033,6 +1033,9 @@ async def rekey_identity(
     and stay rejected elsewhere. Privileged: wip-admins / wip-services only.
     A target key already held by a different entry is a per-item conflict
     (two formerly-forked documents converging — curation, not migration).
+    An entry that was merged into another claims nothing: its recorded key
+    moves and its own hash stays empty, while the survivor's copy of that
+    identity moves to the new key and takes the claim with it.
     """
     if not identity.has_any_group(PRIVILEGED_GROUPS):
         raise HTTPException(
