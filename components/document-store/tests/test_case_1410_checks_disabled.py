@@ -3,9 +3,10 @@
 Provenance: CASE-1410. The convention is that one integrity answer tells
 *not asked* from *not scanned* from *could not look*. `truncated` and
 `checks_not_run` carried the last two, but a scan run with
-`check_term_refs=false` — the cheap form the operator docs recommend — answered
-`healthy` with every unchecked list empty, indistinguishable from a full scan
-that found nothing, and the validation job's record said the same weeks later.
+`check_term_refs=false` — the cheaper form that skips term references —
+answered `healthy` with every unchecked list empty, indistinguishable from a
+full scan that found nothing, and the validation job's record said the same
+weeks later.
 
 The summary now carries `checks_disabled`, naming the checks the request switched
 off. It is a record of the request, not a finding: it never changes the verdict,

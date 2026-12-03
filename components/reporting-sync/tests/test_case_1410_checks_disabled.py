@@ -1,9 +1,9 @@
 """The aggregate mirrors what its stores were not asked to check.
 
 Provenance: CASE-1410. `GET /health/integrity?check_term_refs=false` is the
-cheap scan the operator docs recommend. def-store up, every term reference in
-every document went unchecked, and the answer read exactly like a full scan that
-found nothing: `healthy`, with `services_unavailable`, `services_incomplete` and
+cheaper scan that skips term references. With def-store up, every term reference
+in every document went unchecked, and the answer read exactly like a full scan
+that found nothing: `healthy`, with `services_unavailable`, `services_incomplete` and
 `services_truncated` all empty. A reader of the convention — *tell not asked
 from not scanned from could not look* — had nothing to tell them apart.
 
