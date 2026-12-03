@@ -121,10 +121,12 @@ async def _move_copy(
         actor.stamp(fresh, now)
         return None
 
-    # Only onto a survivor that is still active: retiring it in between would
-    # claim the new key for an entry nothing resolves to. A retired survivor
-    # loses the write on its revision bump and the filtered re-read finds no
-    # entry, so the pending claim goes back and the re-key reports not_found.
+    # Covers a survivor retired after follow_merges read it: retiring bumps the
+    # revision, so this write misses, the filtered re-read finds no entry, the
+    # pending claim goes back and the re-key reports not_found instead of
+    # claiming the new key for an entry nothing resolves to. A survivor retired
+    # before this call read it is written anyway: the first attempt uses that
+    # copy, and retirement leaves its primary key and absorbed copies claimed.
     try:
         written, _ = await apply_to_entry(
             survivor.entry_id, move, ("synonyms", "search_values", *STAMP_FIELDS),
