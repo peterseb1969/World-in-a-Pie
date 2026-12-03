@@ -332,14 +332,15 @@ async def lifespan(app: FastAPI):
     # connects after this point, so the sweep waits for the connection rather
     # than finding none and giving up. A slow or refusing NATS must not hold
     # up serving, and the sweep reports rather than failing. The outcome is
-    # printed, as the other startup lines are (no log level is configured).
+    # logged: configure_logging sends INFO to stderr, while print() output
+    # sits in stdout's buffer when stdout is not a terminal.
     async def _sweep_replay_streams() -> None:
         from .services.replay_service import get_replay_service
 
         try:
             swept = await get_replay_service().sweep_once_connected()
             if swept is not None:
-                print(f"Replay stream sweep: deleted {swept} orphaned stream(s) from an earlier run")
+                logger.info(f"Replay stream sweep: deleted {swept} orphaned stream(s) from an earlier run")
         except Exception as e:
             logger.warning(f"Replay stream sweep failed: {e}")
 

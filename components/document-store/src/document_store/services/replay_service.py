@@ -17,18 +17,42 @@ REPLAY_STREAM_MAX_AGE_SECONDS = 24 * 60 * 60
 REPLAY_STREAM_PREFIX = "WIP_REPLAY_"
 # Finished sessions kept readable (status, error) before the oldest are forgotten.
 KEEP_FINISHED_SESSIONS = 50
+# How long the startup sweep waits for NATS before it logs that it is still waiting.
+SWEEP_WAIT_NOTICE_SECONDS = 60.0
 
 
-async def _stream_names(js: Any) -> list[str]:
-    """Every stream name NATS holds. ``streams_info`` answers one page (a
-    list, not an iterator), so the offset walks until a page comes back
-    empty."""
+async def _stream_names(js: Any) -> tuple[list[str], Exception | None]:
+    """The stream names NATS holds, and the error that stopped the listing
+    (None when it finished). ``streams_info`` answers one page (a list, not
+    an iterator, with no total), so the offset walks until a page comes back
+    empty; that last empty page is how the walk knows it is done. A page that
+    fails ends the walk with the names the earlier pages gave."""
     names: list[str] = []
     while True:
-        page = await js.streams_info(offset=len(names))
+        try:
+            page = await js.streams_info(offset=len(names))
+        except Exception as e:
+            return names, e
         if not page:
-            return names
+            return names, None
         names.extend(info.config.name for info in page)
+
+
+async def _sweepable_names(js: Any) -> list[str] | None:
+    """The stream names the startup sweep may act on: every name when the
+    listing finished, the names gathered before a page failed (logged), or
+    None when the first page failed (logged)."""
+    names, error = await _stream_names(js)
+    if error is None:
+        return names
+    if not names:
+        logger.warning(f"Replay stream sweep could not list NATS streams: {error}")
+        return None
+    logger.warning(
+        f"Replay stream sweep: the NATS stream listing stopped after "
+        f"{len(names)} stream(s) ({error}); sweeping those"
+    )
+    return names
 
 
 class ReplayService:
@@ -189,10 +213,13 @@ class ReplayService:
         session that just finished stays readable for a while.
 
         Forgetting a session also frees its NATS stream: once the session is
-        gone from the API's reach no one can list, drain or cancel it, so
+        gone from the API's reach no one can list or cancel it, so
         leaving the stream behind would hold its name and any undelivered
-        events until the age-out. Completion does not delete the stream —
-        the point of a replay is that a consumer can still drain it."""
+        events until the age-out. A cancelled session's stream was deleted
+        by the cancel, so it is not deleted again. Completion does not delete
+        the stream: it stays until its session is forgotten here or its
+        messages age out. Subscribers receive replay events live on
+        ``wip.replay.<session>.>``; none of them can read the stream itself."""
         from ..models.replay import ReplayStatus
         finished = [
             sid for sid, s in self._sessions.items()
@@ -202,7 +229,7 @@ class ReplayService:
             session = self._sessions.pop(sid, None)
             self._tasks.pop(sid, None)
             self._pause_flags.pop(sid, None)
-            if session is not None:
+            if session is not None and session.status != ReplayStatus.CANCELLED:
                 self._schedule_stream_delete(session.stream_name)
 
     def _schedule_stream_delete(self, stream_name: str) -> None:
@@ -227,12 +254,16 @@ class ReplayService:
 
         Session state lives only in memory: after a restart no session can be
         listed, resumed or cancelled, so every WIP_REPLAY_* stream NATS still
-        holds is unreachable. Cancel is the only other delete, so without this
-        sweep those streams accumulate for the whole age-out window. Streams of
-        sessions this process still knows are left alone. Returns how many were
-        deleted, or None when NATS could not be asked (not connected, or the
-        listing failed, which is logged): startup does not fail on it, and
-        nothing reports "deleted 0" for a sweep that never looked.
+        holds is unreachable. Cancel and eviction delete only the streams of
+        sessions this process knows, so without this sweep those streams
+        accumulate for the whole age-out window. Streams of
+        sessions this process knows when the listing ends are left alone,
+        including a session started while the listing ran. A listing that
+        fails partway is logged, and the names it gave are swept. Returns how
+        many streams were deleted (a delete NATS refused is logged and not
+        counted), or None when NATS could not be asked (not connected, or the
+        listing's first page failed, which is logged): startup does not fail
+        on it, and nothing reports "deleted 0" for a sweep that never looked.
 
         One process owns every replay stream: document-store runs as a single
         replica on every target, and the sessions live in its memory. A second
@@ -242,19 +273,17 @@ class ReplayService:
         js = get_jetstream()
         if js is None:
             return None
-        live = {session.stream_name for session in self._sessions.values()}
-        try:
-            names = await _stream_names(js)
-        except Exception as e:
-            logger.warning(f"Replay stream sweep could not list NATS streams: {e}")
+        names = await _sweepable_names(js)
+        if names is None:
             return None
+        # Read after the listing: a session started while it ran has its
+        # stream listed and must count as live.
+        live = {session.stream_name for session in self._sessions.values()}
         orphans = [
             name for name in names
             if name and name.startswith(REPLAY_STREAM_PREFIX) and name not in live
         ]
-        for name in orphans:
-            await self._cleanup_stream(name)
-        return len(orphans)
+        return sum([await self._cleanup_stream(name) for name in orphans])
 
     async def sweep_once_connected(self) -> int | None:
         """The startup sweep: wait until NATS is connected, then sweep.
@@ -262,12 +291,20 @@ class ReplayService:
         On a whole-stack start NATS connects in the background after startup
         has begun, so a sweep run at once would find no connection and do
         nothing. This waits as long as it takes (the task is cancelled at
-        shutdown). None when no NATS is configured: then no replay stream can
-        exist."""
-        from .nats_client import wait_nats_connected
+        shutdown), and logs once that it is still waiting when NATS has not
+        connected within SWEEP_WAIT_NOTICE_SECONDS. None when no NATS is
+        configured: then no replay stream can exist."""
+        from .nats_client import nats_stats, wait_nats_connected
 
-        if not await wait_nats_connected():
-            return None
+        if not await wait_nats_connected(SWEEP_WAIT_NOTICE_SECONDS):
+            if nats_stats().get("state") == "not_configured":
+                return None
+            logger.warning(
+                f"Replay stream sweep: NATS has not connected after "
+                f"{SWEEP_WAIT_NOTICE_SECONDS:.0f} s; the sweep runs once it does"
+            )
+            if not await wait_nats_connected():
+                return None
         return await self.sweep_orphan_streams()
 
     def get_session(self, session_id: str) -> dict | None:
@@ -329,16 +366,20 @@ class ReplayService:
 
         return True
 
-    async def _cleanup_stream(self, stream_name: str):
-        """Delete a replay NATS stream."""
+    async def _cleanup_stream(self, stream_name: str) -> bool:
+        """Delete a replay NATS stream. True when NATS deleted it; a failure
+        is logged and answers False, as does no NATS connection."""
         from .nats_client import get_jetstream
         js = get_jetstream()
-        if js:
-            try:
-                await js.delete_stream(stream_name)
-                logger.info(f"Deleted replay stream {stream_name}")
-            except Exception as e:
-                logger.warning(f"Failed to delete stream {stream_name}: {e}")
+        if not js:
+            return False
+        try:
+            await js.delete_stream(stream_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete stream {stream_name}: {e}")
+            return False
+        logger.info(f"Deleted replay stream {stream_name}")
+        return True
 
     async def _publish_replay(self, session_id: str):
         """Background task that publishes replay events."""
