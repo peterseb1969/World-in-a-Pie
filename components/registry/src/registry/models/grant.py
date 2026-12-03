@@ -232,3 +232,9 @@ class MyNamespaceResponse(BaseModel):
     prefix: str
     description: str
     permission: str  # read, write, admin
+    status: Literal["active", "archived"] = Field(
+        description=(
+            "'archived': readable as before, but it accepts no new entries. "
+            "A namespace locked for deletion is never listed."
+        ),
+    )

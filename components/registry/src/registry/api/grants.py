@@ -681,10 +681,11 @@ async def list_all_grants(
 async def my_namespaces(
     identity: UserIdentity = Depends(require_api_key),
 ):
-    """List all namespaces the caller has access to, with permission levels."""
+    """List all namespaces the caller has access to, with permission levels:
+    the namespaces the accessible-namespaces list holds, an archived one
+    included (status says which), a namespace locked for deletion never."""
 
-    # Get all active namespaces
-    all_ns = await Namespace.find({"status": "active"}).to_list()
+    all_ns = await Namespace.find({"status": {"$in": ["active", "archived"]}}).to_list()
 
     accessible = []
     for ns in all_ns:
@@ -694,6 +695,8 @@ async def my_namespaces(
                 prefix=ns.prefix,
                 description=ns.description,
                 permission=perm,
+                # the query reads active and archived namespaces only
+                status="archived" if ns.status == "archived" else "active",
             ))
 
     return accessible

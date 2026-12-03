@@ -20,6 +20,13 @@ included; a namespace locked for deletion stays out for everyone. The same
 change applies to the Registry's own listings and to reporting SQL for a
 namespace-scoped caller.
 
+`GET /api/registry/my/namespaces` ("namespaces I can access") lists the same
+namespaces: archived ones the caller can read are now included (administrators'
+too), and each row gains `status` (`"active"` or `"archived"`), so a client can
+mark or filter namespaces that accept no new entries. A namespace locked for
+deletion is never listed. A client that offers these namespaces as places to
+write should leave out `status: "archived"`.
+
 **Action:** none for most callers. One narrowing: reporting-sync takes a
 caller's namespace from this list when the caller can read exactly one
 namespace and names none. A caller who reads one active and one archived

@@ -404,6 +404,31 @@ class TestMyNamespaces:
     """Tests for the my_namespaces endpoint."""
 
     @pytest.mark.asyncio
+    async def test_my_namespaces_list_an_archived_one_with_its_status_not_a_locked_one(
+        self, client: AsyncClient, auth_headers: dict,
+    ):
+        """'Namespaces I can access' agrees with the accessible-namespaces list:
+        an archived namespace the caller reads is listed, marked archived (it
+        accepts no new entries); one locked for deletion never is."""
+        for prefix in ("mine-open", "mine-shelved", "mine-locked"):
+            await Namespace(prefix=prefix).insert()
+        created = await client.post(
+            "/api/registry/api-keys", headers=auth_headers,
+            json={"name": "mine-reader", "namespaces": ["mine-open", "mine-shelved", "mine-locked"]},
+        )
+        assert created.status_code == 201, created.text
+        for prefix, status in (("mine-shelved", "archived"), ("mine-locked", "locked")):
+            ns = await Namespace.find_one(Namespace.prefix == prefix)
+            await ns.set({"status": status})
+        response = await client.get(
+            "/api/registry/my/namespaces",
+            headers={"X-API-Key": created.json()["plaintext_key"]},
+        )
+        assert response.status_code == 200, response.text
+        listed = {ns["prefix"]: ns["status"] for ns in response.json()}
+        assert listed == {"mine-open": "active", "mine-shelved": "archived"}
+
+    @pytest.mark.asyncio
     async def test_my_namespaces_superadmin_sees_all(self, client: AsyncClient, auth_headers: dict):
         """Test that superadmin (master API key) sees all active namespaces."""
         response = await client.get(
