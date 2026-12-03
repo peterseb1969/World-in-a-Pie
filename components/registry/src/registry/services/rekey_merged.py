@@ -121,10 +121,14 @@ async def _move_copy(
         actor.stamp(fresh, now)
         return None
 
+    # Only onto a survivor that is still active: retiring it in between would
+    # claim the new key for an entry nothing resolves to. A retired survivor
+    # loses the write on its revision bump and the filtered re-read finds no
+    # entry, so the pending claim goes back and the re-key reports not_found.
     try:
         written, _ = await apply_to_entry(
             survivor.entry_id, move, ("synonyms", "search_values", *STAMP_FIELDS),
-            first=survivor,
+            first=survivor, read_filter={"status": "active"},
         )
     except BaseException:
         await release_keys_bulk([new_claim], token)
