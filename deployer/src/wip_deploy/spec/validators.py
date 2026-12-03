@@ -440,11 +440,18 @@ def _validate_dev_app_bindings(deployment: Deployment) -> list[ValidationError]:
     dev = deployment.spec.platform.dev
     if deployment.spec.target != "dev" or dev is None:
         return []
+    install = deployment.metadata.name
     return [
         ValidationError(
             f"app {name!r} is bound to a checkout (--app-source) and opted into "
             "its published image (--app-from-registry); dev builds from the "
-            "checkout, so the opt-in names nothing. Pass one of them."
+            "checkout, so the opt-in names nothing. On a verb that takes both "
+            "flags (install, render, validate, show-spec), pass only one of the "
+            "two. On this install, keep the checkout with "
+            f"`wip-deploy add-app {name} --app-source <path-to-checkout> --name "
+            f"{install}`, or follow published images with `wip-deploy remove-app "
+            f"{name} --name {install}`, then `wip-deploy add-app {name} "
+            f"--app-from-registry --name {install}`."
         )
         for name in sorted(set(dev.apps_from_registry) & set(dev.app_sources))
     ]

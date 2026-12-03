@@ -153,6 +153,9 @@ def test_an_app_cannot_be_told_a_base_path(tmp_path: Path, discovery: Discovery)
     {"env": {"required": [{"name": "VITE_BASE_PATH", "source": {"literal": "/"}}]}},
     {"routes": [{"path": "/auth"}]},
     {"routes": [{"path": "/auth/renew"}]},
+    # the same routes spelled as wildcards
+    {"routes": [{"path": "/auth/*"}]},
+    {"routes": [{"path": "/auth/renew/*"}]},
 ])
 def test_an_app_manifest_in_the_old_form_is_refused(bad: dict) -> None:
     from pydantic import ValidationError
@@ -167,6 +170,21 @@ def test_an_app_manifest_in_the_old_form_is_refused(bad: dict) -> None:
             "spec": spec,
             "app_metadata": {"display_name": "X", "label": "x"},
         })
+
+
+@pytest.mark.parametrize("path", ["/", "/*", "/api", "/api/*", "/authors"])
+def test_a_route_that_covers_no_gateway_path_is_accepted(path: str) -> None:
+    """The root, spelled either way, is the app's whole origin: the gateway's
+    paths are matched before any app route. A path that merely starts with
+    the letters of /auth is not under it."""
+    from wip_deploy.spec.app import App
+
+    App.model_validate({
+        "metadata": {"name": "x", "category": "optional", "description": "x"},
+        "spec": {"image": {"name": "x"}, "ports": [{"name": "http", "container_port": 1}],
+                 "routes": [{"path": path}]},
+        "app_metadata": {"display_name": "X", "label": "x"},
+    })
 
 
 def test_k8s_wip_caddy_serves_each_origin_on_plain_http(discovery: Discovery) -> None:

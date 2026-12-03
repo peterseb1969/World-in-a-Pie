@@ -2,8 +2,9 @@
 
 Answers "would this `wip-app.yaml` be accepted by the deployer?" for every
 rule a manifest can be judged by on its own — without staging it into the
-WIP repo first. The rules that need an install (which other apps are enabled
-beside it) are named in the output instead of answered.
+WIP repo first. The rules that need an install (what it enables beside the
+app, or how it is configured) are INSTALL_ONLY_RULES, which a passing run
+prints instead of answering them.
 Used by:
 
   - `wip-deploy validate-manifest <path>` (CLI surface)
@@ -27,17 +28,15 @@ Scope (v1, per CASE-353):
          name): the label names the app's origin, <label>.<hostname>.
          Checked against every discovered app; an install checks only the
          enabled ones, so this is the stricter of the two.
+       - every `from_spec` → must name a value the spec context provides
+         (the install's own path set, spec/validators.py)
+       - an operator-supplied `from_secret` → must not be a name the
+         deployer, the app itself (its own derived key) or another app or
+         component in this repo uses (_check_operator_secrets)
 
-  Not answered here, and named in the CLI's output: the install's rules
-  that depend on what it enables or how it is configured. Against the other
-  apps it enables: namespace reservations and OIDC client-id collisions.
-  Against what it runs: a required env var's from_component target must be
-  enabled. Against its settings: an oidc_client needs auth mode oidc or
-  hybrid, privileged_key needs the operator's grant, a short-name image
-  needs a registry, every from_spec must name a value the spec context
-  provides, and its own key and secret names must not collide with the
-  app's. The install's validation (spec/validators.py, validate_all) is the
-  complete list.
+  Not answered here: INSTALL_ONLY_RULES below, the rules that depend on what
+  the install enables or how it is configured. The install's validation
+  (spec/validators.py, validate_all) is the complete list.
 
 Explicitly out of scope (v1):
 
@@ -65,6 +64,22 @@ from pydantic import ValidationError
 from wip_deploy.discovery import discover
 from wip_deploy.spec.app import App
 from wip_deploy.spec.component import Component
+
+# The install's rules this tool cannot answer, because they depend on what the
+# install enables beside the app or how it is configured. One list: the pass
+# line prints it, and the docstrings refer to it.
+INSTALL_ONLY_RULES: tuple[str, ...] = (
+    "namespace reservations: each namespace owned by one app the install enables, "
+    "and no ID prefix reserved twice, whether by two of the app's own namespaces "
+    "or against another app the install enables",
+    "OIDC client ids: unique among the components and apps the install runs",
+    "that a required env var's from_component target is enabled",
+    "that an oidc_client has auth mode oidc or hybrid",
+    "that privileged_key has the operator's grant",
+    "that a short-name image has a registry to pull from",
+    "that an operator-supplied secret is not a key or Dex connector secret "
+    "the install declares",
+)
 
 # ────────────────────────────────────────────────────────────────────
 # Error model
@@ -247,6 +262,7 @@ def _check_references(
     errors.extend(_check_name_free(app, component_names))
     errors.extend(_check_env_references(app, target_names))
     errors.extend(_check_operator_secrets(app, components, discovered_apps))
+    errors.extend(_check_from_spec(app))
     errors.extend(_check_depends_on(app, target_names))
     errors.extend(_check_route_collisions(app, other_apps))
 
@@ -302,14 +318,17 @@ def _check_env_references(
     return errors
 
 
+_OWN_KEY = "the app's own key"
+
+
 def _secret_owners(
-    own: str, components: list[Component], discovered_apps: list[App],
+    app: App, components: list[Component], discovered_apps: list[App],
 ) -> dict[str, str]:
     """Every secret name this repo alone decides, with whose it is: the
-    master key, the deployer's generated secrets and system keys, every other
-    discovered app's key and passwords, and every component's
-    deployer-supplied secret."""
-    from wip_deploy.config_gen.api_keys import APP_KEY_PREFIX, MASTER_KEY_SECRET
+    master key, the deployer's generated secrets and system keys, the app's
+    own derived key, every other discovered app's key and passwords, and
+    every component's deployer-supplied secret."""
+    from wip_deploy.config_gen.api_keys import APP_KEY_PREFIX, MASTER_KEY_SECRET, app_api_key
     from wip_deploy.config_gen.garage import GARAGE_SECRET_NAMES
     from wip_deploy.config_gen.mongodb import PASSWORD_SECRET_PREFIX as MONGO
     from wip_deploy.config_gen.mongodb import ROOT_PASSWORD_SECRET
@@ -319,6 +338,12 @@ def _secret_owners(
     owners: dict[str, str] = {MASTER_KEY_SECRET: "the install's master key"}
     owners.update(dict.fromkeys((*GARAGE_SECRET_NAMES, ROOT_PASSWORD_SECRET), "a secret the deployer generates"))
     owners.update({f"{key}-api-key": "a key the deployer provisions" for key in SYSTEM_KEY_NAMES})
+    # The app's own derived key, as the install counts it (None for a
+    # privileged_key app, which holds the master key instead).
+    own_key = app_api_key(app)
+    if own_key is not None:
+        owners[own_key.secret_name] = _OWN_KEY
+    own = app.metadata.name
     for other in (a.metadata.name for a in discovered_apps if a.metadata.name != own):
         for secret in (f"{APP_KEY_PREFIX}{other}-api-key", f"{NATS}{other}", f"{MONGO}{other}"):
             owners[secret] = f"app {other!r}"
@@ -360,14 +385,19 @@ def _check_operator_secrets(
     (spec/validators.py, _validate_app_operator_secrets), so the author's
     check says so first. Names an install adds (its spec keys, its Dex
     connectors) are left to the install."""
-    owners = _secret_owners(app.metadata.name, components, discovered_apps)
+    from wip_deploy.secrets import BCRYPT_SUFFIX
+
+    owners = _secret_owners(app, components, discovered_apps)
     errors: list[ManifestValidationError] = []
     for section in ("required", "optional"):
         for i, ev in enumerate(getattr(app.spec.env, section)):
             secret = ev.source.from_secret
             if secret is None or ev.source.supplied_by != "operator":
                 continue
-            owner = owners.get(secret) or _generated_family(secret)
+            # A secret's bcrypt companion is that secret's, as the install
+            # counts it.
+            base = secret.removesuffix(BCRYPT_SUFFIX)
+            owner = owners.get(base) or _generated_family(base)
             if owner is None:
                 continue
             errors.append(ManifestValidationError(
@@ -376,9 +406,32 @@ def _check_operator_secrets(
                     f"{ev.name} names {secret!r} as operator-supplied, but that "
                     f"is {owner}; the install refuses it"
                 ),
-                hint="give the secret a name of the app's own",
+                hint=(
+                    "it is the app's: read it without supplied_by: operator "
+                    "(the deployer also sets WIP_API_KEY from it)"
+                    if owner == _OWN_KEY else "give the secret a name of the app's own"
+                ),
             ))
     return errors
+
+
+def _check_from_spec(app: App) -> list[ManifestValidationError]:
+    """Every `from_spec` must name a value the spec context provides. The set
+    of paths is the deployer's own (spec/validators.py), and fixed, so a lone
+    manifest is judged exactly as the install judges it."""
+    from wip_deploy.spec.validators import _spec_context_paths
+
+    known = _spec_context_paths()
+    return [
+        ManifestValidationError(
+            field=f"spec.env.{section}[{i}].source.from_spec",
+            message=f"{ev.name} reads from_spec {ev.source.from_spec!r}, which the spec context does not provide",
+            hint=_format_available("from_spec paths", known),
+        )
+        for section in ("required", "optional")
+        for i, ev in enumerate(getattr(app.spec.env, section))
+        if ev.source.from_spec is not None and ev.source.from_spec not in known
+    ]
 
 
 def _check_depends_on(

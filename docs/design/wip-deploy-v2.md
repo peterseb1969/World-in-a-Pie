@@ -531,7 +531,7 @@ class Renderer(Protocol):
 - No compose profiles — module activation happens at render time (inactive components simply aren't emitted)
 - The edge Caddyfile serves `localhost:8443 { ... }` — external HTTPS with TLS + gateway `forward_auth` on auth-protected routes.
 - The internal, no-TLS, no-forward_auth path for container-to-container calls is **no longer a second site block in the edge Caddyfile**: it moved to a first-class `wip-router` component (`components/router/wip-component.yaml`, rendered by `config_gen/router.py`). Server-side callers such as the console's SSR proxy target `http://wip-router:8080/api/*` with their own `X-API-Key` header.
-- **No `depends_on` is emitted.** Startup is parallel — every service retries its own dependencies (Mongo/Postgres pool retries, NATS reconnect, cross-service HTTP background tasks), so an ordering gate only lengthened the cold boot. A manifest's `depends_on` is declarative documentation about what a service needs, and a validation input (an entry naming no discovered component is refused), not an emit instruction.
+- **No `depends_on` is emitted.** Startup is parallel — every service retries its own dependencies (Mongo/Postgres pool retries, NATS reconnect, cross-service HTTP background tasks), so an ordering gate only lengthened the cold boot. A manifest's `depends_on` is declarative documentation about what a service needs, and a validation input (an entry naming no discovered component or app is refused), not an emit instruction.
 - **No local `build:` support in compose.** The renderer requires pre-built images (registry-pulled or loaded). Local source iteration belongs in the dev renderer (step 7).
 - `apply` runs `podman-compose --env-file .env -f docker-compose.yaml up -d`, then waits for healthy (unless `--no-wait`).
 
@@ -687,7 +687,7 @@ only made cold start slower, which is why the `service_healthy` gates this
 section once promised are gone.
 
 **Compose renderer** emits no `depends_on` at all. `validate` and
-`validate-manifest` still refuse an entry that names no discovered component, so
+`validate-manifest` still refuse an entry that names no discovered component or app, so
 the declared graph stays truthful as documentation.
 
 **K8s renderer** does not emit explicit ordering beyond startup probes; k8s scheduling + readiness gates handle it. Dependencies inform *wait* logic (a component is considered "ready for wait" only once its deps are ready), but they do not drive application order.

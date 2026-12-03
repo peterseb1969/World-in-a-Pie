@@ -1,6 +1,6 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 docs/wip-deployable-app-contract.md sha256:4b03930507201874 reviewed:8c965a9f
-deployer/src/wip_deploy/spec/app.py sha256:bc5db4b05ddda681 reviewed:9f761e23
+deployer/src/wip_deploy/spec/app.py sha256:6b8c037920301bfe reviewed:76b92ede
 -->
 # WIP ship card — making the app deployable
 

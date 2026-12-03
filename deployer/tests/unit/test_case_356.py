@@ -397,3 +397,26 @@ class TestAssembleIntegration:
         )
         assert result.exit_code == 0
         assert "shadows registered path" not in result.output
+
+
+class TestTheOptInWarningNamesAFixThatWorks:
+    """`--app-from-registry NAME` keeps the registry image over a path the
+    machine registered for NAME. To build from that checkout instead, the
+    flag has to go: `--app-source` beside it is refused, and `unregister-app`
+    removes the path while the opt-in still picks the registry image."""
+
+    def test_it_says_to_leave_the_flag_out(self, isolated_home: Path, tmp_path: Path) -> None:
+        src = tmp_path / "rc-checkout"
+        src.mkdir()
+        runner.invoke(app, ["register-app", "react-console", "--path", str(src)])
+
+        result = runner.invoke(app, [
+            "show-spec", "--target", "dev", "--hostname", "wip.localhost",
+            "--app-from-registry", "react-console", "--name", "test-356-optin",
+            "--format", "json",
+        ])
+
+        out = " ".join(result.output.split())
+        assert "leave out --app-from-registry react-console" in out, result.output
+        assert "unregister-app" not in out
+        assert "--app-source react-console=" not in out

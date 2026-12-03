@@ -37,6 +37,21 @@ APP_ORIGIN_GATEWAY_PATHS: tuple[str, ...] = (
 )
 
 
+def _covers_gateway_path(path: str) -> bool:
+    """Whether a route path covers one of APP_ORIGIN_GATEWAY_PATHS: equals it,
+    lies under it, or is a prefix of it. A trailing `/*` is the same route
+    spelled as a wildcard (`/auth/*` covers what `/auth` covers). The root
+    (`/` or `/*`) is the app's whole origin and is exempt: the gateway's
+    paths are matched before any app route on every origin."""
+    p = path[:-2] if path.endswith("/*") else path
+    if p in ("", "/"):
+        return False
+    return any(
+        p == g or p.startswith(g + "/") or g.startswith(p.rstrip("/") + "/")
+        for g in APP_ORIGIN_GATEWAY_PATHS
+    )
+
+
 class AppMetadata(WIPModel):
     display_name: str = Field(min_length=1)
     label: str = Field(
@@ -74,12 +89,7 @@ class App(WIPModel):
                 "the root of its own origin (https://<label>.<hostname>/): declare its "
                 "routes and healthcheck from /"
             )
-        taken = [
-            r.path for r in self.spec.routes
-            if any(r.path == g or r.path.startswith(g + "/") or g.startswith(r.path.rstrip("/") + "/")
-                   for g in APP_ORIGIN_GATEWAY_PATHS)
-            and r.path != "/"
-        ]
+        taken = [r.path for r in self.spec.routes if _covers_gateway_path(r.path)]
         if taken:
             raise ValueError(
                 f"app {name!r}: route {', '.join(taken)} would cover the gateway's "
@@ -209,8 +219,8 @@ class App(WIPModel):
         if foreign:
             raise ValueError(
                 f"app {name!r}: {', '.join(foreign)} reads a secret the app does not "
-                "own. An app's from_secret may name its own NATS or MongoDB user "
-                "password, or a secret the operator supplies (an optional var with "
+                f"own. Its from_secret may name what it owns ({', '.join(sorted(own))}), "
+                "or a secret the operator supplies (an optional var with "
                 "supplied_by: operator)"
             )
         return self

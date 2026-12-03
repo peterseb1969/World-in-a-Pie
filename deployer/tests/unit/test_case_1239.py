@@ -8,8 +8,9 @@ secret worked the same way.
 
 Two rules now hold:
 - the manifest (App.reads_only_its_own_secrets): a deployer-supplied secret is
-  the app's own NATS or MongoDB user password, or the master key for a
-  privileged_key app; anything operator-supplied is left to the next rule;
+  the app's own NATS or MongoDB user password, its own derived key, or the
+  master key for a privileged_key app; anything operator-supplied is left to
+  the next rule;
 - the install (validators._validate_app_operator_secrets): an operator-supplied
   name is refused when another owner uses it, so marking `app-dnd-api-key`
   `supplied_by: operator` does not get around the first rule. Operator secrets
@@ -131,3 +132,13 @@ def test_a_shared_operator_secret_stays_allowed(discovery) -> None:
 def test_an_app_that_is_not_enabled_is_not_checked(discovery) -> None:
     raw = _cooking(optional=[_secret("STOLEN", "app-dnd-api-key", operator=True)])
     assert _install(discovery, raw, enabled=False) == []
+
+
+def test_the_refusal_names_what_the_app_owns() -> None:
+    """The message lists the app's own secrets as the rule computes them,
+    its own derived key included, rather than a fixed list that left it out."""
+    with pytest.raises(ValidationError) as caught:
+        App.model_validate(_cooking(required=[_secret("OTHER", "app-dnd-api-key")]))
+    message = str(caught.value)
+    name = COOKING["metadata"]["name"]
+    assert f"app-{name}-api-key" in message

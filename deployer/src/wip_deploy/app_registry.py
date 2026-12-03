@@ -142,10 +142,17 @@ def unregister_app(
     *,
     directory: Path | None = None,
 ) -> bool:
-    """Remove the registry entry for `name`. Returns True if it existed.
+    """Remove every registry entry for `name`. Returns True if one existed.
 
-    Silent and idempotent when the entry doesn't exist — the operator
-    can re-run `unregister-app NAME` without worrying about prior state.
+    An entry is whichever file `read_registry` reads as `name`: it goes by a
+    file's `name`, not its filename, so a copied or renamed file still
+    registers the app. Each such file is removed, so no registration of
+    `name` is left for an install to read. `<name>.yaml` is removed too when
+    it names no app (unreadable, which installs skip); one that names another
+    app is that app's registration and stays.
+
+    Silent and idempotent when there is none — the operator can re-run
+    `unregister-app NAME` without worrying about prior state.
 
     The name is checked as `register_app` checks it before it becomes part
     of a path: `../<install>/docker-compose` or an absolute path would
@@ -157,8 +164,22 @@ def unregister_app(
             f"(lowercase, starts with a letter, kebab-case)"
         )
     target = directory or registry_dir()
-    entry_file = target / f"{name}.yaml"
-    if not entry_file.is_file():
+    if not target.is_dir():
         return False
-    entry_file.unlink()
-    return True
+    entries = [
+        f for f in sorted(target.glob("*.yaml"))
+        if _names(f) == name or (f.name == f"{name}.yaml" and _names(f) is None)
+    ]
+    for entry_file in entries:
+        entry_file.unlink()
+    return bool(entries)
+
+
+def _names(entry_file: Path) -> str | None:
+    """The app a registry file names, read as `read_registry` reads it."""
+    try:
+        data = yaml.safe_load(entry_file.read_text())
+    except (OSError, yaml.YAMLError):
+        return None
+    name = data.get("name") if isinstance(data, dict) else None
+    return name if isinstance(name, str) else None

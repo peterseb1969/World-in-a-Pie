@@ -2348,8 +2348,9 @@ def unregister_app_cmd(
 ) -> None:
     """Remove an app's local-source registration (CASE-356 Phase 1).
 
-    Deletes `~/.wip-deploy/apps/<name>.yaml`. Silent + idempotent
-    when the entry doesn't exist — safe to call repeatedly.
+    Deletes every file under `~/.wip-deploy/apps/` that registers the app
+    (by the `name` it holds, as installs read it, not by filename). Silent +
+    idempotent when there is none — safe to call repeatedly.
 
     Examples:
 
@@ -2374,11 +2375,12 @@ def unregister_app_cmd(
 # validate-manifest (CASE-353)
 #
 # Validates a single `wip-app.yaml` against the current WIP root's
-# discovered components/apps — schema (Pydantic on `App`) + references
-# (`from_component*`, `depends_on`, route collisions). The canonical
-# validator the `/deploy ready` slash command wraps; APP-YACs can run
-# it standalone too. Scope is schema + references only (no build
-# context, no env value resolution, no live cluster).
+# discovered components/apps — schema (Pydantic on `App`) plus the rules a
+# manifest can be judged by on its own (references, name, label, from_spec,
+# operator-supplied secrets). The `/deploy ready` slash command wraps it;
+# APP-YACs can run it standalone too. The install's rules that need the
+# install are validate_manifest.INSTALL_ONLY_RULES; no build context, no env
+# value resolution, no live cluster.
 # ────────────────────────────────────────────────────────────────────
 
 
@@ -2422,15 +2424,15 @@ def validate_manifest_cmd(
       2. References — names in `from_component*` and `depends_on` must be
          a discovered component or app, the app's name must not be a
          component's, and its label must not be another app's (the label
-         names its origin). Any reference that doesn't resolve is flagged
-         with the list of valid alternatives.
+         names its origin). Every `from_spec` must name a value the spec
+         context provides, and an operator-supplied secret must not be a
+         name the deployer, the app's own key or another owner in this repo
+         uses. Any reference that doesn't resolve is flagged with the list of
+         valid alternatives.
 
-    Not checked here, because they depend on the install: namespace
-    reservations and OIDC client-id collisions (against the other apps it
-    enables), a required env var's from_component target being enabled,
-    an oidc_client needing auth mode oidc or hybrid, privileged_key needing
-    the operator's grant, and the install's other rules. Out of scope:
-    build context, whether a secret exists, live cluster state.
+    Not checked here: the rules that depend on the install, which a passing
+    run lists. Out of scope: build context, whether a secret exists, live
+    cluster state.
 
     Exit codes:
       0  Manifest passes schema + reference validation.
@@ -2518,13 +2520,11 @@ def validate_manifest_cmd(
             bold=True,
         )
     )
-    typer.echo(
-        "  Checked at install, not here: the rules that depend on the install, "
-        "among them namespace reservations and OIDC client ids against the "
-        "other apps it enables, that a required env var's from_component "
-        "target is enabled, that an oidc_client has auth mode oidc or hybrid, "
-        "and that privileged_key has the operator's grant."
-    )
+    from wip_deploy.validate_manifest import INSTALL_ONLY_RULES
+
+    typer.echo("  Checked at install, not here: the rules that depend on the install:")
+    for rule in INSTALL_ONLY_RULES:
+        typer.echo(f"    - {rule}")
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -7040,9 +7040,9 @@ def _assemble(
                 typer.style(
                     f"⚠ --app-from-registry {reg_name!r}: keeping the registry "
                     f"image — the path registered on this machine ({reg_path}) "
-                    "was not applied. To build from that checkout instead, run "
-                    f"`wip-deploy unregister-app {reg_name}` or pass "
-                    f"`--app-source {reg_name}={reg_path}`.",
+                    "was not applied. To build from that checkout instead, "
+                    f"leave out --app-from-registry {reg_name}; the registered "
+                    "path then applies.",
                     fg=typer.colors.YELLOW,
                 ),
                 err=True,

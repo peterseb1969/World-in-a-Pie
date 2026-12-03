@@ -350,6 +350,13 @@ class TestOneBindingPerDevApp:
         discovery = discover(WIP_ROOT)
         report = validate_all(deployment, discovery.components, discovery.apps)
         assert any("opt-in names nothing" in str(e) for e in report.errors), report.errors
+        # It names the fixes a verb on an existing install accepts, not a flag
+        # pair redeploy does not take.
+        message = next(str(e) for e in report.errors if "opt-in names nothing" in str(e))
+        install = deployment.metadata.name
+        assert f"wip-deploy add-app {APP} --app-source <path-to-checkout> --name {install}" in message
+        assert f"wip-deploy remove-app {APP} --name {install}" in message
+        assert f"wip-deploy add-app {APP} --app-from-registry --name {install}" in message
 
 
 class TestARegistryAppNeedsTheRegistry:
