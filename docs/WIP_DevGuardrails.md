@@ -362,6 +362,8 @@ Several constellation apps need bulk import for historical data: past bank state
 
 The WIP client (Guide 4) retries GET requests only: on 502/503/504 responses, network errors and timeouts, up to 2 retries with exponential backoff from 500 ms (capped at 5 s; configurable through the client's `retry` option). If all attempts fail, the error is surfaced to the UI. Writes (POST/PUT/PATCH/DELETE) are never retried automatically — only the user can trigger a retry for a write, to prevent duplicate submissions.
 
+**A long reporting call is the exception.** The five calls that give their request a floor (`minTimeout`) — `runQuery`, `readViewRows`, `exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — do not retry a timeout or a dropped connection: the server keeps running that query, export or scan after the client stopped waiting, so a second attempt pays for the same work again. Shorten the call instead — a smaller `document_limit`, a lower `timeout_seconds`, a narrower export — and show the error the way a network error is shown above.
+
 # Guide 7: Testing Contract
 
 > **Priority: Medium — defines what “done” means**

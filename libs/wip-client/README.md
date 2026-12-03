@@ -69,9 +69,9 @@ All delete operations default to setting `status: "inactive"` — records remain
 
 ### Retry Behavior
 
-GET requests retry automatically on 502/503/504 or a timeout, with exponential backoff (default: 2 retries). **POST/PUT/DELETE never retry** — mutations fail immediately on any error. This prevents double-creates.
+GET requests retry automatically on 502/503/504, a timeout or a network error, with exponential backoff (default: 2 retries). **POST/PUT/PATCH/DELETE never retry** — mutations fail immediately on any error. This prevents double-creates.
 
-**A call the server may run long is the exception: its timeout is final.** Five methods give their request a floor (`minTimeout`) — `reporting.runQuery`, `reporting.readViewRows`, `reporting.exportTableCsv`, `reporting.exportQueryCsv`, `reporting.getIntegrityCheck` — because their route is allowed to work past the client's default: a query up to 300 s, a CSV export up to 600 s, a full integrity scan up to 1800 s. For these the floor is the **total budget of the call**: one attempt gets all of it, and an attempt that times out is not retried. The server does not stop a scan or an export because the client stopped waiting, so retrying ran the same work up to three times — three exports for one slow table, about 90 minutes and three store scans for one integrity check. A 502/503/504 on such a call is still retried: nothing ran. Passing `retry: { maxRetries: 0 }` for these calls is therefore no longer needed, and a timeout means the server did not answer within its own limit — shorten the work (a smaller `document_limit` or `timeout_seconds`, a narrower export) rather than asking again.
+**A call the server may run long is the exception: its timeout is final.** Five methods give their request a floor (`minTimeout`) — `reporting.runQuery`, `reporting.readViewRows`, `reporting.exportTableCsv`, `reporting.exportQueryCsv`, `reporting.getIntegrityCheck` — because their route is allowed to work past the client's default: a query up to 300 s, a CSV export up to 600 s, a full integrity scan up to 1800 s. For these, an attempt that ends without an answer — a timeout, or a connection that broke mid-call — is not re-issued. The server does not stop a scan or an export because the client stopped waiting, so retrying ran the same work up to three times — three exports for one slow table, about 90 minutes and three store scans for one integrity check. A 502/503/504 means nothing ran, so it still retries — on a GET, and of the five only `exportTableCsv` and `getIntegrityCheck` are GETs; `runQuery`, `readViewRows` and `exportQueryCsv` are POSTs, which never retry. A retried attempt gets a full timer of its own. Passing `retry: { maxRetries: 0 }` for these calls is therefore no longer needed, and a timeout means the server did not answer within its own limit — shorten the work (a smaller `document_limit` or `timeout_seconds`, a narrower export) rather than asking again.
 
 ---
 
@@ -139,7 +139,8 @@ const client = createWipClient({
   timeout: 30_000,
 
   // Optional: retry config for GET requests (default: 2 retries with exponential backoff)
-  // A long reporting call (see Retry Behavior) is never retried after a timeout.
+  // A long reporting call (see Retry Behavior) is not re-sent after a timeout or
+  // a dropped connection.
   retry: { maxRetries: 2, baseDelayMs: 500, maxDelayMs: 5_000 },
 
   // Optional: called on 401 — the credentials were refused (e.g., redirect to login).

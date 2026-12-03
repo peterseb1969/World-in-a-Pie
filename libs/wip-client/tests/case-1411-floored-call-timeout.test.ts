@@ -123,7 +123,11 @@ describe('a broken connection on a floor-carrying call is not retried either', (
   })
 })
 
-describe('a floor only rules out the timeout retry', () => {
+// A floor rules out an attempt that never answered; a status that clears is not
+// ruled out. Only the two GETs among the floored methods can reach a status
+// retry — `exportTableCsv` and `getIntegrityCheck`, since a POST is never retried
+// on a status — so the FLOORED rows above guard the no-answer rule alone.
+describe('a floor rules out an attempt that never answered', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()

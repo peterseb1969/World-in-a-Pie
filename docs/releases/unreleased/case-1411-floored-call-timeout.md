@@ -15,12 +15,12 @@ ran three exports over about 30 minutes, and `reporting.getIntegrityCheck()` on
 a full scan ran three store scans over about 90 minutes.
 
 A call that carries a floor — `reporting.runQuery`, `readViewRows`,
-`exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — now makes **one**
-attempt: the floor is the total budget for the call, one attempt gets all of it,
-and an attempt that ends without an answer — a timeout, or a connection that
-broke mid-call (a proxy reload, a replaced container) — is final. A 502/503/504
-on the same call is still retried (nothing ran), and every call without a floor
-keeps the configurable retry policy.
+`exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — no longer repeats an
+attempt that ended without an answer: a timeout, or a connection that broke
+mid-call (a proxy reload, a replaced container), is final. A 502/503/504 means
+nothing ran, so it still retries — on a GET, and of the five only
+`exportTableCsv` and `getIntegrityCheck` are GETs. A retried attempt gets its own
+full timer. Every call without a floor keeps the configurable retry policy.
 
 **Action:** none required. `retry: { maxRetries: 0 }` on those calls is now
 redundant. A timeout from one means the server did not answer within its own
