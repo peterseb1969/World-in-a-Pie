@@ -24,9 +24,11 @@ these routes have existed. Documents were not exposed.
   namespace) only to a caller who may deactivate the template, which needs
   write on its namespace: such a caller can see a child counted that is not
   named. Anyone else gets the dependents in the namespaces they can read:
-  child templates named and counted, and documents counted. `can_deactivate`
-  is then `false`. A new field, `counts_scope` (`"all"` or `"readable"`),
-  says which counts a caller got.
+  child templates named and counted, and documents counted, each namespace
+  taken by `can_read` — the judgement the names get, not the accessible-
+  namespaces list on its own (CASE-1471). `can_deactivate` is then `false`.
+  A new field, `counts_scope` (`"all"` or `"readable"`), says which counts a
+  caller got.
 - Deactivating or deleting a template is still refused while any template
   extends it, whether or not the caller can see that template.
 
