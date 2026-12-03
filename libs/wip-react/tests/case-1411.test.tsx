@@ -77,6 +77,24 @@ describe('floored reporting hooks do not retry on top of the client', () => {
     expect(client.reporting.getIntegrityCheck).toHaveBeenCalledTimes(3)
   })
 
+  it('an explicit retry: undefined keeps the no-retry default', async () => {
+    // Passing the option as `undefined` still writes the key, so an options
+    // spread that comes after the default hands `retry` back to TanStack — and
+    // its fallback (retryer.ts: `config.retry ?? 3`) is three retries.
+    const client = createMockClient()
+    const { Wrapper } = createWrapper(client)
+    const scan = renderHook(() => useIntegrityCheck(undefined, { retry: undefined }), { wrapper: Wrapper })
+    await waitFor(() => expect(scan.result.current.isError).toBe(true))
+    expect(client.reporting.getIntegrityCheck).toHaveBeenCalledTimes(1)
+
+    const report = renderHook(
+      () => useReportQuery('SELECT 1', undefined, { retry: undefined }),
+      { wrapper: Wrapper },
+    )
+    await waitFor(() => expect(report.result.current.isError).toBe(true))
+    expect(client.reporting.runQuery).toHaveBeenCalledTimes(1)
+  })
+
   it('a reporting hook with no floor keeps the query layer default of three retries', async () => {
     // Guards the two assertions above: if a wrapper ever disabled retries
     // globally, "called once" would pass without the hooks doing anything.

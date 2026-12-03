@@ -18,12 +18,13 @@ import { STALE_TIMES } from '../utils/defaults.js'
 const REPORT_QUERY_STALE_TIME = 10_000 // 10s — report data is eventually consistent
 
 // TanStack Query retries a failed query 3 times by default. The client's long
-// reporting calls make one attempt each — the server keeps running an export, a
-// query or a scan after the client stopped waiting — so these hooks opt out, or
-// one page view pays for the same server-side work four times. A caller who
-// wants retries passes `retry` itself: the options spread comes after, so
-// theirs wins.
-const NO_QUERY_RETRY = { retry: false } as const
+// reporting calls do not repeat work the server is still running — it keeps an
+// export, a query or a scan going after the client stopped waiting — so
+// useReportQuery and useIntegrityCheck set `retry: false`, or one page view pays
+// for the same server-side work four times. A caller who wants retries passes
+// `retry` itself. That key is resolved after the options spread, because a spread
+// writes `retry` even when its value is undefined, and undefined sends the query
+// back to TanStack's default of 3.
 
 /**
  * Execute a read-only SQL query against the PostgreSQL reporting layer.
@@ -80,8 +81,8 @@ export function useReportQuery(
       namespace,
     }),
     staleTime: REPORT_QUERY_STALE_TIME,
-    ...NO_QUERY_RETRY,
     ...queryOptions,
+    retry: queryOptions.retry ?? false,
   })
 }
 
@@ -105,8 +106,8 @@ export function useIntegrityCheck(
     queryKey: wipKeys.reporting.integrity(params),
     queryFn: () => client.reporting.getIntegrityCheck(params),
     staleTime: STALE_TIMES.reporting,
-    ...NO_QUERY_RETRY,
     ...options,
+    retry: options?.retry ?? false,
   })
 }
 
