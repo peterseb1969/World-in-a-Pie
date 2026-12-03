@@ -51,3 +51,12 @@ def test_a_rule_that_cannot_be_evaluated_is_refused():
     assert _codes(_check([{"type": "sometimes"}], {"age": 1})) == {"invalid_rule"}
     assert _codes(_check([{"type": "pattern", "target_field": "code", "pattern": "("}],
                          {"code": "x"})) == {"invalid_rule"}
+
+
+def test_a_rule_type_that_is_not_a_string_is_refused_rather_than_raising():
+    """Template-store refuses such a rule when a template is written, but a
+    stored archive can still hold one, and an unhashable type must not reach
+    the evaluator lookup: it is an unknown rule type, refused per document."""
+    assert _codes(_check([{"type": ["range"]}], {"age": 1})) == {"invalid_rule"}
+    assert _codes(_check([{"type": {"equals": "range"}}], {"age": 1})) == {"invalid_rule"}
+    assert _codes(_check([{"type": 7}], {"age": 1})) == {"invalid_rule"}
