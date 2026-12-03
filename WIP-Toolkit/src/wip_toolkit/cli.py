@@ -1191,10 +1191,14 @@ def _print_reporting_verdict(result: dict) -> None:
 @click.option("--extend-terminologies", is_flag=True, default=None,
               help="Merge only: add terms the target's terminologies lack.")
 @click.option("--align-templates", is_flag=True, default=None,
-              help="Merge only: for an archive from another install. Match templates "
-                   "by value and map each archive version onto the target version "
-                   "whose schema can take its documents; documents no version can "
-                   "take are listed on the job and not merged. Dry-run first.")
+              help="Merge only: for an archive from another install, whose "
+                   "version numbers do not line up with the target's. Templates "
+                   "match by value. Only the versions the arriving documents use "
+                   "are decided (with the versions those name); the rest are "
+                   "history, never judged. Each decided version maps onto the "
+                   "target version whose schema can take its documents; "
+                   "documents no target version can take are listed on the job "
+                   "and not merged. Dry-run first.")
 @click.option("--carry-retirements", is_flag=True, default=None,
               help="Merge only: retire the target's active terms the archive retired. "
                    "Without it they stay active and the merge reports how many.")

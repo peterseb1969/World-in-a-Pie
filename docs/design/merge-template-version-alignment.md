@@ -69,11 +69,14 @@ templates as follows.
    pinned to the target version its archived version mapped to. A document
    whose version mapped nowhere is listed in the plan
    (`unplaceable_documents`, with its template and, per version, the
-   reason) and not written. Only rows the merge writes count. A document
-   the target already holds (same `document_id`, or the same identity on
-   the aligned target template) writes nothing under `on_clash=skip`, nor
-   when the two copies are identical, nor under `newer` when the archive's
-   copy is not strictly newer: it neither decides whether a version can be
+   reason) and not written. Only rows the merge writes count, except the rows
+   of documents a settling pass leaves out: those keep counting, which is what
+   reports the version that left them out as `unplaced` rather than `history`
+   (see *Settling order and scope*). A document the target already holds
+   (same `document_id`, or the same identity on the aligned target template)
+   writes nothing under `on_clash=skip`, nor when the two copies are
+   identical, nor under `newer` when the archive's copy is not strictly
+   newer: it neither decides whether a version can be
    placed nor is listed (`held_by_target_count`). One the archive wins under
    `overwrite` or `newer` writes only its head row — on a `versioned: true`
    template appended on top of the target's head, on a `versioned: false` one
@@ -226,8 +229,12 @@ which only that matching turns into the id the target holds. So:
 4. **Then the versions are decided:** the ones the rows the merge writes pin,
    and the versions those name, transitively. Everything else is history. Rows
    that write nothing pin nothing — the dropped edges of step 2, the held
-   documents of step 3, and everything but the head row of a clash the
-   archive wins.
+   documents of step 3, and everything but the head row of a clash the archive
+   wins. One group counts although nothing is written for it: the rows of a
+   document an earlier settling pass left out (step 7), which count as they did
+   in that pass. That is what reports the version which left them out as
+   `unplaced` rather than `history`, and keeps the versions they name in
+   scope.
 5. **Status is judged on those versions only.** A target draft is never a
    candidate; an archived draft among them refuses the merge; active against
    inactive maps, and the target's status is kept and reported.
@@ -237,12 +244,16 @@ which only that matching turns into the id the target holds. So:
 7. **Settling repeats until a pass leaves nothing new out.** A document is
    recognised as held only while the archived document its identity names is
    still arriving. So leaving one out unholds the document identified through
-   it, which then pins versions the first pass never counted. Steps 3 and 4
-   run again on exactly the rows the merge still writes, and again, until
-   nothing new stays out; only rows leave, none return, so the passes end. A
-   repeat re-decides every version the pass before it decided, so the plan's
-   tallies are rewound to what they held before the first settling and the
-   last pass leaves the account the job reports.
+   it, which then pins versions the first pass never counted. Step 3 runs
+   again on the rows still arriving, the ones it reports as held included,
+   and a pass takes the rows it left out of the next probe's input. Step 4
+   keeps the rows as they reached the settling, left-out ones included, which
+   is what keeps such a document's version reported `unplaced` instead of
+   `history`. The pair runs again, and again, until nothing new stays out;
+   only rows leave, none return, so the passes end. A repeat re-decides every
+   version the pass before it decided, so the plan's tallies are rewound to
+   what they held before the first settling and the last pass leaves the
+   account the job reports.
 8. **One account per version.** Every archived version of an aligned
    template is reported with its `outcome` and reason, on the merge's result
    and on a refusal alike.

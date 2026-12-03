@@ -180,20 +180,22 @@ class VersionAlignment:
     target_version: int | None
     reason: str
     removed_fields: list[str] = field(default_factory=list)
-    # No arriving document pins this version, nor any version that does
-    # through a version reference: it is the source's history, reported but
-    # never compared, mapped or refused.
+    # No arriving document pins this version, nor a version they name,
+    # following version references transitively: it is the source's history,
+    # reported but never compared, mapped or refused.
     history: bool = False
-    # In scope for the merge — arriving documents pin it, or a version they pin
-    # names it — and it cannot be merged at all (an archived draft): the merge
-    # is refused.
+    # In scope for the merge — arriving documents pin it, or a version they
+    # name does, following version references transitively — and it cannot be
+    # merged at all (an archived draft): the merge is refused.
     refused: bool = False
 
 
 @dataclass
 class TemplateAlignment:
     """An archive template matched to the target's template of the same value,
-    and each of its versions mapped onto a target version."""
+    with one VersionAlignment per archived version: the ones the alignment
+    decides mapped onto a target version, the rest history, refused or left
+    unplaced."""
 
     value: str
     archive_template_id: str
@@ -478,7 +480,8 @@ def _pinned_draft(value: str, version: int) -> Incompatibility:
         name=f"{value} v{version}",
         reason=(
             "is a draft in the archive, yet the merge takes it in scope "
-            "(arriving documents pin it, or a version they pin names it): no "
+            "(arriving documents pin it, or a version they name does, "
+            "following version references transitively): no "
             "document can be written against a draft, so the archive does not "
             "hold what it claims"
         ),
@@ -1478,9 +1481,10 @@ class DefinitionsPlanner:
         status follows the rule every other template pair follows
         (_status_split): active against inactive is reported as the target's
         kept. A target draft is never mapped onto (_preferred_targets). An
-        archive draft in scope — pinned by arriving rows, or named by a
-        version they pin — is refused, mapped or not: no document can be
-        written against a draft, so an archive that takes one in scope does
+        archive draft in scope — pinned by arriving rows, or by a version those
+        rows name, following version references transitively — is refused,
+        mapped or not: no document can be written against a draft, so an
+        archive that takes one in scope does
         not hold what it claims."""
         by_version = {int(t.get("version") or 1): t for t in targets}
         for row in rows:
