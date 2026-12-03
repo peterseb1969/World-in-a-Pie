@@ -13,8 +13,8 @@ of them described a behaviour that changed.
   and they leave the namespace in three states: its journal could not be stored,
   so the name was never locked; its steps could not be stored and the undo gave
   the prior status back; or the undo could not release the lock, and the detail
-  says it stays locked until `resume-delete` finishes the deletion. The declared
-  503 now names all three.
+  says it stays locked until its deletion is finished by the recovery loop or by
+  `resume-delete`. The declared 503 now names all three.
 - **A helper's docstring stated the opposite of its return**: "whether this
   deletion still holds the lock afterwards", where the unlock answers whether
   this deletion's lock is *gone* — freed by its own write, or already off the
@@ -30,12 +30,9 @@ of them described a behaviour that changed.
 - **Two notes sold defence-in-depth as a live data-loss fix.** CASE-1421's
   opening described a resume deleting into a restored namespace; a restored
   namespace is not locked, and both the step guard and the resume door caught it
-  before stamps existed. What the stamp adds is the narrower case it can see:
-  two *locked* records under one name sharing a namespace id — a second deletion
-  having locked the name after a restore brought the namespace back. CASE-1363's
-  "every step now keeps the data" is now each step before it runs: a restore
-  landing after a step's own delete has started is seen by the next step, not by
-  that one.
+  before stamps existed. CASE-1363's "every step now keeps the data" is now
+  each step before it runs: a restore landing after a step's own delete has
+  started is seen by the next step, not by that one.
 
 **Action:** none. No rule, status or value changed: `DELETE` takes the same
 requests and answers them as before, and its 503 detail already named the state
