@@ -127,14 +127,18 @@ def _parse_custom(custom: str | None) -> dict[str, Any]:
     """The upload's custom metadata: a JSON object, or 422."""
     if custom is None or not custom.strip():
         return {}
+    # Nesting deeper than the interpreter's recursion limit, in the decoder
+    # or in the number check that walks the decoded value, is refused like
+    # any other malformed custom instead of failing as a server error.
     try:
         value = json.loads(custom)
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=422, detail="custom must be a JSON object")
+        return refuse_unstorable_numbers(value, "custom")
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=422, detail=f"custom is not valid JSON: {e}") from None
-    if not isinstance(value, dict):
-        raise HTTPException(status_code=422, detail="custom must be a JSON object")
-    try:
-        return refuse_unstorable_numbers(value, "custom")
+    except RecursionError:
+        raise HTTPException(status_code=422, detail="custom is nested too deeply") from None
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
 
@@ -210,6 +214,13 @@ async def upload_file(
         await asyncio.sleep(get_throttle_delay())
         return result
     except FileServiceError as e:
+        if (e.details or {}).get("rule") == "restriction_mismatch":
+            # The refusal names its rule, so a caller can tell it from
+            # another 409 and reuse the stored file it names.
+            raise HTTPException(
+                status_code=_file_error_status(e),
+                detail={"message": str(e), "error_code": e.code, "details": e.details},
+            ) from e
         raise HTTPException(status_code=_file_error_status(e), detail=str(e)) from e
 
 

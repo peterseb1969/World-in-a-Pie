@@ -181,3 +181,72 @@ async def test_a_row_already_holding_ids_is_not_resolved_again(file_client):  # 
         assert await mod.stored_allowed_templates(current) == [_person_id()]
 
     assert resolver.await_count == 1
+
+
+# ── The upload route's answers (CASE-1519) ──────────────────────────────
+
+
+def _registry_client(http) -> None:
+    """A Registry that mints FILE-1519 for the first upload and answers the
+    second, of the same bytes, with the entry it already holds."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    answers = []
+    for status in ("created", "already_exists"):
+        answer = MagicMock(status_code=200)
+        answer.json.return_value = {"results": [{"status": status, "registry_id": "FILE-1519"}]}
+        answers.append(answer)
+    client = AsyncMock()
+    client.post = AsyncMock(side_effect=answers)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    http.return_value = client
+
+
+@pytest.mark.asyncio
+async def test_the_upload_route_answers_a_restriction_mismatch_with_its_rule(
+    file_client, auth_headers  # noqa: F811
+):
+    """The 409 body carries details.rule, so a caller can tell this refusal
+    from another 409 and reuse the file the message names."""
+    from unittest.mock import AsyncMock
+
+    from tests.test_case_1153_allowed_templates import _KNOWN, FILES
+
+    async def resolve(raw_ids, entity_type, namespace, *args, **kwargs):
+        # The upload resolves what it is asked to store; the comparison with
+        # the stored file reads its restriction (a read, so cached is allowed).
+        return {r: _KNOWN[r] for r in raw_ids if r in _KNOWN}
+
+    with patch("document_store.services.file_service.httpx.AsyncClient") as http, \
+            patch("document_store.services.file_service.resolve_entity_ids", side_effect=resolve), \
+            patch("document_store.services.file_service.entity_visible", AsyncMock(return_value=True)):
+        _registry_client(http)
+        first = await file_client.post(FILES, headers=auth_headers,
+                                       files={"file": ("a.txt", b"same bytes", "text/plain")},
+                                       data={"namespace": "wip", "allowed_templates": "REPORT"})
+        again = await file_client.post(FILES, headers=auth_headers,
+                                       files={"file": ("a.txt", b"same bytes", "text/plain")},
+                                       data={"namespace": "wip", "allowed_templates": "wip:INVOICE"})
+
+    assert first.status_code == 200, first.text
+    assert again.status_code == 409, again.text
+    detail = again.json()["detail"]
+    assert detail["error_code"] == "invalid_state"
+    assert detail["details"] == {"rule": "restriction_mismatch"}
+    assert first.json()["file_id"] in detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_whose_custom_is_nested_too_deeply_is_refused(
+    file_client, auth_headers  # noqa: F811
+):
+    from tests.test_case_1153_allowed_templates import FILES
+
+    depth = 100_000
+    resp = await file_client.post(FILES, headers=auth_headers,
+                                  files={"file": ("deep.txt", b"deep", "text/plain")},
+                                  data={"namespace": "wip", "custom": '{"a":' + "[" * depth + "]" * depth + "}"})
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == "custom is nested too deeply"

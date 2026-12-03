@@ -42,10 +42,13 @@ export interface FileUploadMetadata {
    * Restrict the file to the templates whose documents may reference it: each
    * entry names a template (value, NS:VALUE, id or synonym) and is resolved to
    * its canonical id in the file's namespace. An entry that names no template
-   * refuses the upload. Omit it, or send an empty list, for no restriction.
-   * Re-uploading stored bytes returns the existing file: if that file carries a
-   * different restriction the upload is refused (409) rather than silently
-   * ignoring what was asked for.
+   * refuses the upload. An empty list is not sent, so it is the same as
+   * omitting the field: a new file gets no restriction.
+   * Re-uploading stored bytes returns the existing file. A non-empty list that
+   * differs from that file's restriction is refused (409, `details.rule`
+   * `restriction_mismatch`) rather than silently ignored; an omitted or empty
+   * list returns the file with its restriction as it stands (clear it with
+   * updateFileMetadata and `allowed_templates: []`).
    */
   allowed_templates?: string[]
 }
