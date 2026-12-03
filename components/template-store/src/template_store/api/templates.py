@@ -16,13 +16,17 @@ from wip_auth import (
     check_readable,
     entity_write_refusals,
     miss_detail,
+    permission_sufficient,
     require_current_identity,
     resolution_miss,
+    resolve_accessible_namespaces,
     resolve_bulk_ids,
     resolve_namespace_filter,
     resolve_or_404,
+    resolve_permission,
 )
 from wip_auth.fastapi_helpers import unresolved_detail
+from wip_auth.permissions import PERMISSION_UNAVAILABLE
 from wip_auth.registry_client import RegistryUnavailableError
 
 from ..models.api_models import (
@@ -614,8 +618,24 @@ async def get_template_dependencies(template_id: str, namespace: str | None = Qu
         raise HTTPException(status_code=404, detail=miss)
     await check_readable(identity, existing.namespace, miss)
 
+    # The counts a deactivation is judged by span every namespace, so they go
+    # only to a caller who may deactivate the template (write on its
+    # namespace). Anyone else is told only of dependents in namespaces they
+    # can read: a template of another tenant extending a shared one, or that
+    # tenant's documents using it, are not theirs to count.
+    permission = await resolve_permission(identity, existing.namespace)
+    if permission == PERMISSION_UNAVAILABLE:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not check write access on the template's namespace: the Registry "
+            "gave no permission answer; retry shortly",
+        )
+    readable = (
+        None if permission_sufficient(permission, "write")
+        else await resolve_accessible_namespaces(identity)
+    )
     try:
-        return await DependencyService.check_template_dependencies(template_id)
+        return await DependencyService.check_template_dependencies(template_id, readable)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -1029,8 +1049,13 @@ async def get_template_children(template_id: str, namespace: str | None = Query(
         if (miss := await resolution_miss(raw_id, "template", namespace, "template_id")) is not None:
             raise miss
         return TemplateListResponse(items=[], total=0, page=1, page_size=0)
+    # A child in a namespace the caller cannot read is not theirs to see,
+    # though it extends a template they can.
+    readable = set(await resolve_accessible_namespaces(identity))
     children = await InheritanceService.get_children(template_id)
-    templates = [TemplateService._to_template_response(t) for t in children]
+    templates = [
+        TemplateService._to_template_response(t) for t in children if t.namespace in readable
+    ]
     return TemplateListResponse(
         items=templates,
         total=len(templates),
@@ -1056,8 +1081,13 @@ async def get_template_descendants(template_id: str, namespace: str | None = Que
         if (miss := await resolution_miss(raw_id, "template", namespace, "template_id")) is not None:
             raise miss
         return TemplateListResponse(items=[], total=0, page=1, page_size=0)
+    # The whole subtree is walked, so a readable template below one the caller
+    # cannot read is still found; only readable templates are returned.
+    readable = set(await resolve_accessible_namespaces(identity))
     descendants = await InheritanceService.get_descendants(template_id)
-    templates = [TemplateService._to_template_response(t) for t in descendants]
+    templates = [
+        TemplateService._to_template_response(t) for t in descendants if t.namespace in readable
+    ]
     return TemplateListResponse(
         items=templates,
         total=len(templates),

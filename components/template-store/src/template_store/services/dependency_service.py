@@ -4,8 +4,10 @@ Dependency Service for Template Store.
 Checks what depends on a template before allowing deactivation.
 """
 
+import asyncio
 import os
-from typing import cast
+from collections.abc import Collection
+from typing import Literal, cast
 
 import httpx
 from beanie.odm.enums import SortDirection
@@ -38,6 +40,17 @@ class TemplateDependencies(BaseModel):
     can_deactivate: bool = True
     warning_message: str | None = None
 
+    counts_scope: Literal["all", "readable"] = Field(
+        default="all",
+        description=(
+            "What the counts cover. 'all': every namespace, the counts a "
+            "deactivation is judged by; a caller who may deactivate the template "
+            "(write on its namespace) gets these. 'readable': only the namespaces "
+            "the caller can read, for any other caller; can_deactivate is then "
+            "false, since that caller cannot deactivate the template."
+        ),
+    )
+
 
 class DependencyService:
     """Service to check dependencies before deactivation."""
@@ -48,10 +61,17 @@ class DependencyService:
     @classmethod
     async def check_template_dependencies(
         cls,
-        template_id: str
+        template_id: str,
+        readable: Collection[str] | None = None,
     ) -> TemplateDependencies:
         """
         Check all dependencies of a template.
+
+        ``readable`` None counts every namespace: the counts the delete guards
+        judge by, and what a caller who may deactivate the template is shown.
+        A list of namespaces counts and names only dependents in them, for a
+        caller who cannot see every namespace: no dependent outside them is
+        named or counted.
 
         Returns:
             TemplateDependencies with counts and details
@@ -69,7 +89,9 @@ class DependencyService:
         )
 
         # Child templates still in use (an active version extends this one)
-        children = await InheritanceService.get_children(template_id, active_only=True)
+        children = await cls._children_in_scope(template_id, readable)
+        if readable is not None:
+            result.counts_scope = "readable"
         result.child_template_count = len(children)
         result.child_templates = [
             {"template_id": c.template_id, "value": c.value, "label": c.label}
@@ -78,7 +100,7 @@ class DependencyService:
 
         # Check documents from Document Store
         try:
-            document_count = await cls._get_document_count(template_id)
+            document_count = await cls._document_count_in_scope(template_id, readable)
             result.document_count = document_count
         except Exception:
             # If Document Store is unavailable, we can't check documents
@@ -104,12 +126,36 @@ class DependencyService:
             result.warning_message = "This template has dependencies: " + ", ".join(warnings)
 
         # Can only deactivate with no active children (documents can remain,
-        # with force) and a count Document Store could give.
+        # with force) and a count Document Store could give. Counts limited to
+        # the caller's namespaces cannot tell (a dependent outside them would
+        # still refuse it), and that caller may not deactivate it anyway.
         result.can_deactivate = (
-            result.child_template_count == 0 and result.document_count != -1
+            readable is None
+            and result.child_template_count == 0 and result.document_count != -1
         )
 
         return result
+
+    @staticmethod
+    async def _children_in_scope(template_id: str, readable: Collection[str] | None) -> list[Template]:
+        """The child templates in use (an active version extends this one),
+        in ``readable``'s namespaces only when given."""
+        children = await InheritanceService.get_children(template_id, active_only=True)
+        if readable is None:
+            return children
+        return [c for c in children if c.namespace in readable]
+
+    @classmethod
+    async def _document_count_in_scope(cls, template_id: str, readable: Collection[str] | None) -> int:
+        """Active documents using this template, in ``readable``'s namespaces
+        only when given. Documents can use a template of another namespace,
+        so each readable namespace's own are counted, never the others'."""
+        if readable is None:
+            return await cls._get_document_count(template_id)
+        counts = await asyncio.gather(*(
+            cls._get_document_count(template_id, namespace=ns) for ns in readable
+        ))
+        return sum(counts)
 
     @classmethod
     async def hard_delete_document_rows(cls, template_id: str) -> int:
@@ -136,8 +182,10 @@ class DependencyService:
     @classmethod
     async def _get_document_count(
         cls, template_id: str, *, all_statuses: bool = False, template_version: int | None = None,
+        namespace: str | None = None,
     ) -> int:
-        """Count document rows using this template, from Document Store.
+        """Count document rows using this template, from Document Store (in
+        ``namespace`` only, when given).
 
         Active rows only, unless `all_statuses`. Raises on a transport failure
         AND on any non-200 answer: an auth, routing or server error is an
@@ -149,6 +197,8 @@ class DependencyService:
             params["status"] = "active"
         if template_version is not None:
             params["template_version"] = template_version
+        if namespace is not None:
+            params["namespace"] = namespace
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(
                 f"{cls.DOCUMENT_STORE_URL}/api/document-store/documents",

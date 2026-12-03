@@ -279,7 +279,9 @@ class InheritanceService:
     @staticmethod
     async def get_descendants(template_id: str) -> list[Template]:
         """
-        Get all templates that extend this template (directly or indirectly).
+        Get all templates that extend this template (directly or indirectly):
+        one entry per descendant template, as get_children gives one per
+        child, not one per version row.
 
         Args:
             template_id: The ancestor template ID
@@ -287,7 +289,7 @@ class InheritanceService:
         Returns:
             List of descendant templates
         """
-        descendants = []
+        descendants: dict[str, Template] = {}
         to_process = [template_id]
         seen = set()
 
@@ -297,9 +299,8 @@ class InheritanceService:
                 continue
             seen.add(current_id)
 
-            children = await Template.find({"extends": current_id}).to_list()
-            for child in children:
-                descendants.append(child)
+            for child in await InheritanceService.get_children(current_id):
+                descendants.setdefault(child.template_id, child)
                 to_process.append(child.template_id)
 
-        return descendants
+        return list(descendants.values())

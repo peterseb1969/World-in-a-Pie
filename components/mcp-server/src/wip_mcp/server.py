@@ -3366,6 +3366,10 @@ async def add_edge_type_endpoints(
 async def get_template_dependencies(template_id: str, namespace: str | None = None) -> str:
     """Show what depends on a template: child templates and documents.
 
+    The counts cover every namespace only for a caller who may deactivate the
+    template (write on its namespace); anyone else sees dependents in the
+    namespaces they can read. counts_scope says which ('all' or 'readable').
+
     Args:
         template_id: Template ID, value code (e.g., 'PERSON'), or synonym.
     """
