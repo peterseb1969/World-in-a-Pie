@@ -1,5 +1,6 @@
 """Template API endpoints."""
 
+import asyncio
 import logging
 import math
 from collections.abc import Coroutine
@@ -632,7 +633,9 @@ async def get_template_dependencies(template_id: str, namespace: str | None = Qu
             "gave no permission answer; retry shortly",
         )
     # Names, for every caller, only of templates they can read, judged as
-    # this door judges the template asked about.
+    # this door judges the template asked about. The service filters the
+    # counted namespaces by this same predicate: the readable list below is a
+    # cache of its own, and the two can disagree.
     async def visible(ns: str) -> bool:
         return await can_read(identity, ns)
 
@@ -1041,12 +1044,23 @@ async def add_edge_type_endpoints(
 
 
 async def _readable_only(identity: UserIdentity, templates: list[Template]) -> list[Template]:
-    """The templates in namespaces the caller can read, each namespace judged
-    by can_read, as the family doors judge the template asked about: a
-    namespace the caller reads counts whatever its status (an archived one
-    included), which the accessible-namespaces list does not give."""
-    readable = {ns: await can_read(identity, ns) for ns in {t.namespace for t in templates}}
-    return [t for t in templates if readable[t.namespace]]
+    """The templates in namespaces the caller can read.
+
+    Each namespace is judged by can_read, the check these two doors already
+    apply to the template asked about, so the names rest on the same source as
+    that gate. can_read reads a namespace whatever its status: archiving stops
+    new entries and hides nothing, so an archived namespace still reads, while
+    one locked for deletion does not. The distinct namespaces are asked once
+    each, and asked at once.
+
+    Status is not what separates this from the accessible-namespaces list,
+    which names the readable namespaces, archived ones included (registry
+    api/grants.py). The two are separate 30s caches (wip_auth.permissions), and
+    can_read is the source the gate above already uses."""
+    namespaces = list(dict.fromkeys(t.namespace for t in templates))
+    answers = await asyncio.gather(*(can_read(identity, ns) for ns in namespaces))
+    readable = {ns for ns, admitted in zip(namespaces, answers, strict=True) if admitted}
+    return [t for t in templates if t.namespace in readable]
 
 
 @router.get("/{template_id}/children", response_model=TemplateListResponse)

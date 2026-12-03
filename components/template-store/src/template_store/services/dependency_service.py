@@ -27,15 +27,32 @@ class TemplateDependencies(BaseModel):
     template_value: str
 
     # Templates that extend this one
-    child_template_count: int = 0
-    child_templates: list[dict] = Field(default_factory=list)
+    child_template_count: int = Field(
+        default=0,
+        description=(
+            "Active templates that extend this one, counted over the namespaces "
+            "counts_scope names: every namespace under 'all', only the namespaces "
+            "the caller can read under 'readable'. It can be larger than "
+            "len(child_templates): only 10 children are ever named, and under 'all' "
+            "a child in a namespace the caller cannot read is counted but not named."
+        ),
+    )
+    child_templates: list[dict] = Field(
+        default_factory=list,
+        description=(
+            "At most 10 of the templates counted in child_template_count, each "
+            "with template_id, value and label. Only children in namespaces the "
+            "caller can read are named, whatever counts_scope says."
+        ),
+    )
 
     # Documents that use this template
     document_count: int = 0
 
-    # Summary. When Document Store cannot be asked (document_count -1),
-    # whether anything depends on the template is unknown (None) and it
-    # cannot be deactivated: a delete is refused until the count is known.
+    # Summary. When the document count could not be established
+    # (document_count -1), whether anything depends on the template is unknown
+    # (None) and it cannot be deactivated: a delete is refused until the count
+    # is known.
     has_dependencies: bool | None = False
     can_deactivate: bool = True
     warning_message: str | None = None
@@ -71,11 +88,12 @@ class DependencyService:
 
         With neither argument, every dependent is counted and named: what the
         delete guards judge by. ``visible`` answers whether the caller can read
-        a namespace; only child templates in such a namespace are named.
-        ``counted_in`` limits the counts to those namespaces' dependents
-        (child templates among the visible ones, documents in each listed
-        namespace) for a caller who may not deactivate the template; without
-        it the counts cover every namespace.
+        a namespace; a child template is named only in a namespace it admits.
+        ``counted_in`` limits the counts to the namespaces it lists, for a
+        caller who may not deactivate the template: child templates among those
+        visible, documents in each listed namespace ``visible`` admits (it
+        admits all of them when ``visible`` is absent). Without ``counted_in``
+        the counts cover every namespace.
 
         Returns:
             TemplateDependencies with counts and details
@@ -93,7 +111,8 @@ class DependencyService:
         )
 
         # Child templates still in use (an active version extends this one):
-        # all of them counted for the totals, only the visible ones named.
+        # every one counted where the counts cover every namespace, the visible
+        # ones where they cover the caller's; named only when visible.
         children = await InheritanceService.get_children(template_id, active_only=True)
         shown = await cls._visible_children(children, visible)
         if counted_in is not None:
@@ -104,14 +123,11 @@ class DependencyService:
             for c in shown[:10]  # Limit to first 10
         ]
 
-        # Check documents from Document Store
-        try:
-            document_count = await cls._document_count_in_scope(template_id, counted_in)
-            result.document_count = document_count
-        except Exception:
-            # If Document Store is unavailable, we can't check documents
-            # Set to -1 to indicate unknown
-            result.document_count = -1
+        # Documents, over the namespaces the counts cover. The reason says why
+        # an unknown count stayed unknown.
+        result.document_count, unknown_reason = await cls._count_documents(
+            template_id, visible=visible, counted_in=counted_in,
+        )
 
         # Calculate summary; an unknown count is not "no documents"
         result.has_dependencies = (
@@ -125,16 +141,16 @@ class DependencyService:
             warnings.append(f"{result.child_template_count} template(s) extend this template")
         if result.document_count > 0:
             warnings.append(f"{result.document_count} document(s) use this template")
-        elif result.document_count == -1:
-            warnings.append("Could not check document count (Document Store unavailable)")
+        elif unknown_reason:
+            warnings.append(unknown_reason)
 
         if warnings:
             result.warning_message = "This template has dependencies: " + ", ".join(warnings)
 
         # Can only deactivate with no active children (documents can remain,
-        # with force) and a count Document Store could give. Counts limited to
-        # the caller's namespaces cannot tell (a dependent outside them would
-        # still refuse it), and that caller may not deactivate it anyway.
+        # with force) and a document count that was actually taken. Counts
+        # limited to the caller's namespaces cannot tell (a dependent outside
+        # them would still refuse it), and that caller may not deactivate it.
         result.can_deactivate = (
             counted_in is None
             and result.child_template_count == 0 and result.document_count != -1
@@ -142,28 +158,100 @@ class DependencyService:
 
         return result
 
-    @staticmethod
-    async def _visible_children(
-        children: list[Template], visible: Callable[[str], Awaitable[bool]] | None,
-    ) -> list[Template]:
-        """The children in namespaces ``visible`` admits (all without it),
-        each namespace asked once."""
+    @classmethod
+    async def _admitted_namespaces(
+        cls, namespaces: Collection[str], visible: Callable[[str], Awaitable[bool]] | None,
+    ) -> list[str]:
+        """The namespaces ``visible`` admits (all of them without it), each
+        asked once and all at once.
+
+        This is where ``visible`` is awaited for the counts: it raises 503 when
+        the Registry gives no answer, and that outage must reach the caller as
+        one instead of being taken for a Document Store that did not reply.
+        """
+        listed = list(dict.fromkeys(namespaces))
         if visible is None:
-            return children
-        admitted = {ns: await visible(ns) for ns in {c.namespace for c in children}}
-        return [c for c in children if admitted[c.namespace]]
+            return listed
+        answers = await asyncio.gather(*(visible(ns) for ns in listed))
+        return [ns for ns, admitted in zip(listed, answers, strict=True) if admitted]
 
     @classmethod
-    async def _document_count_in_scope(cls, template_id: str, readable: Collection[str] | None) -> int:
-        """Active documents using this template, in ``readable``'s namespaces
-        only when given. Documents can use a template of another namespace,
-        so each readable namespace's own are counted, never the others'."""
-        if readable is None:
-            return await cls._get_document_count(template_id)
-        counts = await asyncio.gather(*(
-            cls._get_document_count(template_id, namespace=ns) for ns in readable
-        ))
-        return sum(counts)
+    async def _visible_children(
+        cls, children: list[Template], visible: Callable[[str], Awaitable[bool]] | None,
+    ) -> list[Template]:
+        """The children in namespaces ``visible`` admits (all without it),
+        each namespace asked once, and all of them at once."""
+        if visible is None:
+            return children
+        admitted = set(await cls._admitted_namespaces([c.namespace for c in children], visible))
+        return [c for c in children if c.namespace in admitted]
+
+    @classmethod
+    async def _count_documents(
+        cls, template_id: str, *,
+        visible: Callable[[str], Awaitable[bool]] | None,
+        counted_in: Collection[str] | None,
+    ) -> tuple[int, str | None]:
+        """How many active documents use this template, and why the count is
+        unknown (-1) when it cannot be given.
+
+        Over every namespace when ``counted_in`` is absent — what a
+        deactivation is judged by — and otherwise over the namespaces it lists
+        that ``visible`` admits. That cross-check matters: the accessible-
+        namespaces list and ``can_read`` are two caches of their own, so the one
+        the count comes from is judged by the one the names are filtered by.
+        An admitted set that comes out empty counts nothing, and is not "no
+        documents": the door that passes ``counted_in`` has already read-gated
+        this template's own namespace, so an empty set means the two sources
+        disagree about what the caller can read, not that there is nothing to
+        count.
+        """
+        if counted_in is None:
+            try:
+                return await cls._get_document_count(template_id), None
+            except Exception:
+                return -1, "Could not check document count (Document Store unavailable)"
+
+        namespaces = await cls._admitted_namespaces(counted_in, visible)
+        if not namespaces:
+            return -1, (
+                "Could not check document count (no listed namespace passed the read check)"
+            )
+        count, unreachable = await cls._document_count_in_scope(template_id, namespaces)
+        if unreachable:
+            return -1, (
+                f"Could not count documents in namespace(s) {', '.join(unreachable)} "
+                "(Document Store did not answer)"
+            )
+        return count, None
+
+    @classmethod
+    async def _document_count_in_scope(
+        cls, template_id: str, readable: Collection[str],
+    ) -> tuple[int, list[str]]:
+        """Active documents using this template, summed over ``readable``'s
+        namespaces, every one asked at once. Documents can use a template of
+        another namespace, so each namespace's own are counted, never the
+        others'.
+
+        Returns the sum and the namespaces that did not answer. One missing
+        namespace leaves the total unknown (-1), since a partial sum would
+        understate what depends on the template; the names say which counts
+        could not be taken.
+        """
+        namespaces = list(dict.fromkeys(readable))
+        answers = await asyncio.gather(
+            *(cls._get_document_count(template_id, namespace=ns) for ns in namespaces),
+            return_exceptions=True,
+        )
+        counts: list[int] = []
+        unreachable: list[str] = []
+        for ns, answer in zip(namespaces, answers, strict=True):
+            if isinstance(answer, BaseException):
+                unreachable.append(ns)
+            else:
+                counts.append(answer)
+        return (-1, unreachable) if unreachable else (sum(counts), [])
 
     @classmethod
     async def hard_delete_document_rows(cls, template_id: str) -> int:
