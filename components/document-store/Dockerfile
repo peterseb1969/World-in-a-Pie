@@ -23,8 +23,11 @@ RUN pip install --no-cache-dir -r requirements-docker.txt
 # Copy application source
 COPY src/ /app/src/
 
-# Set Python path
-ENV PYTHONPATH=/app/src
+# Set Python path. Unbuffered output: stdout is a pipe in the container, so
+# buffered print() lines would reach the log only when the buffer fills or
+# the process exits.
+ENV PYTHONPATH=/app/src \
+    PYTHONUNBUFFERED=1
 
 # Expose port
 # Build provenance (CASE-526) — stamped at build time via --build-arg; defaults
