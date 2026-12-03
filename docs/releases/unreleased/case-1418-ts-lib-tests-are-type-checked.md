@@ -7,7 +7,7 @@ packages: [wip-client, wip-react]
 ### The TypeScript libraries' tests are now type-checked
 
 Both `@wip/client`'s and `@wip/react`'s `tsconfig.json` excluded `tests/`, so
-26 test files — more than a third of the two libraries' TypeScript — were
+their test files — more than a third of the two libraries' TypeScript — were
 never type-checked. `vitest` transpiles with esbuild, which strips types and
 reports nothing: a test could call a client method with the wrong number of
 arguments, or assert a response field the type does not have, and stay green.
