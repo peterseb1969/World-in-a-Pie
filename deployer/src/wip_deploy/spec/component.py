@@ -450,10 +450,12 @@ class ImageRef(WIPModel):
         plus `:{tag}`. The `/` character discriminates; renderers MUST
         detect it rather than duplicating the check.
 
-    `tag` is a FALLBACK default, not an override (CASE-438): it applies
-    only when the deployment specifies no tag for this service. An
-    explicit `spec.images.tag` (CLI `--tag`) or a
+    On a component, `tag` is a FALLBACK default, not an override (CASE-438):
+    it applies only when the deployment specifies no tag for this service.
+    An explicit `spec.images.tag` (CLI `--tag`) or a
     `spec.images.tag_overrides` entry (CLI `--image-tag NAME=TAG`) wins.
+    On an app it beats `spec.images.tag` (apps are tagged in their own
+    repos); only a `tag_overrides` entry wins over it.
     `tag=None` means "no fallback" — resolution ends at `latest`.
     Infrastructure components (mongo, postgres, dex) use fully-qualified
     names, which exempts them from the deployment-wide tag; they pin

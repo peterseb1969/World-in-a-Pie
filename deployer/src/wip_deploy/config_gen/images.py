@@ -19,7 +19,7 @@ Precedence for WIP-built images (short name, no `/`):
   5. `latest`.
 
 Fully-qualified images (contain `/`: mongo, postgres, dex, nats, garage,
-router) skip step 2 — their manifest pins are upstream version numbers
+router) skip steps 2 and 3 — their manifest pins are upstream version numbers
 (`mongo:7`), and a WIP release tag like `--tag 20260610a` would never
 resolve. An explicit `tag_overrides` entry still wins: the operator
 named that service deliberately.

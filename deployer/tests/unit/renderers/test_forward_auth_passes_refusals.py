@@ -10,7 +10,7 @@ matches is copied back to the client, status and headers included.
 What the render controls is the second half: a forward_auth block may turn
 only the 401 into the login redirect. A `handle_response` matching any other
 status, or no matcher at all, would swallow the 429. And no block may drop
-X-Forwarded-For from the subrequest.
+or overwrite X-Forwarded-For on the subrequest.
 """
 
 from __future__ import annotations
@@ -56,4 +56,6 @@ def test_forward_auth_rewrites_only_the_401(discovery, target):
         matchers = re.findall(r"^\s*(@\S+) status (.+)$", body, re.MULTILINE)
         assert matchers == [("@unauth", "401")], body
         assert re.findall(r"handle_response(?: (\S+))? \{", body) == ["@unauth"], body
+        # Neither deleted nor overwritten: either loses the client's address.
         assert "-X-Forwarded-For" not in body, body
+        assert not re.search(r"header_up\s+X-Forwarded-For\b", body, re.IGNORECASE), body

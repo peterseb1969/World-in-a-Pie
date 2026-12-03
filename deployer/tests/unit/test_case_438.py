@@ -1,11 +1,12 @@
-"""CASE-438: CLI image tag is authoritative; manifest pins are fallbacks.
+"""CASE-438: the CLI image tag beats a component's manifest pin.
 
 Covers the shared resolver (`config_gen.images.image_ref`), the
 `--image-tag NAME=TAG` CLI parsing, and the end-to-end spec plumbing
 through show-spec. Precedence under test, for WIP-built (short-name)
-images:
+images (`config_gen/images.py`):
 
-    tag_overrides[name] > spec.images.tag > manifest pin > "latest"
+    tag_overrides[name] > an app's manifest pin > spec.images.tag
+        > a component's manifest pin > "latest"
 
 Fully-qualified images (mongo, postgres, …) skip the deployment-wide
 tag — their pins are upstream version numbers — but still honor an

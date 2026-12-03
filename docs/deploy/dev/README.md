@@ -125,7 +125,7 @@ podman logs --tail 50 wip-<svc-or-app>          # its output
 podman exec wip-<svc-or-app> env | grep WIP     # what env it actually got
 ```
 
-In dev, apps receive `WIP_BASE_URL=http://wip-router:8080` (in-network, never localhost), `MCP_URL=.../mcp`, `WIP_NAMESPACE`, and `WIP_API_KEY` (the install admin key). To prove a platform endpoint works independently of your app code, probe it from inside the app container with its own env:
+In dev, apps receive `WIP_BASE_URL=http://wip-router:8080` (in-network, never localhost), `MCP_URL=.../mcp`, `WIP_NAMESPACE`, and `WIP_API_KEY`: the app's own key, with admin on the namespaces it owns, the access its manifest declares elsewhere and read on `wip`; only an app granted `--privileged-app` holds the install's master key instead. To prove a platform endpoint works independently of your app code, probe it from inside the app container with its own env:
 
 ```bash
 podman exec wip-<app> sh -c 'wget -qO- --header="X-API-Key: $WIP_API_KEY" $WIP_BASE_URL/api/registry/health'

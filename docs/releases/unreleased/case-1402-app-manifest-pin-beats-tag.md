@@ -14,6 +14,6 @@ packages: [wip-deploy]
 4. a component's manifest pin;
 5. `latest`.
 
-An app that pins no tag still follows `--tag`, and `redeploy --tag` still keeps such an app on the image it runs. `wip-deploy images` shows the manifest pin as `manifest` for such an app.
+An app that pins no tag still follows `--tag`, and `redeploy --tag` still keeps such an app on the image it runs. For an app that pins a tag, `wip-deploy images` shows the tag's source as `manifest`.
 
-**Action:** none for an install that names every app with `--image-tag`; this includes every install the deploy guides describe. If an install ran a pinned app at the platform tag without an `--image-tag`, its next `redeploy`, `add-app` or `app-deploy` moves that app to its manifest pin. Preview the move with `wip-deploy images --name <install>`. To keep the app where it is, pass `--image-tag <app>=<tag>`.
+**Action:** none for an install that names every app with `--image-tag`; this includes every install the deploy guides describe. If an install ran a pinned app at the platform tag without an `--image-tag`, its next `redeploy` or `add-app` moves that app to its manifest pin (`app-deploy` moves an app to the `--tag` it is given). Preview the move with `wip-deploy images --name <install>`. To keep the app where it is, pass `--image-tag <app>=<tag>`.

@@ -1,9 +1,9 @@
 """`wip-deploy images` — which image each service runs, why, and what a tag
 change would move.
 
-The resolver reports the precedence step that decided each tag
-(pin > base > manifest > latest; upstream for fully-qualified infra
-images). The plan previews a roll on a copy of the spec and singles out
+The resolver reports the precedence step that decided each tag (pin >
+an app's manifest > base > a component's manifest > latest; upstream for
+fully-qualified infra images). The plan previews a roll on a copy of the spec and singles out
 apps that would move only because the deployment-wide tag moved: apps are
 built in their own repos, so the new base tag rarely names an image that
 exists for them. On the dev target, source-built services render as
@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from wip_deploy.cli import app
@@ -196,6 +197,28 @@ class TestPlan:
         assert rows["kb"].moves
 
 
+# The CLI tests below need one app that pins no tag and one that does. The
+# repo's manifests may change either fact, so the CLI's discovery is given
+# these tags instead of whatever apps/ says today.
+_FIXTURE_APP_TAGS = {"dnd": None, "react-console": "rc-pin"}
+
+
+@pytest.fixture(autouse=True)
+def _fixture_app_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wip_deploy import cli
+
+    real = cli.discover
+
+    def discover(root: Path):
+        found = real(root)
+        for a in found.apps:
+            if a.metadata.name in _FIXTURE_APP_TAGS:
+                a.spec.image.tag = _FIXTURE_APP_TAGS[a.metadata.name]
+        return found
+
+    monkeypatch.setattr(cli, "discover", discover)
+
+
 def _write_state(install_dir: Path, *, apps: list[str], overrides: dict) -> Path:
     install_dir.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -224,7 +247,7 @@ def _write_state(install_dir: Path, *, apps: list[str], overrides: dict) -> Path
 
 class TestImagesCommand:
     def test_lists_images_and_changes_nothing(self, tmp_path: Path) -> None:
-        # dnd's manifest pins no tag; react-console's does.
+        # dnd pins no tag; react-console pins one (_FIXTURE_APP_TAGS).
         state = _write_state(tmp_path, apps=["dnd", "react-console"], overrides={})
         before = state.read_text()
         result = runner.invoke(app, ["images", "--install-dir", str(tmp_path)])
@@ -233,7 +256,7 @@ class TestImagesCommand:
         assert "ghcr.io/t/dnd-compendium:OLD" in result.output
         rc_row = next(ln for ln in result.output.splitlines() if ln.startswith("react-console"))
         assert rc_row.split()[-1] == "manifest"
-        assert "react-console:OLD" not in rc_row
+        assert "react-console:rc-pin" in rc_row
         assert "AFTER CHANGE" not in result.output
         assert state.read_text() == before
 
@@ -299,7 +322,7 @@ class TestRedeployKeepsApps:
         return result, mutate
 
     def test_unpinned_app_is_pinned_to_its_current_tag(self, tmp_path: Path) -> None:
-        # dnd's manifest pins no tag, so the base tag alone would move it.
+        # dnd pins no tag (_FIXTURE_APP_TAGS), so the base tag alone would move it.
         _write_state(
             tmp_path, apps=["dnd", "wip-kb"], overrides={"wip-kb": "kb-1"}
         )

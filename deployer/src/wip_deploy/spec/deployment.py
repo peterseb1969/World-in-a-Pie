@@ -488,10 +488,10 @@ class ImagesSpec(WIPModel):
 
     Tag resolution (CASE-438) is centralized in
     `config_gen.images.image_ref`. Precedence for WIP-built (short-name)
-    images: `tag_overrides[name]` > `tag` (when set, it is authoritative
-    over manifest pins) > manifest pin (`spec.image.tag`) > `latest`.
-    `tag=None` means "no deployment-wide tag specified" — manifest pins
-    apply. Fully-qualified images (mongo, postgres, dex…) ignore `tag`
+    images: `tag_overrides[name]` > an app's manifest pin > `tag` (when
+    set, it beats a component's manifest pin) > a component's manifest pin
+    (`spec.image.tag`) > `latest`. `tag=None` means "no deployment-wide tag
+    specified" — manifest pins apply. Fully-qualified images (mongo, postgres, dex…) ignore `tag`
     (their pins are upstream version numbers, not WIP release tags) but
     honor an explicit `tag_overrides` entry.
     """

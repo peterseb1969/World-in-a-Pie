@@ -62,7 +62,7 @@ install command once green to heal it.
 
 | Verb | Use when | Notes |
 |---|---|---|
-| `install` | First install, or any spec change (target, preset, apps, modules) | Re-runs are safe: secrets/volumes reused by name. CLI `--tag` beats manifest pins (CASE-438). |
+| `install` | First install, or any spec change (target, preset, apps, modules) | Re-runs are safe: secrets/volumes reused by name. CLI `--tag` beats a component's manifest pin; an app's manifest pin beats `--tag` (`config_gen/images.py`). |
 | `up --name <n>` | Bring an existing install back to running, **no spec change** | The verb after a podman-machine restart. |
 | `nuke --name <n>` | Tear down | **Default preserves data volumes AND secrets** — reinstall reuses both. `--remove-data` kills databases; `--purge-all` removes every `wip-*` container host-wide; `--remove-secrets` clears secrets of *every* install. `--dry-run` first when in doubt. |
 | `rebuild <svc> …` | Dockerfile / requirements.txt changed | Compose `up -d --build --force-recreate` for just those services. `--no-wait` to skip health polling. |

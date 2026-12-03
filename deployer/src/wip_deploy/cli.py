@@ -447,20 +447,31 @@ def _registry_opt() -> typer.models.OptionInfo:
     return _option("--registry", help="Image registry (e.g., ghcr.io/you).")
 
 
-def _tag_opt() -> typer.models.OptionInfo:
-    return _option(
-        "--tag",
-        help=(
-            "Deployment-wide image tag. Every WIP-built platform image "
-            "renders at this tag, overriding component manifest pins; an "
-            "app keeps the tag its manifest pins (apps are tagged in their "
-            "own repos), and only an app without a pin renders at --tag. "
-            "Unset → manifest pins apply, then 'latest'. Fully-qualified "
-            "infra images (mongo, "
-            "postgres, dex…) keep their own pins; use --image-tag to "
-            "override one of those explicitly."
-        ),
-    )
+_TAG_HELP_CORE = (
+    "Deployment-wide image tag. Every WIP-built platform image renders at "
+    "this tag, overriding component manifest pins. Fully-qualified infra "
+    "images (mongo, postgres, dex…) keep their own pins; use --image-tag to "
+    "override one of those explicitly. "
+)
+
+
+def _tag_opt(*, redeploy: bool = False) -> typer.models.OptionInfo:
+    """`--tag`, as the verb applies it: `redeploy` rolls an existing install
+    and moves no app; the verbs that build a spec render each app at its
+    manifest pin, and only an app without one at --tag."""
+    if redeploy:
+        apps = (
+            "It moves no app: each enabled app the new tag would move is "
+            "pinned to the image it runs now. Move an app with --image-tag "
+            "APP=TAG in the same call, or with app-deploy."
+        )
+    else:
+        apps = (
+            "An app keeps the tag its manifest pins (apps are tagged in their "
+            "own repos); only an app without a pin renders at --tag. Unset → "
+            "manifest pins apply, then 'latest'."
+        )
+    return _option("--tag", help=_TAG_HELP_CORE + apps)
 
 
 def _image_tag_opt() -> typer.models.OptionInfo:
@@ -1202,8 +1213,10 @@ def install(
       # Pi or cloud install with Let's Encrypt
       wip-deploy install --hostname wip.example.com --tls letsencrypt
 
-      # Hot-reload an app from a local checkout
-      wip-deploy install --target dev --app-source react-console=$HOME/Dev/WIP-ReactConsole
+      # Hot-reload an app from a local checkout (react-console needs the
+      # master-key grant: it declares privileged_key)
+      wip-deploy install --target dev --app-source react-console=$HOME/Dev/WIP-ReactConsole \\
+        --privileged-app react-console
 
       # Deploy the platform at one tag (apps keep their manifest pins)
       wip-deploy install --hostname wip.example.com --tag 20260610a --registry ghcr.io/you
@@ -3077,7 +3090,7 @@ def add_app(
 
     Examples:
 
-      wip-deploy add-app react-console --name wip-dev-local
+      wip-deploy add-app react-console --privileged --name wip-dev-local
       wip-deploy add-app wip-kb --app-source /Users/peter/Development/WIP-KB
       wip-deploy add-app wip-kb --app-from-registry --tag 20261113d --name tc01
       wip-deploy add-app wip-aa --tag 20261018a --name prod-test
@@ -3680,7 +3693,7 @@ def redeploy(
             help="Install directory. Defaults to ~/.wip-deploy/<name>/.",
         ),
     ] = None,
-    tag: Annotated[str | None, _tag_opt()] = None,
+    tag: Annotated[str | None, _tag_opt(redeploy=True)] = None,
     image_tag: Annotated[list[str] | None, _image_tag_opt()] = None,
     cluster_cidr: Annotated[
         list[str] | None,
@@ -6788,13 +6801,16 @@ GETTING STARTED
     wip-deploy install --hostname wip.example.com --tls letsencrypt
 
 DEV LOOP — hot-reload an app from a local checkout
-  React Console with bind-mounted source:
-    wip-deploy install --target dev --app-source react-console=$HOME/Dev/WIP-ReactConsole
+  React Console with bind-mounted source (it holds the master key, which
+  only --privileged-app grants):
+    wip-deploy install --target dev --app-source react-console=$HOME/Dev/WIP-ReactConsole \\
+      --privileged-app react-console
 
   Multiple apps from local checkouts (repeat --app-source):
     wip-deploy install --target dev \\
       --app-source react-console=$HOME/Dev/WIP-ReactConsole \\
-      --app-source clintrial=$HOME/Dev/WIP-ClinTrial
+      --app-source clintrial=$HOME/Dev/WIP-ClinTrial \\
+      --privileged-app react-console
 
   Deploy every WIP-built platform image at one tag (apps keep their manifest pins):
     wip-deploy install --hostname wip.example.com --tag 20260610a --registry ghcr.io/you
@@ -6847,7 +6863,7 @@ APPS ON A RUNNING INSTALL
     wip-deploy add-app clintrial
 
   Enable with hot-reload from a local checkout (dev target):
-    wip-deploy add-app react-console --app-source $HOME/Dev/WIP-ReactConsole
+    wip-deploy add-app react-console --privileged --app-source $HOME/Dev/WIP-ReactConsole
 
   Remove it again:
     wip-deploy remove-app clintrial

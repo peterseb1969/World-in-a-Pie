@@ -84,8 +84,8 @@ class BuildInputs:
     privileged_apps: list[str] = field(default_factory=list)
 
     # Images. tag=None → no deployment-wide tag: manifest pins apply
-    # (then "latest"). When set, the tag is authoritative over manifest
-    # pins for WIP-built images (CASE-438). tag_overrides carries
+    # (then "latest"). When set, the tag beats a component's manifest pin
+    # but not an app's (config_gen/images.py). tag_overrides carries
     # per-service `--image-tag NAME=TAG` entries — highest precedence.
     registry: str | None = None
     tag: str | None = None

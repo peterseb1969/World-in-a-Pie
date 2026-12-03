@@ -119,7 +119,7 @@ First run pulls all images, so give it a few minutes.
 
 > **Run this from inside the cloned repo.** `wip-deploy install`/`render` locate the repo by walking up from your current directory for a `.git` folder (to find the `components/`/`apps/` manifests). From elsewhere you'll get `no .git directory found above ...` — pass `--repo-root /path/to/World-in-a-Pie` or set `WIP_REPO_ROOT`.
 
-> **Just the backend, no UI?** Drop `--app react-console --image-tag …` — you'll get a headless API/MCP platform. **Want the knowledge base too?** See [Installing apps](#installing-apps-react-console-wip-kb).
+> **Just the backend, no UI?** Drop `--app react-console --image-tag … --privileged-app react-console` (the install refuses a grant for an app it does not enable) — you'll get a headless API/MCP platform. **Want the knowledge base too?** See [Installing apps](#installing-apps-react-console-wip-kb).
 
 ## 4. Verify
 
@@ -163,7 +163,7 @@ Apps are opt-in with `--app <name>`. Each is its own container image (its own ta
 | React Console (admin UI) | `react-console` | `https://rc.<hostname>/` | In the [step 3](#3-install-backend--react-console) default. |
 | WIP-KB (knowledge base) | `wip-kb` | `https://kb.<hostname>/` | On first load it offers to bootstrap its namespace — accept it. |
 
-> The `--image-tag` key is the **image/app name** — the same value you pass to `--app` (`wip-kb`, **not** `kb`; everything WIP-built carries the `wip-` prefix). A mismatched or non-`--app`-enabled key is **silently dropped** and the service falls back to the base `--tag` — verify what actually deployed with `podman inspect <container> --format '{{.ImageName}}'`.
+> The `--image-tag` key is the **image/app name** — the same value you pass to `--app` (`wip-kb`, **not** `kb`; everything WIP-built carries the `wip-` prefix). A mismatched or non-`--app`-enabled key is **silently dropped** and the service falls back to its manifest pin, or to the base `--tag` if it has none — verify what actually deployed with `podman inspect <container> --format '{{.ImageName}}'`.
 
 > **Apps keep their manifest pin under `--tag`.** An app's manifest pins a tag of its own, because apps are built and tagged in their own repos. The pin wins over the base `--tag`, which sets the platform's images. `--image-tag` still wins over both. An app whose manifest pins no tag renders at the platform tag, which an app's repo rarely publishes, so give such an app its `--image-tag`, or its image cannot be pulled and the app does not start. (`redeploy --tag` keeps each app on the image it already runs.)
 
