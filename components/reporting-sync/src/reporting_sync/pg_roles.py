@@ -49,9 +49,12 @@ _ALTER_FOR_KIND = {
 }
 # Serialises provisioning across concurrent starts against one database.
 _PROVISION_LOCK_KEY = 0x5749505F524F4C45  # "WIP_ROLE"
-# How long the startup grant loop waits for one schema's lock. A namespace
-# drop holds that lock while it counts every table's rows, so an unbounded
-# wait would hold up the whole PostgreSQL bring-up behind one deletion.
+# How long each lock wait of the startup reader grants may take. A namespace drop
+# holds a schema's lock while it counts every table's rows, and the pools are
+# stored only after these grants run, so an unbounded wait here would delay
+# reporting-sync's SQL endpoints behind one deletion. The bound covers these
+# grants only: the close, the drop, the grant step of a scoped read and the
+# ensure of a missing schema wait on the same lock with no timeout.
 _GRANT_LOCK_TIMEOUT = "10s"
 
 
@@ -112,10 +115,11 @@ async def _quoted(conn: asyncpg.Connection, template: str, *args: str) -> str:
 async def _grant_reader_on(conn: asyncpg.Connection, schema: str, reader: str) -> bool:
     """Grant the reader one schema under that schema's close lock, in a
     transaction of its own: it holds no other schema's lock while it waits,
-    and waits at most _GRANT_LOCK_TIMEOUT. False when a lock in that transaction
-    waited that long — SET LOCAL covers every statement in it, so the wait can be
-    on the advisory lock, on the catalog read or on the GRANTs; the schema is
-    then left as it is."""
+    and each lock wait in it is bounded at _GRANT_LOCK_TIMEOUT. False when a
+    lock in that transaction waited that long — SET LOCAL covers every statement
+    in it, so the wait can be on the advisory lock, on the catalog read or on
+    the GRANTs, and this transaction can wait on each of them in turn; the
+    schema is then left as it is."""
     try:
         async with conn.transaction():
             await conn.execute(await _quoted(conn, "SET LOCAL lock_timeout = %L", _GRANT_LOCK_TIMEOUT))
