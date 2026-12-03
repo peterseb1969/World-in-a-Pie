@@ -3316,8 +3316,9 @@ class DocumentService:
         Args:
             document_id: Document to delete
             actor_note: The caller's text on who deleted it, kept as the
-                retired row's actor_note (none clears it). The actor is the
-                authenticated caller, never this text.
+                retired row's actor_note on a soft delete (none clears it).
+                A hard delete keeps no note. The actor is the authenticated
+                caller, never this text.
             hard_delete: Permanently remove (requires namespace deletion_mode='full')
             version: Specific version to hard-delete (None = all). Ignored for soft-delete.
             warnings: When given, receives the warnings of a forced hard

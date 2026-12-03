@@ -21,7 +21,7 @@ docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca revi
 - `type: term` → `terminology_ref` (NOT `terminology_id`).
 - `type: reference` → `reference_type` (document | term | terminology | template) plus `target_templates` (document refs) or `target_terminologies` (term refs).
 - `type: object` → `template_ref` (NOT `template_id`) plus `template_ref_version` (mandatory with `template_ref`).
-- `type: array` → `array_item_type`; `array_terminology_ref` / `array_template_ref` / `array_file_config` for term / object / file items; an array of references must set `reference_type`.
+- `type: array` → `array_item_type` (unset: items unchecked); `array_terminology_ref` / `array_template_ref` / `array_file_config` for term / object / file items; an array of references must set `reference_type`.
 - Terms: `value` (unique within terminology), `label`, optional `description`, `names` or `aliases`.
 - `full_text_indexed: true` only on string fields with reporting sync enabled.
 - Field names: no `.`, `"` or NUL.

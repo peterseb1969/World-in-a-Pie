@@ -90,7 +90,9 @@ export interface CreateDocumentRequest {
   version?: number
   namespace: string
   data: Record<string, unknown>
-  /** A note on who acted, kept as the version's `actor_note`; `created_by` is the authenticated caller. */
+  /** A note on who acted, kept as the `actor_note` of the row the write stores (the new version, or the
+   * overwritten row on a `versioned: false` template). A write answered `unchanged` stores nothing and leaves
+   * the stored note. `created_by` is the authenticated caller. */
   created_by?: string
   metadata?: Record<string, unknown>
   synonyms?: Array<Record<string, unknown>>

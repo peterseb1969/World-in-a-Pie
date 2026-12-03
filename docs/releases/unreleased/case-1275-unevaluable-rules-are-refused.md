@@ -6,10 +6,12 @@ packages: [wip-archive]
 
 ### A rule the platform cannot evaluate is refused, never skipped
 
-Document validation skipped a cross-field rule it could not evaluate: a
+Document validation mishandled a cross-field rule it could not evaluate: a
 `range` rule with no bound passed any number, a `mutual_exclusion` naming
-fewer than two fields could never fire, and a `conditional_value` without
-`allowed_values` or a `dependency` without `conditions` was skipped alike. A
+fewer than two fields could never fire, and a `dependency` without
+`conditions` was skipped. A `conditional_value` without `allowed_values` did
+the opposite: whenever its conditions held (with none, on every document) it
+refused every value present in its target field. A
 rule element that is not an object ended the request with a 500. Validation now
 refuses every shape template-store refuses at write time, per document
 (`invalid_rule`, with `rule_index` and `rule_type`), so a template stored

@@ -513,7 +513,8 @@ class FieldDefinition(BaseModel):
     # For type=file
     file_config: FileFieldConfig | None = None
 
-    # For type=array: item configuration
+    # For type=array: item configuration. Unset, the items are not validated
+    # one by one, and the table view types the column "unknown".
     array_item_type: FieldType | None = None
     array_terminology_ref: str | None = Field(
         None,

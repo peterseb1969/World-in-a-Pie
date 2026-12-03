@@ -52,7 +52,14 @@ class TableColumn(BaseModel):
     """Metadata about a column in the table view."""
     name: str = Field(..., description="Column name (field path)")
     label: str = Field(..., description="Human-readable label")
-    type: str = Field(..., description="Field type (string, number, etc.)")
+    type: str = Field(
+        ...,
+        description=(
+            "Field type (string, number, etc.). On an array column, the type "
+            "of its items, or 'unknown' when the field declares no "
+            "array_item_type (its items are not validated one by one)"
+        ),
+    )
     is_array: bool = Field(default=False, description="Whether this is an array field")
     is_flattened: bool = Field(
         default=False,

@@ -64,7 +64,13 @@ class DocumentCreateRequest(StrictModel):
     )
     created_by: str | None = Field(
         default=None,
-        description="A free-text note on who created it, kept as actor_note; created_by is the authenticated caller"
+        description=(
+            "A free-text note on who created it, kept as the actor_note of the "
+            "row this write stores: the new version, or the overwritten row on "
+            "a versioned: false template. A write answered unchanged stores "
+            "nothing and leaves the stored note as it is. created_by is the "
+            "authenticated caller"
+        )
     )
     metadata: dict[str, Any] | None = Field(
         default=None,
@@ -572,7 +578,12 @@ class DeleteItem(StrictModel):
     hard_delete: bool = Field(default=False, description="Permanently remove (requires namespace deletion_mode='full')")
     updated_by: str | None = Field(
         default=None,
-        description="A free-text note on who deleted it, kept as the retired row's actor_note; updated_by is the authenticated caller",
+        description=(
+            "On a soft delete of a document, a free-text note on who deleted "
+            "it, kept as the retired row's actor_note. A hard delete and a file "
+            "deletion keep no note, and deleting a document already retired "
+            "leaves its note. updated_by is the authenticated caller"
+        ),
     )
 
 
