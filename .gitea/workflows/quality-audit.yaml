@@ -19,5 +19,9 @@ jobs:
           # baseline a moving target (an unpinned bump reads as phantom drift).
           # Pin so a baseline-vs-current delta means "code changed", not "tool
           # changed". Bump deliberately, alongside a baseline re-pin.
-          pip install ruff mypy vulture radon==6.0.1 shellcheck-py
+          # mypy is pinned to the version the type gate runs
+          # (scripts/check-types.sh, MYPY_VERSION): its step 6 here refuses a
+          # tree checked by another mypy, so the two pins have to move
+          # together.
+          pip install ruff mypy==2.4.0 vulture radon==6.0.1 shellcheck-py
           ./scripts/quality-audit.sh --quick --ci
