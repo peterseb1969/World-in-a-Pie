@@ -65,7 +65,35 @@ def verify_composite_key_hash(
     return compute_composite_key_hash(composite_key) == expected_hash
 
 
+def entry_key_hash(
+    merged_into: str | None, current_hash: str | None, new_key: dict[str, Any],
+) -> str:
+    """The primary key hash a Registry entry carries once its key is written
+    or rewritten: the one rule every writer of ``primary_composite_key_hash``
+    goes through, outside creating an entry.
+
+    Empty for an entry merged into another: its key now belongs to the entry
+    it was merged into (as a synonym), and the merged-away entry claims
+    nothing, whatever later rewrites, re-keys or restores do to its recorded
+    key. Empty stays empty too: an identity-less entry never had a hash. Any
+    other entry gets its new key's hash.
+    """
+    if merged_into or not current_hash:
+        return ""
+    return compute_composite_key_hash(new_key)
+
+
+def claims_primary_key(merged_into: str | None, primary_hash: str | None) -> bool:
+    """Whether a Registry entry's primary key holds a claim: it has a hash and
+    was not merged into another entry. Keyed on the merge, not only on the
+    hash, so an entry merged away whose hash a past rewrite stamped back
+    still claims nothing."""
+    return bool(primary_hash) and not merged_into
+
+
 __all__ = [
+    "claims_primary_key",
     "compute_composite_key_hash",
+    "entry_key_hash",
     "verify_composite_key_hash",
 ]

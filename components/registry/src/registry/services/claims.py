@@ -27,6 +27,8 @@ from typing import cast
 from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
+from wip_auth.composite_key import claims_primary_key
+
 from ..models.composite_key_claim import CompositeKeyClaim
 from ..models.entry import RegistryEntry, Synonym
 from .entry_actor import STAMP_FIELDS, EntryActor
@@ -623,6 +625,36 @@ async def reconcile_pending_claims(
     return summary
 
 
+async def merged_away_hashes(*, repair: bool = False) -> dict[str, int]:
+    """Entries merged into another that still carry a primary key hash.
+
+    A merge clears the hash; a path that later recomputed it without the rule
+    (wip_auth.composite_key.entry_key_hash) could stamp it back. Such entries
+    claim nothing (every claim deriver keys on merged_into), so a stale hash is
+    untidy, not unsafe. Counts them; with ``repair`` clears each hash, guarded
+    on the hash read so a concurrent write is not overwritten. Returns
+    {"found": n, "cleared": m}.
+    """
+    coll = RegistryEntry.get_motor_collection()
+    stale = {"merged_into": {"$nin": [None, ""]}, "primary_composite_key_hash": {"$nin": [None, ""]}}
+    found = 0
+    cleared = 0
+    async for doc in coll.find(stale, {"entry_id": 1, "primary_composite_key_hash": 1}):
+        found += 1
+        if repair:
+            done = await coll.update_one(
+                {"entry_id": doc["entry_id"],
+                 "primary_composite_key_hash": doc["primary_composite_key_hash"]},
+                {"$set": {"primary_composite_key_hash": ""}},
+            )
+            cleared += done.modified_count
+    if found:
+        logger.warning(
+            "Merged-away entries carrying a primary key hash: %d found, %d cleared", found, cleared,
+        )
+    return {"found": found, "cleared": cleared}
+
+
 async def backfill_claims() -> dict[str, int]:
     """Build the CompositeKeyClaim domain from existing RegistryEntry data.
 
@@ -652,10 +684,12 @@ async def backfill_claims() -> dict[str, int]:
         "primary_collisions_logged": 0,
     }
 
-    # Pass 1 — primary claims (winners of any cross-source tie).
+    # Pass 1 — primary claims (winners of any cross-source tie). An entry
+    # merged into another claims no key, whatever its hash: its key is the
+    # survivor's synonym, which pass 2 must not strip as a loser.
     async for entry in RegistryEntry.find_all().sort("+created_at"):
         key_hash = entry.primary_composite_key_hash
-        if not key_hash:
+        if not claims_primary_key(entry.merged_into, key_hash):
             continue
         try:
             await CompositeKeyClaim.claim(
@@ -773,7 +807,7 @@ async def _reconcile_batch(batch, entries_coll, claims_coll) -> int:
     async for entry in entries_coll.find(
         {"entry_id": {"$in": owner_ids}},
         {"entry_id": 1, "namespace": 1, "entity_type": 1,
-         "primary_composite_key_hash": 1, "synonyms": 1},
+         "primary_composite_key_hash": 1, "merged_into": 1, "synonyms": 1},
     ):
         existing[entry["entry_id"]] = entry
 
@@ -804,7 +838,8 @@ async def _reconcile_batch(batch, entries_coll, claims_coll) -> int:
 def _entry_doc_backs_claim(entry: dict, claim_doc: dict) -> bool:
     """Like _entry_backs_claim but operates on raw dicts (no ODM overhead)."""
     if (
-        entry.get("namespace") == claim_doc["namespace"]
+        claims_primary_key(entry.get("merged_into"), entry.get("primary_composite_key_hash"))
+        and entry.get("namespace") == claim_doc["namespace"]
         and entry.get("entity_type") == claim_doc["entity_type"]
         and entry.get("primary_composite_key_hash") == claim_doc["composite_key_hash"]
     ):
@@ -820,9 +855,11 @@ def _entry_doc_backs_claim(entry: dict, claim_doc: dict) -> bool:
 
 def _entry_backs_claim(entry: RegistryEntry, claim: CompositeKeyClaim) -> bool:
     """True if the entry still owns the claimed (namespace, entity_type, hash)
-    as either its primary key or one of its active embedded synonyms."""
+    as either its primary key or one of its active embedded synonyms. An
+    entry merged into another backs no primary claim."""
     if (
-        entry.namespace == claim.namespace
+        claims_primary_key(entry.merged_into, entry.primary_composite_key_hash)
+        and entry.namespace == claim.namespace
         and entry.entity_type == claim.entity_type
         and entry.primary_composite_key_hash == claim.composite_key_hash
     ):

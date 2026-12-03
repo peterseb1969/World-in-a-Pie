@@ -15,6 +15,7 @@ from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError
 
 from wip_auth import PRIVILEGED_GROUPS, UserIdentity
+from wip_auth.composite_key import entry_key_hash
 
 from ..models.api_models import (
     ActivateBulkResponse,
@@ -101,6 +102,7 @@ from ..services.hash import HashService
 from ..services.id_generator import IdGeneratorService
 from ..services.key_scope import key_scope_refusal, named_namespace
 from ..services.merge import follow_merges
+from ..services.rekey_merged import rekey_merged_away
 from .grants import NamespaceAccess, resolve_accessible_namespaces
 
 logger = logging.getLogger("registry.entries")
@@ -1056,12 +1058,6 @@ async def rekey_identity(
                 continue
 
             current_key = dict(entry.primary_composite_key or {})
-            if current_key.get("identity_hash") == item.identity_hash:
-                results.append(RekeyIdentityResponse(
-                    index=i, entry_id=item.entry_id, status="unchanged",
-                ))
-                rekeyed += 1
-                continue
             if "identity_hash" not in current_key:
                 results.append(RekeyIdentityResponse(
                     index=i, entry_id=item.entry_id, status="error",
@@ -1069,6 +1065,22 @@ async def rekey_identity(
                     error_code="invalid_state", details={"rule": "no_identity"},
                 ))
                 failed += 1
+                continue
+            if entry.merged_into:
+                # Merged away: it claims nothing; its key moves on the
+                # survivor's copy, and its recorded key follows, hash empty.
+                answer = await _rekey_merged_away_item(i, entry, current_key, item, identity)
+                results.append(answer)
+                if answer.status in ("rekeyed", "unchanged"):
+                    rekeyed += 1
+                else:
+                    failed += 1
+                continue
+            if current_key.get("identity_hash") == item.identity_hash:
+                results.append(RekeyIdentityResponse(
+                    index=i, entry_id=item.entry_id, status="unchanged",
+                ))
+                rekeyed += 1
                 continue
 
             new_key = {**current_key, "identity_hash": item.identity_hash}
@@ -1109,12 +1121,15 @@ async def rekey_identity(
                       old_hash=old_hash, now=now) -> Any:
                 if fresh.primary_composite_key_hash == new_hash:
                     return UNCHANGED
-                if fresh.primary_composite_key_hash != old_hash:
+                if fresh.primary_composite_key_hash != old_hash or fresh.merged_into:
                     raise EntryWriteConflict(
-                        f"Entry {fresh.entry_id} was re-keyed by another request meanwhile"
+                        f"Entry {fresh.entry_id} was re-keyed or merged by another "
+                        "request meanwhile"
                     )
                 fresh.primary_composite_key = new_key
-                fresh.primary_composite_key_hash = new_hash
+                fresh.primary_composite_key_hash = entry_key_hash(
+                    fresh.merged_into, fresh.primary_composite_key_hash, new_key,
+                )
                 fresh.rebuild_search_values()
                 entry_actor(identity).stamp(fresh, now)
                 return None
@@ -1147,6 +1162,27 @@ async def rekey_identity(
     return RekeyIdentityBulkResponse(
         results=results, total=len(items), succeeded=rekeyed, failed=failed,
     )
+
+
+async def _rekey_merged_away_item(
+    i: int, entry: RegistryEntry, current_key: dict[str, Any],
+    item: RekeyIdentityItem, identity: UserIdentity,
+) -> RekeyIdentityResponse:
+    """/rekey-identity's answer for an entry merged into another
+    (services/rekey_merged.py)."""
+    new_key = {**current_key, "identity_hash": item.identity_hash}
+    outcome, holder = await rekey_merged_away(
+        entry, new_key, entry_actor(identity), datetime.now(UTC),
+    )
+    if outcome == "conflict":
+        return RekeyIdentityResponse(
+            index=i, entry_id=entry.entry_id, status="conflict",
+            error=(
+                f"target key is held by entry '{holder}' — the identity this entry "
+                "was merged with converges on another; curate before migrating"
+            ),
+        )
+    return RekeyIdentityResponse(index=i, entry_id=entry.entry_id, status=outcome)
 
 
 async def _settle_rekey(
