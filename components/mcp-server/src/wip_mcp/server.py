@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -4924,6 +4925,9 @@ async def delete_reporting_view(name: str, namespace: str | None = None) -> str:
 # the point of running the import as a job is that the answer outlives this
 # call — so the watch ends short of the limit, with the id in hand, rather than
 # at it with nothing. No file is refused for being long.
+# The budget is wall clock: the deadline is set once, before the first poll, so
+# a slow poll shortens the watch by what it took instead of adding to it. Only
+# the poll already in flight when the deadline passes can finish after it.
 _IMPORT_POLL_BUDGET_SECONDS = 240.0
 _IMPORT_POLL_INTERVAL_SECONDS = 2.0
 _TERMINAL_JOB_STATUSES = ("complete", "failed")
@@ -4936,14 +4940,16 @@ async def _await_import_job(client: WipClient, job: dict) -> dict:
     every row in `result`, or still running, in which case the agent polls
     get_backup_job with the id. The rows are written whichever way the call
     ends — that is the difference from the request that used to hold them.
+
+    The watch runs out on the clock, not on a poll count: the deadline is set
+    once, before the first poll.
     """
-    waited = 0.0
+    deadline = time.monotonic() + _IMPORT_POLL_BUDGET_SECONDS
     while (
         job.get("status") not in _TERMINAL_JOB_STATUSES
-        and waited < _IMPORT_POLL_BUDGET_SECONDS
+        and time.monotonic() < deadline
     ):
         await asyncio.sleep(_IMPORT_POLL_INTERVAL_SECONDS)
-        waited += _IMPORT_POLL_INTERVAL_SECONDS
         job = await client.get_backup_job(job["job_id"])
     return job
 
@@ -4964,6 +4970,27 @@ def _auto_mapping(headers: list[str], fields: list[dict]) -> tuple[dict, str | N
         f"Template fields: {[f['name'] for f in fields]}\n"
         f"Provide an explicit column_mapping."
     )
+
+
+def _pre_submit_error(e: Exception) -> str:
+    """The answer when the step before the submit fails.
+
+    The template lookup and the preview are the only network calls there: they
+    write nothing and submit no job, so there is no job to look for. A read or
+    write timeout is not, on its own, a request whose effect is unknown —
+    ``_error`` would add "do not retry it before checking what it did", and
+    there is nothing to check — so this says a retry is safe. A connect or pool
+    timeout says WIP was not reached and nothing was sent, and any other failure
+    is reported as it stands; both keep ``_error``'s wording."""
+    if isinstance(e, httpx.TimeoutException) and not isinstance(
+        e, (httpx.ConnectTimeout, httpx.PoolTimeout)
+    ):
+        return (
+            f"Error: timed out waiting for WIP ({type(e).__name__}). This was the "
+            "template lookup or the file preview, which write nothing: no import "
+            "was submitted, so calling again is safe."
+        )
+    return _error(e)
 
 
 @mcp.tool()
@@ -4989,10 +5016,10 @@ async def import_documents_csv(
     The rows are written as a job, so the answer is the job snapshot: its
     `result` is the report — every row attempted and reported, as
     `skip_errors` says — once `status` is complete or failed. This tool
-    watches the job for up to four minutes, which covers a file of a few
-    thousand rows; when it hands back a job that is still running, poll
-    get_backup_job with its job_id. The import goes on either way: a long file
-    is not refused, and giving up never stopped it.
+    watches the job for up to four minutes (plus the poll in flight), which
+    covers a file of a few thousand rows; when it hands back a job that is
+    still running, poll get_backup_job with its job_id. The import goes on
+    either way: a long file is not refused, and giving up never stopped it.
 
     A row that fails validation does not fail the job. A row that meets an
     outage (a service the import needs not answering) does: the job is failed,
@@ -5037,9 +5064,7 @@ async def import_documents_csv(
             if refusal:
                 return refusal
     except Exception as e:
-        # The template lookup and the preview write nothing, and no import has
-        # been submitted yet: there is no job to look for.
-        return _error(e)
+        return _pre_submit_error(e)
 
     try:
         job = await client.import_documents(
@@ -5065,12 +5090,18 @@ async def import_documents_csv(
     try:
         job = await _await_import_job(client, job)
     except Exception as e:
-        # The job started, so the import goes on whatever this watch met.
-        return _error(e, check=(
-            f"the import runs as job {job_id} and goes on without this call: "
-            f"poll get_backup_job('{job_id}') for its progress and, at the end, "
-            "its report."
-        ))
+        # The id is appended here rather than passed as _error's `check`, which
+        # carries it only on a read or write timeout: a poll that never
+        # connected, or one WIP answered with an error, still leaves a job to
+        # follow. And a poll that did not run is not an import that did not
+        # run — the job was submitted before the watch began.
+        return (
+            f"{_error(e)}\n"
+            f"That was this call's watch, not the import: the import was submitted "
+            f"as job {job_id} before the watch began and does not depend on this "
+            f"call. Poll get_backup_job('{job_id}') for its progress and, at the "
+            "end, its report."
+        )
     return json.dumps(job, indent=2, default=str)
 
 

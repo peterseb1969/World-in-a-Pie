@@ -3,6 +3,7 @@
 Tests the tool functions directly by mocking the WipClient.
 """
 
+import asyncio
 import json
 import os
 import tempfile
@@ -393,10 +394,36 @@ async def test_import_documents_csv_polls_a_job_still_running(tmp_path, monkeypa
     ]
 
 
+def _refused_job_probe() -> httpx.HTTPStatusError:
+    """What the watch's poll raises when WIP answers it with an error."""
+    request = httpx.Request(
+        "GET", "http://wip/api/document-store/backup/jobs/imp-0000000000000001"
+    )
+    return httpx.HTTPStatusError(
+        '503 Service Unavailable from '
+        'http://wip/api/document-store/backup/jobs/imp-0000000000000001: '
+        '{"detail":"document store unavailable"}',
+        request=request,
+        response=httpx.Response(
+            503, request=request, json={"detail": "document store unavailable"}
+        ),
+    )
+
+
 @pytest.mark.asyncio
-async def test_a_watch_that_fails_names_the_job_that_goes_on(tmp_path, monkeypatch):
-    """The job started, so a poll that times out does not end the import: the
-    error hands the agent the job id to follow, not a hunt through the jobs."""
+@pytest.mark.parametrize("failure", [
+    httpx.ReadTimeout("read timed out"),
+    httpx.WriteTimeout("write timed out"),
+    httpx.ConnectTimeout("connect timed out"),
+    httpx.PoolTimeout("pool timed out"),
+    _refused_job_probe(),
+], ids=["read", "write", "connect", "pool", "http-503"])
+async def test_a_watch_that_fails_names_the_job_that_goes_on(
+    tmp_path, monkeypatch, failure
+):
+    """The job was submitted before the watch began, so whatever this call's poll
+    meets the answer still hands the agent the job id to follow: a poll that
+    never connected is not an import that never ran."""
     from wip_mcp import server
 
     monkeypatch.setattr(server, "_IMPORT_POLL_INTERVAL_SECONDS", 0.01)
@@ -404,7 +431,7 @@ async def test_a_watch_that_fails_names_the_job_that_goes_on(tmp_path, monkeypat
     mock.timeout = 30.0
     mock.get_template_by_value.return_value = {"template_id": "T1", "fields": []}
     mock.import_documents.return_value = _running_job()
-    mock.get_backup_job.side_effect = httpx.ReadTimeout("read timed out")
+    mock.get_backup_job.side_effect = failure
 
     with patch("wip_mcp.server.get_client", return_value=mock):
         text = await import_documents_csv(
@@ -414,6 +441,12 @@ async def test_a_watch_that_fails_names_the_job_that_goes_on(tmp_path, monkeypat
     assert "imp-0000000000000001" in text
     assert "get_backup_job('imp-0000000000000001')" in text
     assert "list_backup_jobs" not in text
+    assert "That was this call's watch, not the import" in text
+    assert "does not depend on this call" in text
+    if isinstance(failure, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+        assert f"WIP was not reached ({type(failure).__name__})" in text
+    elif isinstance(failure, httpx.HTTPStatusError):
+        assert "Error: 503" in text
 
 
 @pytest.mark.asyncio
@@ -438,6 +471,36 @@ async def test_the_watch_hands_back_the_job_id_rather_than_nothing(tmp_path, mon
     assert data["status"] == "running"
     assert data["job_id"] == "imp-0000000000000001"
     assert mock.get_backup_job.await_count >= 2
+
+
+@pytest.mark.asyncio
+async def test_a_slow_poll_spends_the_watch_budget(tmp_path, monkeypatch):
+    """The budget is wall clock, not a poll count: one poll that answers after
+    the deadline leaves no room for the next, so slow polls cannot stack up past
+    the host's tool-call limit."""
+    from wip_mcp import server
+
+    monkeypatch.setattr(server, "_IMPORT_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(server, "_IMPORT_POLL_BUDGET_SECONDS", 0.05)
+    mock = _mock_client()
+    mock.timeout = 30.0
+    mock.get_template_by_value.return_value = {"template_id": "T1", "fields": []}
+    mock.import_documents.return_value = _running_job()
+
+    async def a_poll_that_answers_after_the_deadline(_job_id):
+        await asyncio.sleep(0.06)
+        return _running_job()
+
+    mock.get_backup_job.side_effect = a_poll_that_answers_after_the_deadline
+
+    with patch("wip_mcp.server.get_client", return_value=mock):
+        data = json.loads(await import_documents_csv(
+            _rows_csv(tmp_path, 2000), "PATIENT", column_mapping={"name": "name"},
+        ))
+
+    assert data["status"] == "running"
+    assert data["job_id"] == "imp-0000000000000001"
+    assert mock.get_backup_job.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -540,6 +603,29 @@ async def test_a_timeout_before_the_import_carries_no_import_check(tmp_path, ste
     mock.import_documents.assert_not_awaited()
     assert "timed out waiting for WIP (ReadTimeout)" in result
     assert "To check" not in result
+    assert "Do not retry" not in result
+    assert "no import was submitted" in result
+    assert "calling again is safe" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["get_template_by_value", "preview_import"])
+@pytest.mark.parametrize("exc", [httpx.ConnectTimeout(""), httpx.PoolTimeout("")])
+async def test_no_connection_before_the_import_still_says_nothing_was_sent(
+    tmp_path, step, exc
+):
+    """The steps before the submit keep _error's answer: no connection, so no
+    request ran — and, as before, no import was submitted."""
+    mock = _mock_client()
+    mock.timeout = 30.0
+    mock.get_template_by_value.return_value = {"template_id": "T1", "fields": [{"name": "name"}]}
+    mock.preview_import.return_value = {"headers": ["name"]}
+    getattr(mock, step).side_effect = exc
+    with patch("wip_mcp.server.get_client", return_value=mock):
+        result = await import_documents_csv(_rows_csv(tmp_path, 1), "PATIENT")
+    mock.import_documents.assert_not_awaited()
+    assert f"WIP was not reached ({type(exc).__name__})" in result
+    assert "nothing was sent" in result
 
 
 @pytest.mark.parametrize(("exc", "expected"), [
