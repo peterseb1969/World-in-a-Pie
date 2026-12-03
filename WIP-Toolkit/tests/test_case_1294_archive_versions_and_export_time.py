@@ -64,6 +64,37 @@ def test_export_csv_names_a_document_whose_version_is_not_a_number(tmp_path):
     assert "Unreadable archive" in result.output and DOC_A in result.output
 
 
+def test_verify_names_a_document_whose_pinned_template_version_is_not_a_number(tmp_path):
+    """The refusal is not the change: verify stopped on this value before, but
+    reported what int() said, which named neither the document nor the slot."""
+    src = _archive(tmp_path, [{**_doc(DOC_A, 1), "template_version": "latest"}])
+    result = CliRunner().invoke(main, ["verify", str(src)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    output = " ".join(result.output.split())
+    assert "Error reading archive" in output
+    assert f"document {DOC_A} has template_version 'latest', which is not a number" in output
+
+
+def test_inspect_names_a_document_whose_pinned_template_version_is_not_a_number(tmp_path):
+    src = _archive(tmp_path, [{**_doc(DOC_A, 1), "template_version": "latest"}])
+    result = CliRunner().invoke(main, ["inspect", str(src)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    output = " ".join(result.output.split())
+    assert "Error reading archive" in output
+    assert f"document {DOC_A} has template_version 'latest', which is not a number" in output
+
+
+def test_verify_refuses_an_archive_whose_pinned_template_version_is_a_bool(tmp_path):
+    src = _archive(tmp_path, [{**_doc(DOC_A, 1), "template_version": True}])
+    result = CliRunner().invoke(main, ["verify", str(src)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    output = " ".join(result.output.split())
+    assert f"document {DOC_A} has template_version True, which is not a number" in output
+
+
 def test_a_v2_archive_without_an_export_time_converts_without_one(tmp_path):
     old, new = tmp_path / "old.zip", tmp_path / "new.zip"
     with zipfile.ZipFile(old, "w") as zf:

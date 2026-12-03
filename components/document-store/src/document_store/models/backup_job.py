@@ -346,7 +346,13 @@ class BackupRequest(StrictModel):
         ),
     )
     skip_documents: bool = Field(
-        False, description="Skip the documents phase entirely"
+        False,
+        description=(
+            "Skip documents: the archive carries neither their rows nor their "
+            "Registry entries (an entry restored with no document behind it "
+            "would claim the document's identity keys), and its manifest "
+            "records include_all_versions false."
+        ),
     )
     skip_closure: bool = Field(
         False,

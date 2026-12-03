@@ -12,4 +12,5 @@ raised `TypeError` and the request failed instead. Template-store refuses such a
 rule when a template is written; the definition sent to
 `POST /validation/validate-candidate` is not stored first, and reached the
 crash. Any rule type that is not a string
-now reads as an unknown rule type and is refused like one.
+now reads as an unknown rule type in document-store's validator and is refused
+like one.

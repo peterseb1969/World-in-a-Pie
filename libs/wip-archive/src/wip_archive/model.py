@@ -52,12 +52,14 @@ from .document_check import DocumentCheck
 from .models import Manifest
 
 # Version of the machine-readable output contract (`to_dict`, and the CLI's
-# `inspect --json`). Consumers branch on it. Additive fields keep the version;
-# removing or re-typing a field is a major bump. 1.3: an `external` list holds
-# each outside target once per referring template, with `count` and
-# `origin_template`, and the latest-only closure lists only what latest
-# versions reference. 2.0: `archive.exported_at` is a string or null (null
-# when the archive records no export time).
+# `inspect --json`). Consumers branch on it. Removing or re-typing a field is a
+# major bump, and changing what an existing field means is a minor one — 1.3
+# redefined `external`. Since then an added field keeps the version; 1.1 and 1.2
+# were each cut for an addition (`document_checks`, `migratability`). 1.3: an
+# `external` list holds each outside target once per referring template, with
+# `count` and `origin_template`, and the latest-only closure lists only what
+# latest versions reference. 2.0: `archive.exported_at` is a string or null
+# (null when the archive records no export time).
 SCHEMA_VERSION = "2.0"
 
 # A template- or terminology-typed reference: the resolved id key, the
@@ -902,7 +904,7 @@ class ArchiveModel:
             )
 
             template_id = row.get("template_id", "") or ""
-            template_version = int(row.get("template_version", 1) or 1)
+            template_version = row_version(row, key="template_version")
             tpl = self.templates.get(template_id)
             if tpl is not None:
                 tpl.document_version_count += 1

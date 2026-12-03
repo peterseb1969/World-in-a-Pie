@@ -960,7 +960,9 @@ class OfflineValidator:
                 )
                 continue
             rule_type = rule.get("type")
-            evaluator = evaluators.get(rule_type)
+            # A type that is not a string names no evaluator (and one that
+            # cannot be hashed, a list, must not reach the dict lookup).
+            evaluator = evaluators.get(rule_type) if isinstance(rule_type, str) else None
             if evaluator is None:
                 self._refuse_rule(result, index, rule_type, f"unknown rule type {rule_type!r}")
                 continue
