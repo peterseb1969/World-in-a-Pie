@@ -362,6 +362,8 @@ const { data: results } = useRegistrySearch({
 | `useBatchJobs()` | `BatchSyncJob[]` | 0 (live) | always |
 | `useBatchJob(jobId)` | `BatchSyncJob` | 0 (live) | when `jobId` is truthy |
 
+`useIntegrityCheck` and `useReportQuery` default to `retry: false`: the server keeps running a scan or a query after the client stopped waiting, so one call that did not answer is not re-issued three more times. Pass `retry` to ask for the query layer's retries anyway.
+
 ```tsx
 const { data: integrity } = useIntegrityCheck({ check_term_refs: true })
 // integrity.status: 'healthy' | 'warning' | 'error'

@@ -15,14 +15,18 @@ ran three exports over about 30 minutes, and `reporting.getIntegrityCheck()` on
 a full scan ran three store scans over about 90 minutes.
 
 A call that carries a floor — `reporting.runQuery`, `readViewRows`,
-`exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — now makes **one**
-attempt: the floor is the total budget for the call, one attempt gets all of it,
-and an attempt that ends without an answer — a timeout, or a connection that
-broke mid-call (a proxy reload, a replaced container) — is final. A 502/503/504
-on the same call is still retried (nothing ran), and every call without a floor
-keeps the configurable retry policy.
+`exportTableCsv`, `exportQueryCsv`, `getIntegrityCheck` — no longer repeats an
+attempt that ended without an answer: a timeout, or a connection that broke
+mid-call (a proxy reload, a replaced container), is final. A 502/503/504 means
+nothing ran, so it still retries — on a GET, and of the five only
+`exportTableCsv` and `getIntegrityCheck` are GETs. A retried attempt gets its own
+full timer. Every call without a floor keeps the configurable retry policy.
 
-**Action:** none required. `retry: { maxRetries: 0 }` on those calls is now
-redundant. A timeout from one means the server did not answer within its own
-limit, so shorten the work — a smaller `document_limit`, a lower
-`timeout_seconds`, a narrower export — instead of calling it again.
+**Action:** none required. `retry: { maxRetries: 0 }` is no longer needed to keep
+a floored call from re-running after a timeout or a dropped connection. There is
+no per-call `retry` in @wip/client, so that same client-level option is still what
+stops `exportTableCsv` and `getIntegrityCheck` from re-issuing on a 502/503/504 —
+on every GET, not just those two. A timeout from a floored call means the server
+did not answer within its own limit, so shorten the work — a smaller
+`document_limit`, a lower `timeout_seconds`, a narrower export — instead of
+calling it again.

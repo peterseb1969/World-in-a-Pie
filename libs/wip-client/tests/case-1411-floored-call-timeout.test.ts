@@ -4,22 +4,24 @@ import type { WipClient } from '../src/client'
 import { FetchTransport } from '../src/http'
 import { WipNetworkError } from '../src/errors'
 
-// A floor (minTimeout) is the budget of a call the server may run long. The
-// server does not stop a scan or an export because the client stopped waiting,
-// so retrying a timed-out attempt ran the same work again: three full exports
-// for one slow table, three store scans for one integrity check. A floored call
-// therefore makes ONE attempt — the floor is the whole call's budget, and its
-// timeout is final. A 502/503/504, where nothing ran, is still retried.
+// A floor (minTimeout) is the per-attempt budget of a call the server may run
+// long. The server does not stop a scan or an export because the client stopped
+// waiting, so retrying an attempt that never answered ran the same work again:
+// three full exports for one slow table, three store scans for one integrity
+// check. Therefore an attempt that ends without an answer — a timeout, or a
+// connection that broke mid-call — is final. A 502/503/504, where nothing ran,
+// still starts another attempt on a GET, and that attempt gets a timer of its own.
 
-// Every method that carries a floor, with the budget it asks for. The last
-// describe pins this list against the sources: a new floor belongs here too.
+// Every method that carries a floor, keyed by the file and method it is defined
+// in, with the budget it asks for. The last describe pins this list against the
+// sources: a new floor belongs here too.
 const FLOORED: [string, string, (c: WipClient) => Promise<unknown>, number][] = [
-  ['runQuery', 'the server default of 30 s plus grace', (c) => c.reporting.runQuery('SELECT 1'), 40_000],
-  ['readViewRows', 'the server default of 30 s plus grace', (c) => c.reporting.readViewRows('ns', 'v'), 40_000],
-  ['exportTableCsv', 'the server default of 120 s plus grace', (c) => c.reporting.exportTableCsv('doc_t', 'ns'), 130_000],
-  ['exportQueryCsv', 'the server default of 120 s plus grace', (c) => c.reporting.exportQueryCsv('SELECT 1'), 130_000],
-  ['getIntegrityCheck', 'a full scan: 1800 s plus grace', (c) => c.reporting.getIntegrityCheck(), 1_810_000],
-  ['getIntegrityCheck', 'document_limit 1000: the 120 s minimum plus grace', (c) => c.reporting.getIntegrityCheck({ document_limit: 1000 }), 130_000],
+  ['reporting-sync.ts:runQuery', 'the server default of 30 s plus grace', (c) => c.reporting.runQuery('SELECT 1'), 40_000],
+  ['reporting-sync.ts:readViewRows', 'the server default of 30 s plus grace', (c) => c.reporting.readViewRows('ns', 'v'), 40_000],
+  ['reporting-sync.ts:exportTableCsv', 'the server default of 120 s plus grace', (c) => c.reporting.exportTableCsv('doc_t', 'ns'), 130_000],
+  ['reporting-sync.ts:exportQueryCsv', 'the server default of 120 s plus grace', (c) => c.reporting.exportQueryCsv('SELECT 1'), 130_000],
+  ['reporting-sync.ts:getIntegrityCheck', 'a full scan: 1800 s plus grace', (c) => c.reporting.getIntegrityCheck(), 1_810_000],
+  ['reporting-sync.ts:getIntegrityCheck', 'document_limit 1000: the 120 s minimum plus grace', (c) => c.reporting.getIntegrityCheck({ document_limit: 1000 }), 130_000],
 ]
 
 const newClient = () => createWipClient({
@@ -121,7 +123,11 @@ describe('a broken connection on a floor-carrying call is not retried either', (
   })
 })
 
-describe('a floor only rules out the timeout retry', () => {
+// A floor rules out an attempt that never answered; a status that clears is not
+// ruled out. Only the two GETs among the floored methods can reach a status
+// retry — `exportTableCsv` and `getIntegrityCheck`, since a POST is never retried
+// on a status — so the FLOORED rows above guard the no-answer rule alone.
+describe('a floor rules out an attempt that never answered', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
@@ -178,30 +184,41 @@ describe('the transport rule in isolation', () => {
 
 // The rule covers every floor-carrying method, so the list above has to be that
 // set. This reads the sources instead of trusting a hand-kept list (the way
-// path-segments.test.ts checks path encoding).
+// path-segments.test.ts checks path encoding), and runs both ways: a floor the
+// sources pass but the list does not name, and a listed method no source passes
+// a floor for.
 describe('the enumerated methods are exactly the floor-carrying ones', () => {
   it('every floor a service passes belongs to an enumerated method', async () => {
     const { readdirSync, readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const dir = join(__dirname, '../src/services')
+    // BaseService's helpers and the position of each one's minTimeout parameter.
+    // The floor is recognized by that position, not by the name written there, so
+    // a call that passes it through a helper or a variable is found too.
+    const floorPosition: Record<string, number> = { get: 3, getBlob: 3, post: 4, postBlob: 4 }
     const baseCall = /this\.(getBlob|get|postBlob|post)\s*(?:<[^>]*>)?\(/g
-    const floor = /\b(serverBound|integrityBound|minTimeout)\b/
-    const enumerated = new Set(FLOORED.map(([method]) => method))
+    const enumerated = new Set(FLOORED.map(([key]) => key))
     const offenders: string[] = []
+    const found = new Set<string>()
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
       const src = readFileSync(join(dir, file), 'utf8')
       const lines = src.split('\n')
       for (const m of src.matchAll(baseCall)) {
-        const args = argumentText(src, m.index + m[0].length - 1)
-        if (!args || !floor.test(args)) continue
+        const args = splitArguments(src, m.index + m[0].length - 1)
+        if (!args || args.length < floorPosition[m[1]]) continue
+        const floor = args[floorPosition[m[1]] - 1].trim()
+        if (floor === '' || floor === 'undefined') continue
         const line = src.slice(0, m.index).split('\n').length - 1
         const owner = enclosingMethod(lines, line)
-        if (!owner || !enumerated.has(owner)) {
-          offenders.push(`${file}:${line + 1} ${owner ?? '(no enclosing method)'}`)
+        if (!owner || !enumerated.has(`${file}:${owner}`)) {
+          offenders.push(`${file}:${line + 1} ${owner ? `${file}:${owner}` : '(no enclosing method)'}`)
+        } else {
+          found.add(`${file}:${owner}`)
         }
       }
     }
     expect(offenders).toEqual([])
+    expect([...found].sort()).toEqual([...enumerated].sort())
     expect(enumerated.size).toBe(5)
   })
 
@@ -236,6 +253,35 @@ function argumentText(src: string, open: number): string | undefined {
     }
   }
   return undefined
+}
+
+/** The call's arguments, split at top level: a comma inside brackets, braces or
+ * a string does not separate, so item N is what the helper's Nth parameter
+ * receives. */
+function splitArguments(src: string, open: number): string[] | undefined {
+  const text = argumentText(src, open)
+  if (text === undefined) return undefined
+  const args: string[] = []
+  let depth = 0
+  let quote = ''
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === '\\') i += 1
+      else if (c === quote) quote = ''
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') quote = c
+    else if (c === '(' || c === '[' || c === '{') depth += 1
+    else if (c === ')' || c === ']' || c === '}') depth -= 1
+    else if (c === ',' && depth === 0) {
+      args.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  args.push(text.slice(start))
+  return args
 }
 
 function enclosingMethod(lines: string[], at: number): string | undefined {
