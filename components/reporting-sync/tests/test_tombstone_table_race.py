@@ -16,9 +16,9 @@ import pytest
 
 from reporting_sync.schema_manager import SchemaManager
 
-from .conftest import POSTGRES_TEST_URI
+from .conftest import POSTGRES_TEST_URI, requires_postgres
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [requires_postgres, pytest.mark.asyncio]
 
 
 async def test_concurrent_first_creates_of_the_tombstone_table_never_fail(pg_pool):
