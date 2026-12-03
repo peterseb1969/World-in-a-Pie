@@ -14,7 +14,8 @@ changed.
   said a draft refuses *"against an active definition"*. Both were narrower than
   the rule: scope covers the versions arriving documents pin **and** the
   versions those name through an `extends_version` or a nested
-  `template_ref_version`, and outside `align_templates` a draft refuses against
+  `template_ref_version`, at any distance along those references, and outside
+  `align_templates` a draft refuses against
   **any** other status — active or inactive. The refusal reason, each version's
   `reason` in `template_alignment`, and the `refused` outcome now say the draft
   is in scope.
