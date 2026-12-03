@@ -14,5 +14,5 @@ unknown rule type and is refused per document, as document-store's validator
 refuses it. Template-store refuses such a rule when a template is written, so
 reaching it needs a stored or foreign archive.
 
-**Action:** none. A `verify` that used to crash now reports the document and the
-rule it cannot evaluate.
+**Action:** none. A `verify` that used to crash now counts the document invalid
+(`invalid_rule`) instead.
