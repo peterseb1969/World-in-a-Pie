@@ -9,8 +9,7 @@ export interface WipProviderProps {
   children: ReactNode
   /**
    * Keep the app origin's session fresh while the app is open (see
-   * useAppSessionRenewal). On by default; harmless where apps are served
-   * under /apps/<name> (it stops after one check). `false` turns it off.
+   * useAppSessionRenewal). On by default; `false` turns it off.
    */
   appSession?: AppSessionOptions | false
 }

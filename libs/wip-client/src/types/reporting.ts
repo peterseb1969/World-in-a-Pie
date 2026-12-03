@@ -276,7 +276,9 @@ export interface BatchSyncJob {
   fetch_ms: number
   upsert_ms: number
   sibling_ms: number
-  /** Physical row upserts (one per document version written). */
+  /** Rows physically written. An upsert the write-counter guard turned into
+   * a no-op (the row already holds this or a newer write) counts 0, so a
+   * re-run over current rows reads 0. */
   rows_written: number
   /** True when a duplicate trigger joined this running job instead of starting one (a force was then not applied). */
   deduplicated: boolean

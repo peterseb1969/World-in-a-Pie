@@ -47,10 +47,12 @@ function invalidateFileViews(queryClient: QueryClient): void {
 
 /**
  * Registry listings and searches on screen refetch; ones not mounted are only
- * marked stale. Called by every hook that changes what the Registry holds: a
- * created entity gets an entry; a retired one (deleted, deprecated, every
- * template version deactivated) releases its synonyms; a reactivated one
- * claims them again; a hard delete removes the entry.
+ * marked stale. Called by the hooks outside the Registry's own that change
+ * what the Registry holds: a created entity gets an entry; a renamed
+ * terminology gets a synonym for its new value; a retired entity (deleted,
+ * deprecated, every template version deactivated) releases its synonyms; a
+ * reactivated one claims them again; a hard delete removes the entry. The
+ * Registry and namespace hooks invalidate `registry.all` themselves.
  */
 function invalidateRegistryListings(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: wipKeys.registry.all, refetchType: 'active' })
@@ -89,6 +91,8 @@ export function useUpdateTerminology(
       client.defStore.updateTerminology(id, data),
     onSuccess: (...args) => {
       queryClient.invalidateQueries({ queryKey: wipKeys.terminologies.all })
+      // A rename registers a synonym for the new value.
+      invalidateRegistryListings(queryClient)
       onSuccess?.(...args)
     },
   })
@@ -256,8 +260,12 @@ export function useActivateTemplate(
     mutationFn: ({ id, ...opts }: { id: string; namespace: string; dry_run?: boolean }) =>
       client.templates.activateTemplate(id, opts),
     onSuccess: (...args) => {
-      queryClient.invalidateQueries({ queryKey: wipKeys.templates.all })
-      invalidateRegistryListings(queryClient)
+      // A dry run changes nothing. The response does not say it was one, so
+      // the request's own flag decides.
+      if (!args[1].dry_run) {
+        queryClient.invalidateQueries({ queryKey: wipKeys.templates.all })
+        invalidateRegistryListings(queryClient)
+      }
       onSuccess?.(...args)
     },
   })
@@ -349,8 +357,9 @@ export function useCreateDocuments(
  * Apply an RFC 7396 JSON Merge Patch to a document.
  *
  * Wraps `client.documents.updateDocument`. Throws `WipBulkItemError`
- * (with `errorCode` populated) on per-item failure. Invalidates both
- * the document detail and the documents list on success.
+ * (with `errorCode` populated) on per-item failure. On success it
+ * invalidates the document's detail and versions, every documents query,
+ * and file lists and details (the patch can move file references).
  */
 export function useUpdateDocument(
   options?: Omit<

@@ -13,6 +13,7 @@ import type { WipClient } from '@wip/client'
 import { WipProvider } from '../src/provider'
 import { wipKeys } from '../src/utils/keys'
 import {
+  useUpdateTerminology,
   useDeleteTerminology,
   useDeprecateTerm,
   useDeleteTerm,
@@ -34,6 +35,8 @@ function anyClient(): WipClient {
 }
 
 const CASES: [string, () => { mutateAsync: (v: never) => Promise<unknown> }, unknown][] = [
+  // A rename registers a synonym for the terminology's new value.
+  ['useUpdateTerminology', () => useUpdateTerminology(), { id: 'tid', data: { value: 'NEW' } }],
   ['useDeleteTerminology', () => useDeleteTerminology(), 'tid'],
   ['useDeprecateTerm', () => useDeprecateTerm(), { termId: 't1', data: {} }],
   ['useDeleteTerm', () => useDeleteTerm('tid'), 't1'],
@@ -66,3 +69,23 @@ describe('retiring, reactivating and removing refresh Registry listings', () => 
     expect(call?.[0]).toMatchObject({ refetchType: 'active' })
   })
 })
+
+describe('a dry run refreshes nothing', () => {
+  it('useActivateTemplate with dry_run', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const spy = vi.spyOn(queryClient, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <WipProvider client={anyClient()}>{children}</WipProvider>
+      </QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActivateTemplate(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'T', namespace: 'ns', dry_run: true })
+    })
+    const keys = spy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: unknown }).queryKey)
+    expect(keys).not.toContainEqual(wipKeys.templates.all)
+    expect(keys).not.toContainEqual(wipKeys.registry.all)
+  })
+})
+

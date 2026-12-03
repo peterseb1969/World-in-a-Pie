@@ -288,8 +288,9 @@ export class RegistryService extends BaseService {
 
   /**
    * Soft-delete a Registry entry: it goes inactive and its canonical id,
-   * primary key and synonyms stop resolving. (The resolution-preserving
-   * retirement is a privileged service-to-service route, not offered here.)
+   * primary key and synonyms stop resolving. Needs a privileged key
+   * (wip-admins or wip-services). (The resolution-preserving retirement is
+   * another privileged route, not offered here.)
    * Resolves on `deactivated` or `deleted`; throws otherwise.
    */
   async deactivateEntry(entryId: string, updatedBy?: string): Promise<DeactivateEntryResult> {

@@ -17,9 +17,11 @@ packages: [wip-client, wip-react]
   refresh the Registry listings and searches on screen (`registry.all`,
   active queries only), as the create hooks already did:
   - `useDeleteTerminology`, `useDeprecateTerm`, `useDeleteTerm`;
-  - `useDeleteTemplate`, `useActivateTemplate`, `useReactivateTemplate`;
+  - `useDeleteTemplate`, `useActivateTemplate` (not on a dry run, which
+    refreshes nothing), `useReactivateTemplate`;
   - `useDeleteDocument`;
-  - `useDeleteFile`, `useDeleteFiles`, `useHardDeleteFile`.
+  - `useDeleteFile`, `useDeleteFiles`, `useHardDeleteFile`;
+  - `useUpdateTerminology`, whose rename registers a synonym for the new value.
 
   A retired entity releases its synonyms, and a reactivated one claims them
   again, so a listing left alone showed them stale for up to five minutes.

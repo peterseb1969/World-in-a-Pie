@@ -780,7 +780,7 @@ await client.registry.mergeEntries({
   deprecated_id: 'E-002',
 })
 
-// Deactivate
+// Deactivate: the entry stops resolving. Needs a privileged key (wip-admins or wip-services).
 await client.registry.deactivateEntry('E-001')
 
 // Browse all entries
@@ -839,6 +839,16 @@ const refs = await client.reporting.getEntityReferences('document', 'my-document
 const usedBy = await client.reporting.getReferencedBy('terminology', 'COUNTRY', 50)
 // A term is its id or 'ns:TERMINOLOGY:value' — the 2-part 'COUNTRY:United States' is refused
 const termDocs = await client.reporting.getTermDocuments('my-app:COUNTRY:United States', 100)
+
+// Registered views (see docs/reporting-views.md)
+await client.reporting.registerView('my-app', { name: 'v_open_cases', sql: 'SELECT ...' })
+const views = await client.reporting.listViews('my-app')
+const page = await client.reporting.readViewRows('my-app', 'v_open_cases', {
+  filters: [{ column: 'status', op: 'eq', value: 'open' }],
+  limit: 100,
+})
+// page: { columns, rows, row_count, truncated }, the shape runQuery returns
+await client.reporting.deleteView('my-app', 'v_open_cases')
 ```
 
 ---
