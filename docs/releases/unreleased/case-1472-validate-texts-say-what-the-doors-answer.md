@@ -13,11 +13,11 @@ answer `invalid_request` in the body, for an identifier with no namespace to
 resolve it in — the request's `namespace`, a single-namespace key, or the one
 an `ns:VALUE` names. A request body that omits `terminology_id` is a 422 on
 both doors. The `namespace` parameter text now says a canonical id needs no
-namespace unless it carries `:` (that form names a namespace of its own), and
-the endpoint text that a Registry which does not answer is 503
-`registry_unavailable` rather than an in-body refusal.
-`@wip/client`'s README validated with `terminology_value`, a field CASE-1234
-removed; its examples now send `terminology_id` with a `{ namespace }` option.
+namespace unless it carries `:` (that form names a namespace of its own). The
+endpoint text says a Registry that does not answer is refused with 503
+`registry_unavailable`, not answered in the body. `@wip/client`'s README
+showed `terminology_value`, a field CASE-1234 removed; its examples now send
+`terminology_id` with a `{ namespace }` option.
 
 **Action:** none. A caller already sending `terminology_id` and branching on
 `error_code` in the 200 body meets what it met before.
