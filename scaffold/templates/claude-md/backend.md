@@ -147,6 +147,16 @@ Rules describe what to do. These describe why applying them is harder than it so
 - **A test run another clone superseded stops itself.** While pytest runs, `wip-test.sh` fetches every remote carrying the branch (every 60 s); when commits that arrived touch what the run depends on (the component, the libs it installs editable, `pyproject.toml`, the wrapper) or what this clone changed, it stops the run and every worker and exits **75** with a `superseded: …` line. On 75: rebase onto upstream and rerun — do not read the stopped run's partial output as a result. A line saying the fetch failed means the watch was blind for that run, not that nothing came in. `WIP_TEST_SUPERSEDE=0` turns the watch off.
 - **Bash hygiene — don't prefix commands with `cd`.** Your commands already run from the project root, so a `cd` prefix is unnecessary *and* trips approval prompts: `cd "${CLAUDE_PROJECT_DIR:-$PWD}" && …` forces an *expansion* prompt (shell expansion can't be statically verified against the allowlist), and `cd dir && … > file` forces a *path-bypass* prompt (the redirect could land outside an allowlisted path). Both are avoidable — use explicit / relative-to-root paths for reading **and** writing. Keeps inspection and file writes prompt-free *and* safer.
 
+### 4.7 Every sentence you write is a claim
+
+Check it before you commit. This covers docstrings, comments, release fragments, docs, cards, served text (OpenAPI and MCP descriptions, messages, log lines) and commit messages. Of 134 text findings in the forward reviews of December 1–3, 2026, 50 were text that a change had made stale, and 47 were an unchecked "every", "always", "only", "never" or "all".
+
+- **No unchecked quantifiers.** Before you write "every", "always", "only", "never", "all" or "any", list the places the sentence covers (grep) and check each one. If you can't check them all, name the ones you did, or drop the word.
+- **Changing behaviour makes old text false.** Grep the old behaviour's key words in `docs/`, `docs/releases/unreleased/`, `docs/cards/`, the MCP server's served text, and the docstrings of the changed function's callers and siblings. Correct each one in the same commit, or say in the fragment what still reads the old way.
+- **Say what the code does now, not what was intended.** Take counts, names, versions and line numbers from a command you ran, not from memory.
+- **Fewer claims, each one checkable.** A fragment says what changed, who notices, and the **Action**. A docstring says what the function does and what it refuses. Leave out "now fully", "at every site", "guarantees", and history.
+- **Before each commit, re-read every text line you added or changed against the diff.**
+
 ---
 
 ## 5. Key Conventions
