@@ -33,8 +33,8 @@ def verify_archive(path: str, namespaces: list[str] | None = None) -> ArchiveMod
 def json_payload(model: ArchiveModel) -> dict[str, Any]:
     """`verify --json`: the verdict, its findings and the document check.
 
-    Versioned with the archive model's schema (major.minor; additions are
-    optional fields only), like `inspect --json`.
+    Versioned with the archive model's schema, like `inspect --json`; what
+    bumps it is at `wip_archive.model.SCHEMA_VERSION`.
     """
     findings = model.findings()
     return {

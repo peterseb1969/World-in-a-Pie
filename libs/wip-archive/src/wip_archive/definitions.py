@@ -71,23 +71,25 @@ class ResolvedTemplate:
         return resolved
 
 
-def row_version(row: dict[str, Any], *, name: str | None = None) -> int:
+def row_version(row: dict[str, Any], *, name: str | None = None, key: str = "version") -> int:
     """A template or document row's version, as every reader of an archive
     counts it: a missing, null, empty or zero version is version 1, and a
     numeric string or float is its integer. One definition, so a pass that
     selects rows by version (latest-only, migrate, export-csv) keys them
     exactly as the model counted them; a pass that compared the raw value
-    dropped the rows the model had counted under the coerced one.
+    dropped the rows the model had counted under the coerced one. ``key``
+    names the slot read: ``version`` on a template or document row,
+    ``template_version`` on the template a document row pins.
 
     Any other version raises RowVersionError naming the row (``name``, else
-    the row's document or template id), since no reader can tell which
-    version it is."""
-    raw = row.get("version", 1)
+    the row's document or template id) and the slot, since no reader can tell
+    which version it is."""
+    raw = row.get(key, 1)
     try:
         return int(raw or 1)
     except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
         raise RowVersionError(
-            f"{name or _row_name(row)} has version {raw!r}, which is not a number"
+            f"{name or _row_name(row)} has {key} {raw!r}, which is not a number"
         ) from None
 
 

@@ -26,6 +26,32 @@ def test_a_non_numeric_version_names_the_row():
     assert issubclass(RowVersionError, ArchiveError)
 
 
+@pytest.mark.parametrize("value", [None, "", 0, "3", 2.0])
+def test_a_pinned_template_version_counts_like_a_row_version(value):
+    assert row_version({"template_version": value}, key="template_version") == (
+        int(value) if value else 1
+    )
+
+
+def test_a_pinned_template_version_that_is_not_a_number_names_the_row_and_slot():
+    """The model read a document row's pinned template_version through a bare
+    int(), so `"latest"` escaped as a ValueError traceback instead of the typed
+    error, and that error named no slot."""
+    with pytest.raises(
+        RowVersionError,
+        match=r"document D1 has template_version 'latest', which is not a number",
+    ):
+        row_version({"document_id": "D1", "template_version": "latest"},
+                    key="template_version")
+
+
+def test_loading_an_archive_with_a_non_numeric_pinned_template_version_is_refused(tmp_path):
+    path = _write(tmp_path / "in.zip",
+                  [{**_doc(A, 1, status="active"), "template_version": "latest"}])
+    with ArchiveReader(path) as reader, pytest.raises(RowVersionError, match=f"document {A}"):
+        ArchiveModel.load(reader)
+
+
 def test_the_definition_index_counts_a_template_version_the_same_way():
     index = DefinitionIndex()
     index.add_template({"template_id": "T1", "version": "2"})
