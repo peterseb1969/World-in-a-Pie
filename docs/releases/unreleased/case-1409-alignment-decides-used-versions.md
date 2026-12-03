@@ -35,7 +35,13 @@ Now:
   the newer one) counts none, and one the archive wins under `overwrite` or
   `newer` counts only its head row, the one it writes (appended as a new
   version on a `versioned: true` template, replaced in place on a
-  `versioned: false` one).
+  `versioned: false` one). The rows of a document a settling pass leaves out
+  are the exception: they keep counting as they did in that pass, which is
+  what reports the version that left the document out as `unplaced` instead of
+  `history`. And the plan is not a lock: a `versioned: false` replace counted
+  as written can still be refused because the target changed meanwhile
+  (`changed_meanwhile`), and the version its row pinned stays reported
+  `mapped`.
 - **Report.** Each version in `template_alignment.templates[].versions[]`
   carries an `outcome`: `mapped`, `unplaced`, `held`, `history` or
   `refused`. It also carries `held_rows`. A merge refused while settling the

@@ -2630,8 +2630,11 @@ def _pinned_versions(
     head_only: set[str] | None = None, dropped: set[str] | None = None,
 ) -> set[tuple[str, int]]:
     """The (archive template_id, version) pairs of aligned templates that the
-    rows the merge writes pin. A held or dropped document writes nothing; a
-    head-only one writes its head row."""
+    rows the merge writes pin. A held or dropped document writes nothing and
+    pins nothing; a head-only one pins its head row. The rows of a document a
+    settling pass left out are the exception: they keep counting as they did in
+    the pass that left the document out, which is what reports the version that
+    left it out as ``unplaced`` instead of history (_leave_out_unplaceable)."""
     chains: Any = (
         doc_groups.values() if doc_groups is not None else iter_chains(reader, src)
     )
@@ -5251,9 +5254,11 @@ class DirectRestoreEngine:
         definitions, planner = await self._plan_merge_definitions(
             archive_entities, tgt, remapper, policy=policy, dry_run=dry_run,
         )
-        # Every row the merge leaves out is decided before the alignment, so
-        # the alignment counts exactly the rows the merge writes: an edge
-        # dropped for an endpoint this install lacks pins no version.
+        # Rows left out before the alignment are decided there: an edge
+        # dropped for an endpoint this install lacks pins no version. Rows a
+        # settling pass leaves out afterwards keep counting, which is what
+        # reports the version that left them out as unplaced rather than
+        # history — see _leave_out_unplaceable.
         dropped = _dropped_in(await self._report_unresolved_references(
             reader, [src], remapper, referents, tgt,
             drop_edges=drop_unresolved_edges,
@@ -5403,11 +5408,15 @@ class DirectRestoreEngine:
 
         The versions decided are the ones arriving documents pin, and the
         versions those name; every other archived version is history, never
-        judged. Only rows the merge will write count. A document the target
-        already holds writes nothing under ``on_clash=skip``, nor when its copy
-        is identical, nor under ``newer`` when the archive's copy is not the
-        newer one: its rows pin nothing and it is never left out, the target
-        keeps its own copy. Under ``overwrite`` or ``newer`` a clash the
+        judged. Only rows the merge will write count — except the rows of a
+        document a settling pass leaves out, which keep counting as they did in
+        the pass that left the document out: that is what reports the version
+        which left it out as ``unplaced`` instead of ``history``. A document
+        the target already holds writes nothing under ``on_clash=skip``, nor
+        when its copy is identical, nor under ``newer`` when the archive's copy
+        is not the newer one: its rows pin nothing and it is never left out,
+        the target keeps its own copy. Under ``overwrite`` or ``newer`` a clash
+        the
         archive wins writes only its head row — appended on top of the
         target's head on a ``versioned: true`` template, replacing its single
         row in place on a ``versioned: false`` one — so only that row pins a
