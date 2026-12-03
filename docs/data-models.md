@@ -506,7 +506,9 @@ class FieldDefinition(BaseModel):
     )
     # Unset (null) means latest on the field declaration. A document's
     # references[].version_strategy records the strategy that was applied, so it
-    # reads "latest" there — including when the field declared none.
+    # reads "latest" there — including when the field declared none. Only a
+    # document reference resolves by it; on a term, terminology or template
+    # reference the value is recorded but not applied.
 
     # For type=file
     file_config: FileFieldConfig | None = None

@@ -702,7 +702,11 @@ def _build_sample_templates(id_map: dict[str, str]) -> dict[str, dict]:
         # Key by legacy key (for backward compat with test code)
         templates[tdef["legacy_key"]] = template_data
         # Key by value code (for table_view and other endpoints that pass
-        # the value code directly to the mock template client)
+        # the value code directly to the mock template client). The real
+        # client sends a bare value unchanged to GET /templates/{value},
+        # where template-store resolves it; tests of hidden-vs-missing
+        # answers address templates by canonical id, so this key does not
+        # stand in for a resolution those tests depend on.
         templates[tdef["value"]] = template_data
 
     return templates

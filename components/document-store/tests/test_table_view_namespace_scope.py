@@ -80,16 +80,36 @@ async def test_a_reader_of_both_sees_both_and_namespace_narrows(client, two_name
 async def test_naming_a_namespace_the_caller_cannot_read_is_refused(client, two_namespaces):
     """`wip:PERSON` resolves in any context, so this refusal can only come from
     the namespace. A bare `PERSON` would have failed the name lookup first and
-    answered 404 whatever the route thought about 'xns-closed'."""
-    documents = await client.get(
-        f"{API}/documents", headers=WIP_READER, params={"namespace": "xns-closed"},
-    )
-    for path in ("table/wip:PERSON", "table/wip:PERSON/csv"):
-        resp = await client.get(
-            f"{API}/{path}", headers=WIP_READER, params={"namespace": "xns-closed"},
+    answered 404 whatever the route thought about 'xns-closed'.
+
+    Read on the namespace is decided before anything is resolved in it: the
+    template is never fetched. The status alone cannot show that order, since
+    the document query refuses the same namespace with the same answer when
+    the template is fetched first."""
+    from document_store.api import table_view
+
+    template_client = table_view.get_template_store_client()
+    fetch = template_client.get_template_resolved
+    fetched: list[str] = []
+
+    async def counting_fetch(template_id, version=None):
+        fetched.append(template_id)
+        return await fetch(template_id, version)
+
+    template_client.get_template_resolved = counting_fetch
+    try:
+        documents = await client.get(
+            f"{API}/documents", headers=WIP_READER, params={"namespace": "xns-closed"},
         )
-        assert resp.status_code == documents.status_code, (path, resp.text)
-        assert two_namespaces["xns-closed"] not in resp.text
+        for path in ("table/wip:PERSON", "table/wip:PERSON/csv"):
+            resp = await client.get(
+                f"{API}/{path}", headers=WIP_READER, params={"namespace": "xns-closed"},
+            )
+            assert resp.status_code == documents.status_code, (path, resp.text)
+            assert two_namespaces["xns-closed"] not in resp.text
+            assert fetched == [], (path, fetched)
+    finally:
+        template_client.get_template_resolved = fetch
 
 
 @pytest.mark.asyncio
@@ -167,7 +187,9 @@ async def test_without_a_namespace_a_hidden_template_reads_as_an_unknown_one(cli
     """With no `namespace`, a key that reads only 'xns-closed' asked for wip's
     PERSON by id got the resolver's text derived from its key, while an id
     naming nothing got the route's literal "Template not found": the two
-    texts told a hidden template from a missing one. Both now read alike."""
+    texts told a hidden template from a missing one. Both now read alike, and
+    both are the route's own text: without `namespace` the identifier is
+    passed on unresolved, so no namespace was searched and none is named."""
     from .conftest import SAMPLE_TEMPLATES
 
     template_id = SAMPLE_TEMPLATES["PERSON"]["template_id"]
@@ -179,3 +201,4 @@ async def test_without_a_namespace_a_hidden_template_reads_as_an_unknown_one(cli
         assert hidden.json()["detail"].replace(template_id, absent) == missing.json()["detail"], (
             hidden.text, missing.text,
         )
+        assert missing.json()["detail"] == "Template not found", missing.text

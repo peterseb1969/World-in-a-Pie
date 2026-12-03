@@ -288,9 +288,11 @@ export interface TableViewResponse {
   page_size: number
   pages: number
   /** How arrays were handled on this page: 'json' when at least one document's
-   * arrays exceeded max_cross_product (some array cells hold JSON, while other
-   * documents on the page may still be expanded), 'flattened' when every array
-   * on the page became rows, 'none' when the page has no arrays. */
+   * arrays exceeded max_cross_product (its array cells hold JSON, while other
+   * documents on the page may still be expanded), 'flattened' when no document
+   * on the page exceeded it (each array item has its own row; an item that is
+   * itself an object or array is a JSON cell), 'none' when the template has no
+   * array fields or the page has no documents. */
   array_handling: 'none' | 'flattened' | 'json'
 }
 

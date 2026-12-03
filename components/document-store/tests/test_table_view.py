@@ -43,6 +43,8 @@ async def test_table_view_empty(client: AsyncClient, auth_headers: dict):
     assert data["total_rows"] == 0
     assert data["rows"] == []
     assert data["pages"] == 0
+    # A page with no documents expanded nothing and kept nothing as JSON.
+    assert data["array_handling"] == "none"
 
 
 @pytest.mark.asyncio

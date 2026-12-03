@@ -54,7 +54,16 @@ class TableColumn(BaseModel):
     label: str = Field(..., description="Human-readable label")
     type: str = Field(..., description="Field type (string, number, etc.)")
     is_array: bool = Field(default=False, description="Whether this is an array field")
-    is_flattened: bool = Field(default=False, description="Whether arrays were flattened")
+    is_flattened: bool = Field(
+        default=False,
+        description=(
+            "True on an array column when array_handling is 'flattened' (no "
+            "document on this page exceeded max_cross_product, so every "
+            "document's arrays were expanded into rows); False on every column "
+            "whenever array_handling is 'json' or 'none', even if most rows on "
+            "the page were expanded"
+        ),
+    )
 
 
 class TableViewResponse(BaseModel):
@@ -88,10 +97,12 @@ class TableViewResponse(BaseModel):
         ...,
         description=(
             "How arrays were handled on this page: 'json' (at least one "
-            "document's arrays exceeded max_cross_product, so some array cells "
+            "document's arrays exceeded max_cross_product, so its array cells "
             "hold JSON — other documents on the page may still be expanded), "
-            "'flattened' (every array on the page was expanded into rows), or "
-            "'none' (no arrays on this page)"
+            "'flattened' (no document on the page exceeded max_cross_product: "
+            "each array item has its own row, and an item that is itself an "
+            "object or array is a JSON cell), or 'none' (the template has no "
+            "array fields, or the page has no documents)"
         )
     )
 
@@ -122,9 +133,13 @@ async def _template_in(template_id: str, namespace: str | None) -> str:
 async def _template_not_found(template_id: str, namespace: str | None) -> str:
     """The 404 detail of every template miss on these routes, an unknown id
     and a template in a namespace the caller cannot read alike, so the answer
-    never confirms that a template exists. It is the resolver's text when the
-    request names a namespace or the caller's key implies one, else the
-    route's own."""
+    never confirms that a template exists. With ``namespace`` it is the
+    resolver's text for that namespace, where the identifier was resolved.
+    Without it the identifier was passed on unresolved, so the text is the
+    route's own: naming a namespace the caller's key implies would claim a
+    search the route never made."""
+    if not namespace:
+        return "Template not found"
     return await miss_detail(
         template_id, "template", namespace, "Template not found", "template_id",
     )
