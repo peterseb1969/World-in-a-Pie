@@ -14,9 +14,15 @@ used by the identity migration) until now. D could then claim P's key again.
 On a claim backfill, which claims primary keys first, P's own copy of the key
 was then removed as the losing duplicate. Fixed in one place:
 
-- **One rule for the hash.** Every rewrite of an entry's primary key hash goes
-  through `wip_auth.composite_key.entry_key_hash`, which keeps a merged-away
-  entry's hash empty. A test fails any new code that bypasses it.
+- **One rule for the hash.** A rewrite of an entry's primary key hash computes
+  it through `wip_auth.composite_key.entry_key_hash`, which keeps a merged-away
+  entry's hash empty. The writes outside the rule give an entry its first key:
+  register and reserve set the hash as the entry is built, and activation sets
+  it on a reserved entry, which no merge can have touched. A test scans the
+  services and the libraries for a literal write of the field — an assignment,
+  a copied dict, a `$set`, an `update()` keyword or a `setattr` naming it —
+  whose value is neither the empty string nor a call to the rule. A field name
+  held in a variable is invisible to it.
 - **Claims follow the merge.** The claim backfill, the claim reconcile and a
   restore's claim rebuild give no primary claim to an entry with `merged_into`,
   whatever its hash says (`claims_primary_key`). An entry whose hash a past
