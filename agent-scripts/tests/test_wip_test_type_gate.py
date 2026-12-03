@@ -1,10 +1,10 @@
 """Which wip-test.sh runs reach the mypy type gate, and with what arguments.
 
 `scripts/check-types.sh` is the gate CI runs per component. The wrapper runs it
-after a suite that collected everything, and installs the gate's pinned mypy
-first, as CI's job does: a venv holding another version would otherwise exit 2
-there and turn a green suite red. A run given a path argument is a selection
-rather than the suite, and returns before the gate — while a `-k` selection,
+when the suite passed and its call carried no path argument, and installs the
+gate's pinned mypy first, as CI's job does: a venv holding another version
+would otherwise exit 2 there and turn a green suite red. A path argument makes
+the run a selection, and it returns before the gate — while a `-k` selection,
 which carries no path, still reaches it.
 
 Exercised against a throwaway clone holding the real wrapper, one fake
@@ -49,6 +49,10 @@ def _clone(tmp_path: Path) -> Path:
 def _run(tmp_path: Path, *args: str, gate_rc: int = 0) -> subprocess.CompletedProcess:
     clone = _clone(tmp_path)
     log = tmp_path / "gate.log"
+    # WIP_TEST_XDIST=0: `registry` is run with `-n auto` by default, and the CI
+    # `test-scripts` job that collects this file installs pytest and radon, not
+    # pytest-xdist — without the plugin `-n` is a pytest usage error (exit 4),
+    # so the wrapper stops before the gate these tests watch.
     res = subprocess.run(
         ["bash", str(clone / "scripts" / "wip-test.sh"), "registry", *args],
         capture_output=True, text=True,
@@ -56,6 +60,7 @@ def _run(tmp_path: Path, *args: str, gate_rc: int = 0) -> subprocess.CompletedPr
              "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
              "WIP_TEST_SUPERSEDE": "0",
              "WIP_TEST_SKIP_CONTAINERS": "1",
+             "WIP_TEST_XDIST": "0",
              "GATE_LOG": str(log),
              "FAKE_GATE_RC": str(gate_rc)},
     )
