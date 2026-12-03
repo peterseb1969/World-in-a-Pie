@@ -294,7 +294,8 @@ export interface ValidateValueResponse {
   error?: string
   /** Why the value is not valid: term_not_found (no active term bears it),
    * not_found (no such terminology), ambiguous_terminology (the terminology
-   * value names several), invalid_request (no terminology given). */
+   * value names several), invalid_request (no namespace to resolve the
+   * identifier in). */
   error_code?: 'term_not_found' | 'not_found' | 'ambiguous_terminology' | 'invalid_request' | null
 }
 

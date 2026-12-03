@@ -919,8 +919,23 @@ def _resolution_refusal(e: HTTPException) -> tuple[str, str]:
     return str(e.detail), "not_found"
 
 
+async def _canonical_id_confirmed(raw_id: str, confirmed_ids: dict[str, bool]) -> bool:
+    """Whether the Registry answers that ``raw_id`` is some terminology's
+    canonical id.
+
+    The question costs an uncached Registry call, so ``confirmed_ids`` holds
+    the answer for the rest of one request, whatever it says. An outage is not
+    an answer: ``RegistryUnavailableError`` propagates, nothing is stored, and
+    the next request asks again.
+    """
+    if raw_id not in confirmed_ids:
+        confirmed_ids[raw_id] = await terminology_coordinates_by_id(raw_id) is not None
+    return confirmed_ids[raw_id]
+
+
 async def _bulk_item_terminology(
     raw_id: str, identity: UserIdentity, namespace: str | None, terminologies: dict[str, Any],
+    confirmed_ids: dict[str, bool],
 ) -> tuple[Any, tuple[str, str] | None]:
     """The terminology a validate item names, or (None, (error, error_code)).
 
@@ -932,13 +947,16 @@ async def _bulk_item_terminology(
     response shape: an identifier that names nothing, one naming several
     terminologies, one with no namespace to resolve in, and a terminology
     the caller cannot read (answered as one that names nothing).
-    ``terminologies`` caches lookups by canonical id.
+    ``terminologies`` caches lookups by canonical id, ``confirmed_ids`` the
+    canonical-id confirmation by submitted identifier, both for one request.
 
-    A canonical id needs no namespace, whatever its shape: an id minted by a
-    prefixed or nanoid id_config is not UUID-shaped, and resolve_or_404
-    refuses any such identifier for lack of a namespace. That refusal is
-    taken only once the Registry has answered that the identifier is no
-    terminology's canonical id (an exact entry_id match; no value search).
+    A canonical id without ':' needs no namespace: an id minted by a prefixed
+    or nanoid id_config is not UUID-shaped, and resolve_or_404 refuses any
+    such identifier for lack of a namespace. That refusal is taken only once
+    the Registry has answered that the identifier is no terminology's
+    canonical id (an exact entry_id match; no value search). An identifier
+    carrying ':' is read as the ns:VALUE form instead, and its miss is
+    answered as one that names nothing, without that confirmation.
     """
     no_namespace: HTTPException | None = None
     try:
@@ -948,7 +966,7 @@ async def _bulk_item_terminology(
     except HTTPException as e:
         if e.status_code not in (404, 409, 422):
             raise
-        if e.status_code != 422 or await terminology_coordinates_by_id(raw_id) is None:
+        if e.status_code != 422 or not await _canonical_id_confirmed(raw_id, confirmed_ids):
             return None, _resolution_refusal(e)
         terminology_id, no_namespace = raw_id, e
     if terminology_id not in terminologies:
@@ -969,7 +987,7 @@ _VALIDATE_NAMESPACE = Query(
     description=(
         "Namespace the terminology identifier resolves in. Needed for a value "
         "or synonym when the caller's key has several namespaces; an ns:VALUE "
-        "identifier names its own, a canonical id needs none."
+        "identifier names its own, a canonical id without ':' needs none."
     ),
 )
 
@@ -993,10 +1011,11 @@ async def validate_value(
     if found, with suggestions for close matches. A terminology that cannot
     be resolved is answered in the response (``error_code`` ``not_found``,
     ``ambiguous_terminology`` or ``invalid_request``), never with an HTTP
-    error status.
+    error status. An outage is not one of those answers: a Registry that does
+    not answer is refused with 503 (``registry_unavailable``).
     """
     terminology, refusal = await _bulk_item_terminology(
-        request.terminology_id, identity, namespace, {},
+        request.terminology_id, identity, namespace, {}, {},
     )
     if refusal is not None:
         error, code = refusal
@@ -1034,10 +1053,11 @@ async def validate_values_bulk(
     groups: dict[str, tuple[Any, list[tuple[int, str]]]] = {}
 
     terminologies: dict[str, Any] = {}
+    confirmed_ids: dict[str, bool] = {}
 
     for index, item in enumerate(request.items):
         terminology, refusal = await _bulk_item_terminology(
-            item.terminology_id, identity, namespace, terminologies,
+            item.terminology_id, identity, namespace, terminologies, confirmed_ids,
         )
         if refusal is not None:
             error, code = refusal

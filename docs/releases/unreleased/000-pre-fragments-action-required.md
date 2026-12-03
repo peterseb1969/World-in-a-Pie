@@ -1102,9 +1102,9 @@ and document-store now follow it too, through one shared rule in wip-auth.
 - `batch_size` / `registry_batch_size` / `relation_batch_size` are bounded
   (1–10 000, registry 1–1 000) on every door; `batch_size=0` used to be a 500.
 - `/validate` and `/validate/bulk` carry `error_code`: `term_not_found`,
-  `not_found`, `ambiguous_terminology`, and in `/validate/bulk`
-  `invalid_request` for an item naming no terminology (a single `/validate`
-  naming none is refused with HTTP 400).
+  `not_found`, `ambiguous_terminology`, and `invalid_request` for an
+  identifier with no namespace to resolve it in — answered that way on both
+  doors. A request that omits `terminology_id` is a 422 on both.
 - Reconcile counts a create found already done as `skipped` (new count, was
   an error), reports a failed update with its real `error_code`, and reports
   a term that vanished mid-run as `not_found` instead of updated/deprecated.
