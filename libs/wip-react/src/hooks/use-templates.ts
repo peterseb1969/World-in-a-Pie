@@ -22,17 +22,24 @@ export function useTemplates(
   })
 }
 
+/**
+ * Fetch one template's latest version. `namespace` scopes a value-form or
+ * synonym `id` for a key that can see several namespaces (a single-namespace
+ * key's namespace is derived by the server; a canonical id needs none).
+ */
 export function useTemplate(
   id: string,
-  options?: Omit<UseQueryOptions<Template>, 'queryKey' | 'queryFn'>,
+  options?: { namespace?: string } & Omit<UseQueryOptions<Template>, 'queryKey' | 'queryFn'>,
 ) {
   const client = useWipClient()
+  const { namespace, ...queryOptions } = options ?? {}
   return useQuery({
-    queryKey: wipKeys.templates.detail(id),
-    queryFn: () => client.templates.getTemplate(id),
+    // Under detail(id), so invalidating detail(id) covers every scope.
+    queryKey: [...wipKeys.templates.detail(id), { namespace: namespace ?? null }] as const,
+    queryFn: () => client.templates.getTemplate(id, undefined, namespace),
     staleTime: STALE_TIMES.templates,
     enabled: !!id,
-    ...options,
+    ...queryOptions,
   })
 }
 

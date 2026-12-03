@@ -5,7 +5,7 @@ import { WipProvider } from '../src/provider'
 import { useTerminologies, useTerminology } from '../src/hooks/use-terminologies'
 import { useTerms, useTerm } from '../src/hooks/use-terms'
 import { useTemplates, useTemplate, useTemplateByValue } from '../src/hooks/use-templates'
-import { useDocuments, useDocument, useTableView } from '../src/hooks/use-documents'
+import { useDocuments, useDocument, useDocumentVersions, useTableView } from '../src/hooks/use-documents'
 import { useFiles, useFile } from '../src/hooks/use-files'
 import {
   useCreateTerminology,
@@ -234,7 +234,17 @@ describe('Query hooks', () => {
       const { result } = renderHook(() => useTemplate('tpl1'), { wrapper: Wrapper })
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true))
-      expect(mockClient.templates.getTemplate).toHaveBeenCalledWith('tpl1')
+      expect(mockClient.templates.getTemplate).toHaveBeenCalledWith('tpl1', undefined, undefined)
+    })
+
+    it('passes namespace to the lookup and keeps namespaces in separate cache entries', async () => {
+      const { Wrapper } = createWrapper(mockClient)
+      const a = renderHook(() => useTemplate('PATIENT', { namespace: 'ns-a' }), { wrapper: Wrapper })
+      const b = renderHook(() => useTemplate('PATIENT', { namespace: 'ns-b' }), { wrapper: Wrapper })
+
+      await waitFor(() => expect(a.result.current.isSuccess && b.result.current.isSuccess).toBe(true))
+      expect(mockClient.templates.getTemplate).toHaveBeenCalledWith('PATIENT', undefined, 'ns-a')
+      expect(mockClient.templates.getTemplate).toHaveBeenCalledWith('PATIENT', undefined, 'ns-b')
     })
 
     it('is disabled when id is empty string', () => {
@@ -254,6 +264,18 @@ describe('Query hooks', () => {
 
       expect(result.current.fetchStatus).toBe('idle')
       expect(mockClient.templates.getTemplate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('useDocumentVersions', () => {
+    it('passes namespace to the lookup and keeps namespaces in separate cache entries', async () => {
+      const { Wrapper } = createWrapper(mockClient)
+      const a = renderHook(() => useDocumentVersions('DOC-1', { namespace: 'ns-a' }), { wrapper: Wrapper })
+      const b = renderHook(() => useDocumentVersions('DOC-1'), { wrapper: Wrapper })
+
+      await waitFor(() => expect(a.result.current.isSuccess && b.result.current.isSuccess).toBe(true))
+      expect(mockClient.documents.getVersions).toHaveBeenCalledWith('DOC-1', 'ns-a')
+      expect(mockClient.documents.getVersions).toHaveBeenCalledWith('DOC-1', undefined)
     })
   })
 

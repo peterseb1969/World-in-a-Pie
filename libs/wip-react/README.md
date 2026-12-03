@@ -267,7 +267,7 @@ const { data: same } = useTerm('United States', { terminology: 'COUNTRY' })
 | Hook | Returns | Stale Time | Enabled |
 |------|---------|-----------|---------|
 | `useTemplates(params?)` | `TemplateListResponse` | 5min | always |
-| `useTemplate(id)` | `Template` | 5min | when `id` is truthy |
+| `useTemplate(id, { namespace? })` | `Template` | 5min | when `id` is truthy |
 | `useTemplateByValue(value, { namespace? })` | `Template` | 5min | when `value` is truthy |
 
 ```tsx
@@ -290,7 +290,7 @@ const { data: template } = useTemplateByValue('PATIENT_RECORD', { namespace: 'cl
 | `useDocuments(params?)` | `DocumentListResponse` | 30s | always |
 | `useDocument(id, { version?, namespace? })` | `Document` | 30s | when `id` is truthy |
 | `useQueryDocuments(query, { namespace? })` | `DocumentListResponse` | 30s | unless `query.template_id` is present and empty |
-| `useDocumentVersions(id)` | `DocumentVersionResponse` | 30s | when `id` is truthy |
+| `useDocumentVersions(id, { namespace? })` | `DocumentVersionResponse` | 30s | when `id` is truthy |
 | `useTableView(templateId, params?)` | `TableViewResponse` | 30s | when `templateId` is truthy |
 | `useDocumentRelationships(id, params?)` | `DocumentListResponse` | 30s | when `id` is truthy |
 | `useTraverseDocuments(id, params?)` | `DocumentTraverseResponse` | 30s | when `id` is truthy |

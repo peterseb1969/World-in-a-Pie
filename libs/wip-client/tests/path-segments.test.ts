@@ -27,7 +27,7 @@ describe('path segments are encoded', () => {
     return new URL(String(fetchMock.mock.calls[0][0]))
   }
 
-  it.each(['FOO#2', 'A?B', 'MY/APP', 'with space', '100%'])('a template value %s reaches the service whole', async (value) => {
+  it.each(['FOO#2', 'A?B', 'MY/APP', 'with space', '100%'])('a template value %s is sent as one encoded path segment', async (value) => {
     await client.templates.getTemplateByValue(value, { namespace: 'ns' })
     const u = url()
     expect(u.pathname).toBe(`/api/template-store/templates/by-value/${encodeURIComponent(value)}`)
@@ -59,26 +59,50 @@ describe('path segments are encoded', () => {
 })
 
 // Every value a service method puts into a request path goes through seg().
-// A hand sweep missed two sites once; this reads the sources instead.
+// A hand sweep missed two sites once; this reads the sources instead. What it
+// covers: template literals that start with '/' (or the base path and '/'),
+// one or several lines long, in the files directly under src/services/. A path
+// built some other way (a variable, string concatenation) is not seen, nor is
+// one after a string holding '//' or '/*', which the scan reads as a comment.
+const ALLOWED_IN_PATH = /^((seg|encodeURIComponent)\(.*\)|this\.basePath|path|suffix|qs|query)$/
+
+function unencodedPathValues(name: string, source: string): string[] {
+  // Comments are blanked (their line breaks kept), so a backtick in a doc
+  // comment cannot pair with one in code and hide a literal.
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    .replace(/\/\/[^\n]*/g, (c) => ' '.repeat(c.length))
+  const offenders: string[] = []
+  for (const match of code.matchAll(/`[^`]*`/g)) {
+    const body = match[0].slice(1, -1)
+    if (!/^(\$\{this\.basePath\})?\//.test(body)) continue // not a request path
+    const line = code.slice(0, match.index).split('\n').length
+    for (const m of body.matchAll(/\$\{([^}]*)\}/g)) {
+      if (!ALLOWED_IN_PATH.test(m[1].trim())) offenders.push(`${name}:${line} ${match[0]}`)
+    }
+  }
+  return offenders
+}
+
 describe('no request path interpolates a value unencoded', () => {
   it('every ${...} in a path is seg(), the base path or a prebuilt query suffix', async () => {
     const { readdirSync, readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const dir = join(__dirname, '../src/services')
-    const allowed = /^((seg|encodeURIComponent)\(.*\)|this\.basePath|path|suffix|qs|query)$/
-    const offenders: string[] = []
-    for (const name of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
-      readFileSync(join(dir, name), 'utf8').split('\n').forEach((line, i) => {
-        for (const literal of line.match(/`[^`]*`/g) ?? []) {
-          const body = literal.slice(1, -1)
-          if (!/^(\$\{this\.basePath\})?\//.test(body)) continue // not a request path
-          for (const m of body.matchAll(/\$\{([^}]*)\}/g)) {
-            if (!allowed.test(m[1].trim())) offenders.push(`${name}:${i + 1} ${literal}`)
-          }
-        }
-      })
-    }
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((name) => unencodedPathValues(name, readFileSync(join(dir, name), 'utf8')))
     expect(offenders).toEqual([])
+  })
+
+  it('the scan sees a path literal that spans lines, past a doc comment with a backtick', () => {
+    const source = [
+      '/** the `id` names it */',
+      'const ok = `/things/${seg(id)}`',
+      'const bad = `/things/${seg(a)}/',
+      '  ${b}`',
+    ].join('\n')
+    expect(unencodedPathValues('x.ts', source)).toEqual(['x.ts:3 `/things/${seg(a)}/\n  ${b}`'])
   })
 })
 

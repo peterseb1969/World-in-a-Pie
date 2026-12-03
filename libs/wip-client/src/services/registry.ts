@@ -53,12 +53,24 @@ import type {
 } from '../types/registry.js'
 
 /**
+ * The one item of a single-item Registry answer. An empty body (some proxies
+ * answer 200 with none) or a body without results carries no outcome: that
+ * is thrown, rather than failing on a property of undefined.
+ */
+function onlyResult<T>(resp: { results?: T[] } | undefined): T {
+  const result = Array.isArray(resp?.results) ? resp.results[0] : undefined
+  if (result === undefined) throw new WipBulkItemError('The Registry returned no result', 0, 'missing')
+  return result
+}
+
+/**
  * The Registry's single-item mutations answer 200 with a per-item status that
  * may be a refusal (`error`, `forbidden`, `not_found`, `target_not_found`, ...),
- * not only `error`. Anything outside the call's success statuses is thrown.
+ * not only `error`. Anything outside the call's success statuses is thrown,
+ * as is an answer without a result.
  */
-function expectStatus<T extends RegistryItemResult>(result: T | undefined, ok: string[]): T {
-  if (!result) throw new WipBulkItemError('The Registry returned no result', 0, 'missing')
+function expectStatus<T extends RegistryItemResult>(resp: { results?: T[] } | undefined, ok: string[]): T {
+  const result = onlyResult(resp)
   if (!ok.includes(result.status)) {
     throw new WipBulkItemError(
       result.error || `Registry refused the change: ${result.status}`,
@@ -189,7 +201,7 @@ export class RegistryService extends BaseService {
       '/entries/lookup/by-id',
       [{ entry_id: entryId }],
     )
-    return resp.results[0]
+    return onlyResult(resp)
   }
 
   /**
@@ -227,10 +239,10 @@ export class RegistryService extends BaseService {
         ...(options?.limit !== undefined ? { limit: options.limit } : {}),
       }],
     )
-    const first = resp.results[0]
+    const first = onlyResult(resp)
     // The Registry answers a failed search (an unknown entity type, an
     // internal error) as a per-item error inside a 200 — never as no hits.
-    if (first?.status === 'error') {
+    if (first.status === 'error') {
       throw new WipBulkItemError(
         first.error || 'Search failed',
         0,
@@ -238,7 +250,7 @@ export class RegistryService extends BaseService {
         first.error_code ?? undefined,
       )
     }
-    return { hits: first?.results ?? [], total: first?.total_matches ?? 0 }
+    return { hits: first.results ?? [], total: first.total_matches ?? 0 }
   }
 
   async unifiedSearch(params: RegistrySearchParams): Promise<RegistrySearchResponse> {
@@ -254,13 +266,13 @@ export class RegistryService extends BaseService {
   /** Resolves on `added` or `already_exists` (the entry holds it already); throws otherwise. */
   async addSynonym(request: AddSynonymRequest): Promise<SynonymResult> {
     const resp = await this.post<{ results: SynonymResult[] }>('/synonyms/add', [request])
-    return expectStatus(resp.results[0], ['added', 'already_exists'])
+    return expectStatus(resp, ['added', 'already_exists'])
   }
 
   /** Resolves on `removed`; throws otherwise (`not_found`, `forbidden`, `error`). */
   async removeSynonym(request: RemoveSynonymRequest): Promise<SynonymResult> {
     const resp = await this.post<{ results: SynonymResult[] }>('/synonyms/remove', [request])
-    return expectStatus(resp.results[0], ['removed'])
+    return expectStatus(resp, ['removed'])
   }
 
   /**
@@ -271,7 +283,7 @@ export class RegistryService extends BaseService {
    */
   async mergeEntries(request: MergeRequest): Promise<MergeResult> {
     const resp = await this.post<{ results: MergeResult[] }>('/synonyms/merge', [request])
-    return expectStatus(resp.results[0], ['merged'])
+    return expectStatus(resp, ['merged'])
   }
 
   /**
@@ -285,7 +297,7 @@ export class RegistryService extends BaseService {
       '/entries',
       [{ entry_id: entryId, updated_by: updatedBy }],
     )
-    return expectStatus(resp.results[0], ['deactivated', 'deleted'])
+    return expectStatus(resp, ['deactivated', 'deleted'])
   }
 
   // ---- Grants ----

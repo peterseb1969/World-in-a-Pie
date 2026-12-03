@@ -342,6 +342,18 @@ describe('Service classes via createWipClient', () => {
       expect(url).toContain('version=3')
     })
 
+    it.each(['getChildren', 'getDescendants'] as const)('%s sends namespace to scope a value-form id', async (method) => {
+      const page = { items: [], total: 0, page: 1, page_size: 50, pages: 0 }
+      mockJsonResponse(page)
+      await client.templates[method]('PATIENT', 'clinic')
+      mockJsonResponse(page)
+      await client.templates[method]('0190c000-0000-7000-0000-000000000001')
+
+      expect(fetchMock.mock.calls[0][0]).toContain('/PATIENT/')
+      expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('namespace')).toBe('clinic')
+      expect(fetchMock.mock.calls[1][0]).not.toContain('namespace=')
+    })
+
     it('getTemplateByValue fetches by value', async () => {
       mockJsonResponse({ template_id: '0190c000-0000-7000-0000-000000000001', value: 'PATIENT' })
 
@@ -1597,6 +1609,26 @@ describe('Service classes via createWipClient', () => {
   })
 
   describe('RegistryService', () => {
+    it.each([
+      ['an empty body', ''],
+      ['a body without results', '{}'],
+    ])('a single-item call answered with %s throws "no result"', async (_label, body) => {
+      const calls = [
+        () => client.registry.addSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } } as never),
+        () => client.registry.removeSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } } as never),
+        () => client.registry.mergeEntries({ preferred_id: 'A', deprecated_id: 'B' } as never),
+        () => client.registry.deactivateEntry('E1'),
+        () => client.registry.lookupEntry('E1'),
+        () => client.registry.searchEntries('term'),
+      ]
+      for (const call of calls) {
+        fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }))
+        const err = await call().catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(WipBulkItemError)
+        expect((err as WipBulkItemError).itemStatus).toBe('missing')
+      }
+    })
+
     it('revokeAPIKey sends DELETE and returns the revoked grants', async () => {
       mockJsonResponse({ status: 'deleted', name: 'app-key', revoked_grants: ['aa', 'bb'] })
 

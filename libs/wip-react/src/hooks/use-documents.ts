@@ -99,17 +99,24 @@ export function useTableView(
   })
 }
 
+/**
+ * Fetch every version of one document. `namespace` scopes a value-form
+ * identifier for a key that can see several namespaces (a single-namespace
+ * key's namespace is derived by the server; a UUID needs none).
+ */
 export function useDocumentVersions(
   id: string,
-  options?: Omit<UseQueryOptions<DocumentVersionResponse>, 'queryKey' | 'queryFn'>,
+  options?: { namespace?: string } & Omit<UseQueryOptions<DocumentVersionResponse>, 'queryKey' | 'queryFn'>,
 ) {
   const client = useWipClient()
+  const { namespace, ...queryOptions } = options ?? {}
   return useQuery({
-    queryKey: wipKeys.documents.versions(id),
-    queryFn: () => client.documents.getVersions(id),
+    // Under versions(id), so invalidating versions(id) covers every scope.
+    queryKey: [...wipKeys.documents.versions(id), { namespace: namespace ?? null }] as const,
+    queryFn: () => client.documents.getVersions(id, namespace),
     staleTime: STALE_TIMES.documents,
     enabled: !!id,
-    ...options,
+    ...queryOptions,
   })
 }
 

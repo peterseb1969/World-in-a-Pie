@@ -10,7 +10,8 @@ packages: [wip-client, wip-react]
   were the two methods that still put their identifier into the request path
   unencoded. A terminology value with `#` or `?` could fetch another
   terminology's export. Both now encode it, like every other method. A test
-  scans the service sources so a new method cannot interpolate a path value
+  scans the service sources for path template literals (those starting with
+  `/`, in the files directly under `src/services/`) that interpolate a value
   unencoded.
 - **`@wip/react`:** the hooks that retire, reactivate or remove an entity now
   refresh the Registry listings and searches on screen (`registry.all`,

@@ -138,12 +138,14 @@ export class TemplateStoreService extends BaseService {
 
   // ---- Inheritance ----
 
-  async getChildren(id: string): Promise<TemplateListResponse> {
-    return this.get(`/templates/${seg(id)}/children`)
+  /** `namespace` scopes a value-form or synonym `id`; a canonical id needs none. */
+  async getChildren(id: string, namespace?: string): Promise<TemplateListResponse> {
+    return this.get(`/templates/${seg(id)}/children`, { namespace })
   }
 
-  async getDescendants(id: string): Promise<TemplateListResponse> {
-    return this.get(`/templates/${seg(id)}/descendants`)
+  /** `namespace` scopes a value-form or synonym `id`; a canonical id needs none. */
+  async getDescendants(id: string, namespace?: string): Promise<TemplateListResponse> {
+    return this.get(`/templates/${seg(id)}/descendants`, { namespace })
   }
 
   // ---- Draft Mode ----
