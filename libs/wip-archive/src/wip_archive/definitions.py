@@ -85,12 +85,20 @@ def row_version(row: dict[str, Any], *, name: str | None = None, key: str = "ver
     the row's document or template id) and the slot, since no reader can tell
     which version it is."""
     raw = row.get(key, 1)
+    # bool is an int subclass in Python, so int(True) is 1: a slot holding
+    # true would count as version 1 while naming no version at all.
+    if isinstance(raw, bool):
+        raise _not_a_number(row, key, raw, name)
     try:
         return int(raw or 1)
     except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
-        raise RowVersionError(
-            f"{name or _row_name(row)} has {key} {raw!r}, which is not a number"
-        ) from None
+        raise _not_a_number(row, key, raw, name) from None
+
+
+def _not_a_number(row: dict[str, Any], key: str, raw: Any, name: str | None) -> RowVersionError:
+    return RowVersionError(
+        f"{name or _row_name(row)} has {key} {raw!r}, which is not a number"
+    )
 
 
 def _row_name(row: dict[str, Any]) -> str:

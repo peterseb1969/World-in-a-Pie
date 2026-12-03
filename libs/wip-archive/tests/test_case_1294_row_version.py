@@ -52,6 +52,29 @@ def test_loading_an_archive_with_a_non_numeric_pinned_template_version_is_refuse
         ArchiveModel.load(reader)
 
 
+@pytest.mark.parametrize("value", [True, False])
+def test_a_bool_version_is_refused_rather_than_counted_as_one(value):
+    """int(True) is 1, so a slot holding true used to read as version 1, and a
+    document was counted as pinned to template version 1 though its pin named
+    no version. A bool is not a number, as document-store's number validation
+    and backup_engine's slot checks already treat it."""
+    with pytest.raises(RowVersionError, match=f"document D1 has version {value!r}"):
+        row_version({"document_id": "D1", "version": value})
+    with pytest.raises(RowVersionError, match=f"document D1 has template_version {value!r}"):
+        row_version({"document_id": "D1", "template_version": value},
+                    key="template_version")
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_loading_an_archive_with_a_bool_pinned_template_version_is_refused(tmp_path, value):
+    path = _write(tmp_path / "in.zip",
+                  [{**_doc(A, 1, status="active"), "template_version": value}])
+    with ArchiveReader(path) as reader, pytest.raises(
+        RowVersionError, match=f"document {A} has template_version {value!r}"
+    ):
+        ArchiveModel.load(reader)
+
+
 def test_the_definition_index_counts_a_template_version_the_same_way():
     index = DefinitionIndex()
     index.add_template({"template_id": "T1", "version": "2"})
