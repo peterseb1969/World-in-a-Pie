@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -152,7 +152,9 @@ class Incompatibility:
 
 @dataclass
 class TargetWins:
-    """A cosmetic difference resolved in the target's favour.
+    """A difference resolved in the target's favour: a cosmetic one, or, on
+    an aligned template version, any difference the pair's schema check
+    allowed.
 
     Never fatal, always reported: silently rewriting (or silently discarding)
     a label or an alias list is the kind of change an operator finds out about
@@ -460,7 +462,13 @@ def _judge_aligned_pair(
 ) -> bool:
     """One archive template version mapped onto a target version: False when
     the pair is refused (a draft on either side, see _status_split), else
-    True, with the target's kept cosmetic fields and status reported."""
+    True, with every field in which the target's copy is kept reported:
+    cosmetic or not, and the status. Nothing here refuses: the schema check
+    that mapped the pair (_checked_alignment) already found it compatible,
+    so a field such as an optional one only the target has is the target's
+    to keep, and the operator learns of it. ``row`` is compared as alignment
+    compares it, remapped with its version references in the target's
+    numbering; ``version`` is skipped, since the mapping is the pair's name."""
     archive_filled = with_defaults("templates", row)
     target_filled = with_defaults("templates", target)
     kept_status, draft_gap = _status_split(
@@ -469,11 +477,12 @@ def _judge_aligned_pair(
     if draft_gap:
         plan.incompatibilities.append(_differing_content("templates", name, draft_gap, row, target))
         return False
-    cosmetic, _ = compare_definitions(
-        archive_filled, target_filled, skip=_DEFINITION_LIFECYCLE_FIELDS,
+    cosmetic, substantive = compare_definitions(
+        archive_filled, target_filled, skip=_DEFINITION_LIFECYCLE_FIELDS | {"version"},
     )
-    if cosmetic or kept_status:
-        plan.target_wins.append(_target_wins("templates", name, cosmetic + kept_status, row, target))
+    kept = cosmetic + substantive + kept_status
+    if kept:
+        plan.target_wins.append(_target_wins("templates", name, kept, row, target))
     return True
 
 
@@ -1320,8 +1329,12 @@ class DefinitionsPlanner:
             return
         scope = self._alignment_scope(aligned, plan, pinned)
         self._map_aligned_versions(aligned, plan, scope)
+        remapper = self._remapper(plan)
         for archive_id, (rows, targets) in aligned.items():
-            self._count_aligned(plan, plan.alignment[archive_id], rows, targets)
+            self._count_aligned(
+                plan, plan.alignment[archive_id], rows, targets,
+                lambda row: self._with_aligned_version_refs(remapper.remap_template(row), plan),
+            )
 
     def _alignment_scope(
         self,
@@ -1476,10 +1489,13 @@ class DefinitionsPlanner:
         alignment: TemplateAlignment,
         rows: list[dict[str, Any]],
         targets: list[dict[str, Any]],
+        comparable: Callable[[dict[str, Any]], dict[str, Any]],
     ) -> None:
         """Count the template's versions that map onto a target version, and
-        report where the target version's label, description or other
-        cosmetic field differs from the archive's (the target's is kept).
+        report each field in which the target version differs from the
+        archive's (the target's is kept). ``comparable`` turns an archive row
+        into the form alignment compares: its references remapped onto the
+        target, its version references in the target's numbering.
 
         Only versions alignment decides are judged; history is not. A pair's
         status follows the rule every other template pair follows
@@ -1494,7 +1510,7 @@ class DefinitionsPlanner:
         for row in rows:
             version = alignment.versions.get(int(row.get("version") or 1))
             if version is not None and _judge_aligned_version(
-                plan, alignment.value, version, row, by_version,
+                plan, alignment.value, version, comparable(row), by_version,
             ):
                 plan.aligned += 1
 

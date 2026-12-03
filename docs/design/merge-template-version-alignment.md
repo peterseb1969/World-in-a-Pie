@@ -239,7 +239,13 @@ which only that matching turns into the id the target holds. So:
    scope.
 5. **Status is judged on those versions only.** A target draft is never a
    candidate; an archived draft among them refuses the merge; active against
-   inactive maps, and the target's status is kept and reported.
+   inactive maps, and the target's status is kept and reported. So is every
+   other field in which a mapped pair differs (a label, an optional field
+   only the target has): the schema check that mapped the pair allowed it,
+   so it never refuses, and the target's copy is kept and reported (a
+   "target's … kept" line on the job's log, counted in `target_wins`). References are compared remapped, with version numbers
+   in the target's numbering, and the version number itself is the
+   mapping, not a difference.
 6. **The search places as many versions as it can.** Each version may stay
    unplaced as its last option; a version that fits nowhere is reported
    `unplaced` and does not stop the search for the others. The search stops

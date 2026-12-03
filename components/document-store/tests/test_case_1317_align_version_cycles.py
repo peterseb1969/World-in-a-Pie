@@ -283,3 +283,53 @@ async def test_an_aligned_retired_version_keeps_the_targets_status_and_says_so(d
     assert plan.compatible, plan.incompatibilities
     assert plan.aligned == 1
     assert any("status" in str(w) for w in plan.target_wins), plan.target_wins
+
+
+# A mapped pair reports every field the target's copy keeps, not only the
+# cosmetic ones, and compares the archive row as alignment does, so the
+# mapping itself is no finding (CASE-1531, review of a1a73e4a R2).
+
+
+@pytest.mark.asyncio
+async def test_a_field_only_the_target_has_is_reported_and_the_pair_stays_mapped(db):
+    plan = await _plan(
+        db,
+        target=[_tpl("T-d", "DOC", 4, NOTE)],
+        archive=[_tpl("A-d", "DOC", 1)],
+    )
+
+    assert plan.compatible, plan.incompatibilities
+    assert _mapped(plan, "A-d") == {1: 4}
+    assert plan.aligned == 1
+    (kept,) = plan.target_wins
+    assert kept.name == "DOC v1 (as v4)"
+    assert kept.fields == ["fields"]
+
+
+@pytest.mark.asyncio
+async def test_references_across_ids_and_numbering_are_no_finding(db):
+    plan = await _plan(
+        db,
+        target=[_tpl("T-a", "ALPHA", 3, _ref("beta", "T-b", 5)),
+                _tpl("T-b", "BETA", 5, _ref("alpha", "T-a", 3))],
+        archive=[_tpl("A-a", "ALPHA", 1, _ref("beta", "A-b", 1)),
+                 _tpl("A-b", "BETA", 1, _ref("alpha", "A-a", 1))],
+    )
+
+    assert _mapped(plan, "A-a") == {1: 3}
+    assert plan.target_wins == []
+
+
+@pytest.mark.asyncio
+async def test_an_aligned_parent_across_ids_and_numbering_is_no_finding(db):
+    plan = await _plan(
+        db,
+        target=[_tpl("T-p", "BASE", 4, NOTE),
+                _tpl("T-c", "CHILD", 2, extends="T-p", extends_version=4)],
+        archive=[_tpl("A-p", "BASE", 1, NOTE),
+                 _tpl("A-c", "CHILD", 1, extends="A-p", extends_version=1)],
+    )
+
+    assert plan.compatible, plan.incompatibilities
+    assert _mapped(plan, "A-c") == {1: 2}
+    assert plan.target_wins == []
