@@ -11,6 +11,7 @@ helper collects errors for a single report pass.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 
 from wip_deploy.spec.activation import is_component_active
@@ -489,15 +490,16 @@ def _re_add_flags(deployment: Deployment, ref: AppRef) -> list[str]:
     """The `add-app` options that restore this install's reference for `ref`.
 
     A dev app needs its source back or it has nothing to build, so a bound
-    checkout is named as `--app-source` and a registry opt-in as
-    `--app-from-registry`. A `--tag` rides along only where it can take
-    effect: against a dev checkout it names an image the renderer never
-    builds (`add-app` refuses that pairing outright)."""
+    checkout is named as `--app-source` — quoted, since the path is whatever
+    the operator pointed at — and a registry opt-in as `--app-from-registry`.
+    A `--tag` rides along only where it can take effect: against a dev
+    checkout it names an image the renderer never builds (`add-app` refuses
+    that pairing outright)."""
     dev = deployment.spec.platform.dev
     checkout = dev.app_sources.get(ref.name) if dev is not None else None
     flags: list[str] = []
     if checkout is not None:
-        flags.append(f"--app-source {checkout}")
+        flags.append(f"--app-source {shlex.quote(str(checkout))}")
     elif dev is not None and ref.name in dev.apps_from_registry:
         flags.append("--app-from-registry")
     tag = deployment.spec.images.tag_overrides.get(ref.name)

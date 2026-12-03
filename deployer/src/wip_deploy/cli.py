@@ -10,6 +10,7 @@ import contextlib
 import functools
 import json
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -7364,7 +7365,7 @@ def _validate_or_exit(
         typer.echo(
             f"  this install lives at {install_dir}, not where its name points: "
             f"where a command above says `--name {name}`, pass "
-            f"`--install-dir {install_dir}`.",
+            f"`--install-dir {shlex.quote(str(install_dir))}`.",
             err=True,
         )
     raise typer.Exit(1)
