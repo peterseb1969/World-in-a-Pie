@@ -157,6 +157,14 @@ Check it before you commit. This covers docstrings, comments, release fragments,
 - **Fewer claims, each one checkable.** A fragment says what changed, who notices, and the **Action**. A docstring says what the function does and what it refuses. Leave out "now fully", "at every site", "guarantees", and history.
 - **Before each commit, re-read every text line you added or changed against the diff.**
 
+### 4.8 Rule cards: re-stamp only what changed, in the same commit
+
+A card's (`docs/cards/*.md`) `card-sources` line records a source's hash and the commit the card was reviewed at.
+
+- **Touch a line only when its hash changed.** The card-drift test in the mcp-server suite fails and names it.
+- **Never move only the `reviewed:` commit.** The test ignores it while the hash matches.
+- **Re-stamp in the same commit as the source edit.** If your change edits a card's source, check the card and re-stamp it in that commit, not in a separate one.
+
 ---
 
 ## 5. Key Conventions
