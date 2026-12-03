@@ -170,9 +170,10 @@ async def test_a_malformed_legacy_row_does_not_stop_the_backup(session_mongo_cli
     assert {("B1", 1), ("B2", 1), ("B3", 1)} <= carried
 
 
-async def _warnings(mongo, ns: str, path) -> list[str]:
+async def _warnings(mongo, ns: str | list[str], path) -> list[str]:
     events: list = []
-    await DirectBackupEngine(mongo, None, events.append).run_backup([ns], path)
+    namespaces = [ns] if isinstance(ns, str) else ns
+    await DirectBackupEngine(mongo, None, events.append).run_backup(namespaces, path)
     return [e.message for e in events if e.phase == "warning"]
 
 
@@ -180,9 +181,9 @@ async def _warnings(mongo, ns: str, path) -> list[str]:
 async def test_an_unreadable_row_beside_a_left_out_version_is_a_warning(
     session_mongo_client, tmp_path,
 ):
-    """f78f9fca R6 (CASE-1347): an unreadable ref slot pins nothing the scan
+    """CASE-1347 (187d088b): an unreadable ref slot pins nothing the scan
     can follow, so a version it depends on may be left out. When the
-    namespace leaves something out, the backup says which carried rows it
+    backup leaves something out, it says which carried rows it
     could not read."""
     ns = f"itv-warn-{uuid.uuid4().hex[:8]}"
     db_t, coll_t = COLLECTION_MAP["templates"]
@@ -203,6 +204,34 @@ async def test_an_unreadable_row_beside_a_left_out_version_is_a_warning(
     assert warning.startswith(f"[{ns}] 4 carried template version(s)"), warning
     assert "(B1 v1, B2 v1, B3 v1, B4 v1)" in warning
     assert "include_inactive_templates" in warning
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_row_is_a_warning_when_another_namespace_leaves_one_out(
+    session_mongo_client, tmp_path,
+):
+    """CASE-1466: the scan follows pins across namespaces, so a row whose slot
+    it cannot read may depend on a version left out in another namespace. Its
+    own namespace carrying every version it holds does not close that gap."""
+    ns_a = f"itv-warnA-{uuid.uuid4().hex[:8]}"
+    ns_b = f"itv-warnB-{uuid.uuid4().hex[:8]}"
+    db_t, coll_t = COLLECTION_MAP["templates"]
+    await session_mongo_client[db_t][coll_t].insert_many([
+        # ns_a holds no inactive version: on its own nothing there can be missing.
+        {**_template(ns_a, "A1", 1, "active"), "fields": [{"name": "x", "template_ref": 7}]},
+        # ns_b leaves B1 v1 out; the template keeps its active v2.
+        _template(ns_b, "B1", 1, "inactive"),
+        _template(ns_b, "B1", 2, "active"),
+    ])
+    try:
+        warnings = await _warnings(session_mongo_client, [ns_a, ns_b], tmp_path / "x.zip")
+    finally:
+        await session_mongo_client[db_t][coll_t].delete_many(
+            {"namespace": {"$in": [ns_a, ns_b]}}
+        )
+    [warning] = warnings
+    assert warning.startswith(f"[{ns_a}] 1 carried template version(s)"), warning
+    assert "(A1 v1)" in warning
 
 
 @pytest.mark.asyncio

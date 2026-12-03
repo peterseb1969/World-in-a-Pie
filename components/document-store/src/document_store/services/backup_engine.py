@@ -834,8 +834,11 @@ def _left_out_and_unreadable(
     rows: list[dict[str, Any]], needed: set[_TemplateKey],
 ) -> tuple[dict[str, list[tuple[str, int]]], dict[str, list[tuple[str, int]]]]:
     """Per namespace, the template versions not ``needed``, and the needed
-    ones with a slot the requirement scan cannot read, kept only for a
-    namespace that leaves something out (elsewhere nothing can be missing)."""
+    ones with a slot the requirement scan cannot read. Those are kept whenever
+    the backup leaves anything out, here or in another namespace: a row's
+    ``extends`` and nested pins are followed across namespaces, so a row in a
+    namespace that carries everything can still depend on a version left out
+    somewhere else."""
     left_out: dict[str, list[tuple[str, int]]] = {}
     for r in rows:
         if (r["template_id"], r["version"]) not in needed:
@@ -843,7 +846,7 @@ def _left_out_and_unreadable(
     unreadable: dict[str, list[tuple[str, int]]] = {}
     for r in rows:
         key = (r["template_id"], r["version"])
-        if key in needed and r["namespace"] in left_out and _has_unreadable_slots(r):
+        if key in needed and left_out and _has_unreadable_slots(r):
             unreadable.setdefault(r["namespace"], []).append(key)
     return left_out, unreadable
 
@@ -1075,9 +1078,9 @@ class DirectBackupEngine:
         """The inactive template versions this backup leaves out, per
         namespace (see ``_template_versions_to_leave_out``), announced in a
         progress event when there are any and recorded on the job result by
-        ``run_backup``. A carried version whose ref slots cannot be read, in a
-        namespace that leaves something out, is a warning: what it pins may
-        be among what is left out."""
+        ``run_backup``. A carried version whose ref slots cannot be read is a
+        warning whenever the backup leaves versions out, in this namespace or
+        another: what it pins may be among what is left out."""
         left_out, unreadable = await self._template_versions_to_leave_out(
             namespaces, skip_documents,
         )
@@ -1284,8 +1287,7 @@ class DirectBackupEngine:
     ) -> tuple[dict[str, list[tuple[str, int]]], dict[str, list[tuple[str, int]]]]:
         """Per namespace, the inactive template versions nothing in the
         archive needs, and the carried versions whose ref slots cannot be
-        read (see ``_has_unreadable_slots``) in a namespace that leaves
-        something out.
+        read (see ``_has_unreadable_slots``) when the backup leaves any out.
 
         A version is carried when it is not inactive (drafts are carried), when
         an exported document row is pinned to it (any status — an inactive
