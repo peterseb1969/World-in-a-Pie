@@ -30,6 +30,7 @@ import pytest
 from httpx import AsyncClient
 
 from template_store.api import templates as templates_api
+from template_store.main import app
 from template_store.services.dependency_service import DependencyService
 from wip_auth import permissions
 
@@ -304,3 +305,10 @@ async def test_the_namespace_checks_run_at_once_and_filter_the_same_way(
     children = await client.get(f"{API}/{fam['parent']}/children", headers=READER)
     assert _values(children) == {"FAM_SEEN"}
     assert peak == 2, "the two namespaces were asked one after the other"
+
+
+def test_the_served_contract_explains_the_named_children_against_the_count():
+    props = app.openapi()["components"]["schemas"]["TemplateDependencies"]["properties"]
+    assert "10" in props["child_templates"]["description"]
+    assert "child_templates" in props["child_template_count"]["description"]
+    assert "counts_scope" in props["child_template_count"]["description"]

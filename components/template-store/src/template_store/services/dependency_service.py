@@ -27,8 +27,24 @@ class TemplateDependencies(BaseModel):
     template_value: str
 
     # Templates that extend this one
-    child_template_count: int = 0
-    child_templates: list[dict] = Field(default_factory=list)
+    child_template_count: int = Field(
+        default=0,
+        description=(
+            "Active templates that extend this one, counted over the namespaces "
+            "counts_scope names: every namespace under 'all', only the namespaces "
+            "the caller can read under 'readable'. It can be larger than "
+            "len(child_templates): only 10 children are ever named, and under 'all' "
+            "a child in a namespace the caller cannot read is counted but not named."
+        ),
+    )
+    child_templates: list[dict] = Field(
+        default_factory=list,
+        description=(
+            "At most 10 of the templates counted in child_template_count, each "
+            "with template_id, value and label. Only children in namespaces the "
+            "caller can read are named, whatever counts_scope says."
+        ),
+    )
 
     # Documents that use this template
     document_count: int = 0

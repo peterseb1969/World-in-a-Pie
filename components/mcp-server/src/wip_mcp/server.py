@@ -3369,8 +3369,9 @@ async def get_template_dependencies(template_id: str, namespace: str | None = No
     The counts cover every namespace only for a caller who may deactivate the
     template (write on its namespace); anyone else sees dependents in the
     namespaces they can read. counts_scope says which ('all' or 'readable').
-    child_templates names only templates you can read, so with 'all' the count
-    can exceed the names.
+    child_templates names at most 10 children, and only ones in namespaces you
+    can read, so child_template_count can exceed the names either way: past 10,
+    and under 'all' through children in namespaces you cannot read.
 
     Args:
         template_id: Template ID, value code (e.g., 'PERSON'), or synonym.
