@@ -6,7 +6,8 @@ by-value search def-store ran against its own collection, across every
 readable namespace, is gone with the ``terminology_value`` field, so a
 synonym resolves here as everywhere else, and an identifier the Registry
 finds ambiguous is answered as such, with the candidates' message. Every
-refusal is in the response shape, never an HTTP error status.
+refusal is in the response shape, never an HTTP error status — a Registry
+that does not answer excepted, which is 503 as everywhere.
 """
 
 import os
@@ -92,10 +93,12 @@ async def test_an_unknown_identifier_is_not_found_in_the_response_shape(
         assert r.json()["valid"] is False and r.json()["error_code"] == "not_found", r.json()
 
 
-# A canonical id needs no namespace, whatever its shape. A prefixed or nanoid
+# A canonical id without ':' needs no namespace. A prefixed or nanoid
 # id_config mints ids that are not UUID-shaped; document-store validates term
 # fields by canonical id with the platform key, which implies no namespace,
-# so refusing such an id for lack of one failed every term field on it.
+# so refusing such an id for lack of one failed every term field on it. An
+# identifier carrying ':' is read as the ns:VALUE form and is never confirmed
+# as an id.
 
 PREFIXED_NS = "pfx-1234"
 

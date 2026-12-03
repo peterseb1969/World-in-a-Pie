@@ -12,9 +12,11 @@ namespace whose `id_config` mints prefixed or nanoid ids (`TERM-000001`)
 has terminology ids of that shape. document-store validates term fields by
 the terminology's canonical id, with no namespace, so every term field on
 such a terminology failed a document write (`validation_failed`). A
-canonical id now validates without a namespace, whatever its format. The
-Registry confirms it is a terminology's id (an exact id match, no search by
-value). A value or synonym still needs a namespace, as before.
+canonical id without ':' now validates without a namespace, whatever its
+format. The Registry confirms it is a terminology's id (an exact id match, no
+search by value). A value or synonym still needs a namespace, as before. An
+identifier carrying ':' is read as the ns:VALUE form, and is not confirmed as
+an id.
 
 Through the `ns:VALUE` form with no namespace, a terminology the caller
 cannot read answered "Terminology not found", while one that does not exist

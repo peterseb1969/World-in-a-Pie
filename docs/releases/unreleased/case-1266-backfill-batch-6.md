@@ -38,4 +38,5 @@ packages: [wip-client, wip-auth, wip-deploy]
   up to `limit`); the MCP `delete_terminology` tool and def-store's manifest
   (an unverifiable delete is refused whatever `force` says); the Registry's
   `SourceInfo.endpoint_url` (stored as data, never requested); def-store's
-  `ValidateValueResponse.error_code` (`invalid_request` is a bulk item's).
+  `ValidateValueResponse.error_code` (`invalid_request` names an identifier
+  with no namespace to resolve it in, on either door).

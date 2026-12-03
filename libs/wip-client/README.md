@@ -273,19 +273,24 @@ await client.defStore.updateTerm('COUNTRY:United States', {
 ### Validation
 
 ```typescript
-// Validate a single value against a terminology
-const result = await client.defStore.validateValue({
-  terminology_value: 'COUNTRY',
-  value: 'US',
-})
+// Validate a single value against a terminology. `terminology_id` takes any
+// identifier — canonical id, value, 'ns:VALUE' or a Registry synonym — and the
+// options namespace is where a value or synonym resolves.
+const result = await client.defStore.validateValue(
+  { terminology_id: 'COUNTRY', value: 'US' },
+  { namespace: 'wip' },
+)
 
-// Bulk validate
-const results = await client.defStore.bulkValidate({
-  items: [
-    { terminology_value: 'COUNTRY', value: 'US' },
-    { terminology_value: 'GENDER', value: 'Male' },
-  ],
-})
+// Bulk validate — one namespace for the whole request
+const results = await client.defStore.bulkValidate(
+  {
+    items: [
+      { terminology_id: 'COUNTRY', value: 'US' },
+      { terminology_id: 'GENDER', value: 'Male' },
+    ],
+  },
+  { namespace: 'wip' },
+)
 ```
 
 ### Import/Export

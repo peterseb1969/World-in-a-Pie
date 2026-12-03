@@ -934,11 +934,13 @@ async def _bulk_item_terminology(
     the caller cannot read (answered as one that names nothing).
     ``terminologies`` caches lookups by canonical id.
 
-    A canonical id needs no namespace, whatever its shape: an id minted by a
-    prefixed or nanoid id_config is not UUID-shaped, and resolve_or_404
-    refuses any such identifier for lack of a namespace. That refusal is
-    taken only once the Registry has answered that the identifier is no
-    terminology's canonical id (an exact entry_id match; no value search).
+    A canonical id without ':' needs no namespace: an id minted by a prefixed
+    or nanoid id_config is not UUID-shaped, and resolve_or_404 refuses any
+    such identifier for lack of a namespace. That refusal is taken only once
+    the Registry has answered that the identifier is no terminology's
+    canonical id (an exact entry_id match; no value search). An identifier
+    carrying ':' is read as the ns:VALUE form instead, and its miss is
+    answered as one that names nothing, without that confirmation.
     """
     no_namespace: HTTPException | None = None
     try:
@@ -969,7 +971,7 @@ _VALIDATE_NAMESPACE = Query(
     description=(
         "Namespace the terminology identifier resolves in. Needed for a value "
         "or synonym when the caller's key has several namespaces; an ns:VALUE "
-        "identifier names its own, a canonical id needs none."
+        "identifier names its own, a canonical id without ':' needs none."
     ),
 )
 
@@ -993,7 +995,8 @@ async def validate_value(
     if found, with suggestions for close matches. A terminology that cannot
     be resolved is answered in the response (``error_code`` ``not_found``,
     ``ambiguous_terminology`` or ``invalid_request``), never with an HTTP
-    error status.
+    error status. An outage is not one of those answers: a Registry that does
+    not answer is refused with 503 (``registry_unavailable``).
     """
     terminology, refusal = await _bulk_item_terminology(
         request.terminology_id, identity, namespace, {},
