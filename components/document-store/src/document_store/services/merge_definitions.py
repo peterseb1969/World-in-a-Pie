@@ -252,6 +252,10 @@ class DefinitionsPlan:
     alignment_rows: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = field(
         default_factory=dict
     )
+    # align_templates: whether the last search for the versions' places
+    # stopped before it was done (its node budget, or Python's recursion
+    # limit), taking the best assignment found so far, or none.
+    alignment_search_truncated: bool = False
 
     @property
     def compatible(self) -> bool:
@@ -1389,7 +1393,7 @@ class DefinitionsPlanner:
         matched_on_schema = {key: bool(versions) for key, versions in candidates.items()}
         # _narrow only filters each list, so no None enters these int lists.
         _narrow(cast(dict[_VersionKey, list[int | None]], candidates), context)
-        chosen = _choose(candidates, context)
+        chosen, plan.alignment_search_truncated = _choose(candidates, context)
         for key in rows_by_key:
             plan.alignment[key[0]].versions[key[1]] = VersionAlignment(
                 archive_version=key[1], target_version=chosen.get(key), reason="",
@@ -1883,7 +1887,7 @@ _SEARCH_NODE_LIMIT = 10_000
 
 def _choose(
     candidates: dict[_VersionKey, list[int]], context: _AlignmentContext
-) -> dict[_VersionKey, int]:
+) -> tuple[dict[_VersionKey, int], bool]:
     """One target version per archive version, placing as many versions as
     any consistent assignment can.
 
@@ -1893,15 +1897,22 @@ def _choose(
     is taken: versions are branched over fewest options first, then by name,
     and each takes its candidates preferred first, so the search runs the
     same way every time. Past ``_SEARCH_NODE_LIMIT`` nodes the best
-    assignment found so far is taken. Versions left unplaced are absent from
-    the result; the caller reports them."""
+    assignment found so far is taken; a search that reaches Python's
+    recursion limit first takes the best found so far too, or none, which
+    leaves every version unplaced. Versions left unplaced are absent from
+    the result; the caller reports them. Returns the assignment and whether
+    the search stopped early, so the job can say so."""
     domains: dict[_VersionKey, list[int | None]] = {
         key: [*versions, None] for key, versions in candidates.items()
     }
     _narrow(domains, context)
     search = _Search(context)
-    search.run(domains)
-    return {key: value for key, value in (search.best or {}).items() if value is not None}
+    try:
+        search.run(domains)
+    except RecursionError:
+        search.truncated = True
+    chosen = {key: value for key, value in (search.best or {}).items() if value is not None}
+    return chosen, search.truncated
 
 
 def _next_branch(domains: dict[_VersionKey, list[int | None]]) -> _VersionKey | None:
@@ -1926,6 +1937,8 @@ class _Search:
         self.best: dict[_VersionKey, int | None] | None = None
         self._best_unplaced = 0
         self._nodes = 0
+        # Whether the node budget cut a branch the bound would have searched.
+        self.truncated = False
 
     def run(self, domains: dict[_VersionKey, list[int | None]]) -> None:
         self._nodes += 1
@@ -1933,10 +1946,12 @@ class _Search:
         # has no option left, not even "unplaced": a dead branch.
         if any(not versions for versions in domains.values()):
             return
-        if self.best is not None and (
-            _unplaced(domains) >= self._best_unplaced or self._nodes > _SEARCH_NODE_LIMIT
-        ):
-            return
+        if self.best is not None:
+            if _unplaced(domains) >= self._best_unplaced:
+                return
+            if self._nodes > _SEARCH_NODE_LIMIT:
+                self.truncated = True
+                return
         key = _next_branch(domains)
         if key is None:
             self.best = {k: versions[0] for k, versions in domains.items()}

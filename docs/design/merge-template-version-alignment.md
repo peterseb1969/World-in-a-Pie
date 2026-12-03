@@ -104,12 +104,14 @@ map to which target versions, which are history, and which documents cannot
 be placed. It is on the job's result under
 `namespaces.<ns>.template_alignment` (`templates[].versions[]` with
 `archive_version`, `target_version`, `outcome`, `rows`, `held_rows`,
-`history`, `reason`; `outcome` is one of `mapped`, `unplaced` (used, no target
+`history`, `reason`; `history` is true exactly when `outcome` is `held` or
+`history`, the versions alignment does not decide; `outcome` is one of `mapped`, `unplaced` (used, no target
 version takes it: its documents are left out), `held` (used only by documents
 the target already holds), `history` (used by nothing that arrives) and
 `refused`;
 `unplaceable_documents`, capped at 200, with `unplaceable_count`,
-`unplaceable_truncated` and `held_by_target_count`), and on the merge's
+`unplaceable_truncated`, `held_by_target_count`, and `search_truncated`, true
+when the search in step 6 stopped early), and on the merge's
 restore provenance. A merge the alignment refuses carries the same account on
 its refusal (`template_alignment` beside `incompatibilities`). A merge with `skip_documents` settles the versions
 against no documents, so it lists none.
@@ -240,7 +242,12 @@ which only that matching turns into the id the target holds. So:
    inactive maps, and the target's status is kept and reported.
 6. **The search places as many versions as it can.** Each version may stay
    unplaced as its last option; a version that fits nowhere is reported
-   `unplaced` and does not stop the search for the others.
+   `unplaced` and does not stop the search for the others. The search stops
+   after 10 000 nodes and takes the best assignment found by then; one that
+   reaches Python's recursion limit first takes the best found so far, or
+   none, leaving every version unplaced. Either stop sets `search_truncated`
+   on the report and logs a warning: a version left unplaced then may have
+   had a place the search did not reach.
 7. **Settling repeats until a pass leaves nothing new out.** A document is
    recognised as held only while the archived document its identity names is
    still arriving. So leaving one out unholds the document identified through
@@ -253,7 +260,11 @@ which only that matching turns into the id the target holds. So:
    only rows leave, none return, so the passes end. A repeat re-decides every
    version the pass before it decided, so the plan's tallies are rewound to
    what they held before the first settling and the last pass leaves the
-   account the job reports.
+   account the job reports, with one exception: the left-out documents are
+   every pass's, not checked again against the last. A later pass can map a
+   version that left a document out in an earlier one (its check loosens
+   when a version it references comes into scope); the version then reports
+   `mapped` while that document stays out.
 8. **One account per version.** Every archived version of an aligned
    template is reported with its `outcome` and reason, on the merge's result
    and on a refusal alike.

@@ -2593,7 +2593,9 @@ def _report_left_out(
 ) -> dict[str, Any]:
     """Put every document the alignment left out on the report, across all the
     rounds it took: a document an earlier round removed is no longer among the
-    rows the last round counted, but it is still the one that stayed out."""
+    rows the last round counted, but it is still the one that stayed out. The
+    union is not checked against the last round, whose report can show the
+    version that left a document out as mapped (_leave_out_unplaceable)."""
     report["unplaceable_documents"] = list(left_out.values())[:ALIGNMENT_UNPLACEABLE_SAMPLE]
     report["unplaceable_count"] = len(left_out)
     report["unplaceable_truncated"] = max(
@@ -2626,7 +2628,10 @@ def _alignment_report(
                         ),
                         "rows": len(rows_per_version.get((archive_id, number), [])),
                         "held_rows": held_rows.get((archive_id, number), 0),
-                        "history": (archive_id, number) not in rows_per_version,
+                        # The planner's scope flag, the one ``outcome`` reads:
+                        # a version in scope only because another references it
+                        # has no rows of its own and is still not history.
+                        "history": version.history,
                         "reason": version.reason,
                     }
                     for number, version in sorted(template.versions.items())
@@ -5512,6 +5517,13 @@ class DirectRestoreEngine:
         the last pass sees exactly the rows pass 2 gets. Only rows leave, none
         return, so the passes end.
 
+        Nothing carries over from one pass to the next but the rows: each
+        pass's identity map is its own, and a document left out stays out.
+        A later pass can map the version that left it out (a version's check
+        loosens once a version it references comes into scope); the document
+        still stays out, and the left-out list, the union of every pass, is
+        not checked again against the last pass's report.
+
         A document the target holds keeps the identity it holds it under even
         when its own row stays out: the target still has that copy, and a
         reference naming the archived document resolves to it rather than
@@ -5578,10 +5590,14 @@ class DirectRestoreEngine:
         if rewound:
             _rewind_alignment(definitions, tallied)
         planner.settle_alignment(definitions, pinned)
-        return await self._off_loop(
+        unplaced, report = await self._off_loop(
             self._settle_alignment,
             definitions.alignment, reader, src, arriving, held, head_only, dropped,
         )
+        # A search that stopped early placed what it had found by then: a
+        # version it left unplaced may have had a place it did not reach.
+        report["search_truncated"] = definitions.alignment_search_truncated
+        return unplaced, report
 
     async def _held_documents(
         self,
@@ -6515,6 +6531,13 @@ class DirectRestoreEngine:
     ) -> None:
         """Report the alignment: where each version went, and what stays out."""
         phase = "phase_dry_run" if dry_run else "phase_definitions"
+        if report.get("search_truncated"):
+            self._emit(
+                "warning",
+                f"[{namespace}] the search for the template versions' places stopped "
+                "before it was done (template_alignment.search_truncated): the "
+                "versions it left unplaced may have a place it did not reach.",
+            )
         for template in report["templates"]:
             for version in template["versions"]:
                 if version["history"]:
