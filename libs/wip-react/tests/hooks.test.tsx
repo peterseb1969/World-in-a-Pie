@@ -445,8 +445,8 @@ describe('Mutation hooks', () => {
       const { Wrapper } = createWrapper(mockClient)
       const { result } = renderHook(() => useCreateTerminology(), { wrapper: Wrapper })
 
-      const data = { value: 'NewTerminology' }
-      await act(() => result.current.mutateAsync(data as never))
+      const data = { value: 'NewTerminology', label: 'New terminology', namespace: 'ns1' }
+      await act(() => result.current.mutateAsync(data))
 
       expect(mockClient.defStore.createTerminology).toHaveBeenCalledWith(data)
     })
@@ -456,7 +456,9 @@ describe('Mutation hooks', () => {
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
       const { result } = renderHook(() => useCreateTerminology(), { wrapper: Wrapper })
 
-      await act(() => result.current.mutateAsync({ value: 'New' } as never))
+      await act(() =>
+        result.current.mutateAsync({ value: 'New', label: 'New terminology', namespace: 'ns1' }),
+      )
 
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: wipKeys.terminologies.all,
@@ -470,7 +472,7 @@ describe('Mutation hooks', () => {
       const { result } = renderHook(() => useCreateTerm('tid1', 'ns1'), { wrapper: Wrapper })
 
       const data = { value: 'NewTerm' }
-      await act(() => result.current.mutateAsync(data as never))
+      await act(() => result.current.mutateAsync(data))
 
       expect(mockClient.defStore.createTerm).toHaveBeenCalledWith('tid1', data, { namespace: 'ns1' })
     })
@@ -480,7 +482,7 @@ describe('Mutation hooks', () => {
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
       const { result } = renderHook(() => useCreateTerm('tid1', 'ns1'), { wrapper: Wrapper })
 
-      await act(() => result.current.mutateAsync({ value: 'New' } as never))
+      await act(() => result.current.mutateAsync({ value: 'New' }))
 
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: wipKeys.terms.all,
@@ -545,8 +547,8 @@ describe('Mutation hooks', () => {
       const { Wrapper } = createWrapper(mockClient)
       const { result } = renderHook(() => useCreateDocument(), { wrapper: Wrapper })
 
-      const data = { template_id: 'tpl1', data: { name: 'test' } }
-      await act(() => result.current.mutateAsync(data as never))
+      const data = { template_id: 'tpl1', namespace: 'ns1', data: { name: 'test' } }
+      await act(() => result.current.mutateAsync(data))
 
       expect(mockClient.documents.createDocument).toHaveBeenCalledWith(data)
     })
@@ -556,7 +558,7 @@ describe('Mutation hooks', () => {
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
       const { result } = renderHook(() => useCreateDocument(), { wrapper: Wrapper })
 
-      await act(() => result.current.mutateAsync({ template_id: 'tpl1', data: {} } as never))
+      await act(() => result.current.mutateAsync({ template_id: 'tpl1', namespace: 'ns1', data: {} }))
 
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: wipKeys.documents.all,
@@ -674,7 +676,7 @@ describe('Mutation hooks', () => {
 
       const items = [{ source_term_id: 's', target_term_id: 't', relation_type: 'is_a' }]
       await act(() =>
-        result.current.mutateAsync({ items: items as never, namespace: 'wip' }),
+        result.current.mutateAsync({ items, namespace: 'wip' }),
       )
 
       expect(mockClient.defStore.createTermRelations).toHaveBeenCalledWith(items, 'wip')
@@ -686,7 +688,7 @@ describe('Mutation hooks', () => {
       const { result } = renderHook(() => useCreateTermRelations(), { wrapper: Wrapper })
 
       await act(() =>
-        result.current.mutateAsync({ items: [] as never, namespace: 'wip' }),
+        result.current.mutateAsync({ items: [], namespace: 'wip' }),
       )
 
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -702,7 +704,7 @@ describe('Mutation hooks', () => {
 
       const items = [{ source_term_id: 's', target_term_id: 't', relation_type: 'is_a' }]
       await act(() =>
-        result.current.mutateAsync({ items: items as never, namespace: 'wip' }),
+        result.current.mutateAsync({ items, namespace: 'wip' }),
       )
 
       expect(mockClient.defStore.deleteTermRelations).toHaveBeenCalledWith(items, 'wip')
@@ -714,7 +716,7 @@ describe('Mutation hooks', () => {
       const { result } = renderHook(() => useDeleteTermRelations(), { wrapper: Wrapper })
 
       await act(() =>
-        result.current.mutateAsync({ items: [] as never, namespace: 'wip' }),
+        result.current.mutateAsync({ items: [], namespace: 'wip' }),
       )
 
       expect(invalidateSpy).toHaveBeenCalledWith({

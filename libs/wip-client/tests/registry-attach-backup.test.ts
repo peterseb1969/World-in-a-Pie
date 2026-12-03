@@ -155,7 +155,8 @@ describe('RegistryService: attachments, system backup, orphaned grants', () => {
     it('a partial record is a 422 for the whole request', async () => {
       respond({ detail: [{ loc: ['body', 0, 'auth_required'], msg: 'Field required' }] }, 422)
       const err = await client.registry
-        .upsertAttachments([{ name: 'aa', upstream: 'https://aa.example' } as never])
+        // @ts-expect-error a partial record: the server requires auth_required and allowed_groups
+        .upsertAttachments([{ name: 'aa', upstream: 'https://aa.example' }])
         .catch((e) => e)
       expect(err).toBeInstanceOf(WipValidationError)
     })

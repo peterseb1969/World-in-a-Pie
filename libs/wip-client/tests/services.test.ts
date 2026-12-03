@@ -73,7 +73,7 @@ describe('Service classes via createWipClient', () => {
         total: 1, succeeded: 0, failed: 1,
       })
 
-      const err = await client.defStore.createTerm('COUNTRY', { value: 'GB' } as never, { namespace: 'wip' }).catch((e) => e)
+      const err = await client.defStore.createTerm('COUNTRY', { value: 'GB' }, { namespace: 'wip' }).catch((e) => e)
 
       expect(err).toBeInstanceOf(WipBulkItemError)
       expect(err.errorCode).toBe('already_exists')
@@ -374,8 +374,9 @@ describe('Service classes via createWipClient', () => {
       const result = await client.templates.createTemplate({
         value: 'PATIENT',
         label: 'Patient',
+        namespace: 'wip',
         fields: [],
-      } as any)
+      })
 
       expect(result.status).toBe('created')
       expect(result.id).toBe('0190c000-0000-7000-0000-000000000001')
@@ -384,7 +385,7 @@ describe('Service classes via createWipClient', () => {
       expect(url).toContain('/api/template-store/templates')
       expect(options.method).toBe('POST')
       const body = JSON.parse(options.body)
-      expect(body).toEqual([{ value: 'PATIENT', label: 'Patient', fields: [] }])
+      expect(body).toEqual([{ value: 'PATIENT', label: 'Patient', namespace: 'wip', fields: [] }])
     })
 
     it('createTemplates sends bulk POST with multiple items', async () => {
@@ -399,8 +400,8 @@ describe('Service classes via createWipClient', () => {
       })
 
       const result = await client.templates.createTemplates([
-        { value: 'PATIENT', label: 'Patient', fields: [] } as any,
-        { value: 'VISIT', label: 'Visit', fields: [] } as any,
+        { value: 'PATIENT', label: 'Patient', namespace: 'wip', fields: [] },
+        { value: 'VISIT', label: 'Visit', namespace: 'wip', fields: [] },
       ])
 
       expect(result.succeeded).toBe(2)
@@ -423,7 +424,7 @@ describe('Service classes via createWipClient', () => {
       })
 
       await expect(
-        client.templates.createTemplate({ value: 'BAD', label: 'Bad', fields: [] } as any),
+        client.templates.createTemplate({ value: 'BAD', label: 'Bad', namespace: 'wip', fields: [] }),
       ).rejects.toThrow(WipBulkItemError)
     })
 
@@ -435,7 +436,7 @@ describe('Service classes via createWipClient', () => {
         failed: 0,
       })
 
-      await client.templates.updateTemplate('0190c000-0000-7000-0000-000000000001', { label: 'Updated Patient' } as any)
+      await client.templates.updateTemplate('0190c000-0000-7000-0000-000000000001', { label: 'Updated Patient' })
 
       const [, options] = fetchMock.mock.calls[0]
       expect(options.method).toBe('PUT')
@@ -543,7 +544,7 @@ describe('Service classes via createWipClient', () => {
     it('listDocuments sends GET with pagination params', async () => {
       mockJsonResponse({ items: [], total: 0, page: 1, page_size: 50, pages: 0 })
 
-      const result = await client.documents.listDocuments({ page: 1, status: 'active', template_id: '0190c000-0000-7000-0000-000000000001' } as any)
+      const result = await client.documents.listDocuments({ page: 1, status: 'active', template_id: '0190c000-0000-7000-0000-000000000001' })
 
       expect(result.items).toEqual([])
       const [url] = fetchMock.mock.calls[0]
@@ -694,10 +695,12 @@ describe('Service classes via createWipClient', () => {
 
     it('deleteDocument refuses version or force without hardDelete before sending', async () => {
       await expect(
-        client.documents.deleteDocument('D-1', { version: 3 } as never),
+        // @ts-expect-error version is only allowed with hardDelete, which this omits on purpose
+        client.documents.deleteDocument('D-1', { version: 3 }),
       ).rejects.toThrow('only with hardDelete')
       await expect(
-        client.documents.deleteDocument('D-1', { force: true } as never),
+        // @ts-expect-error force is only allowed with hardDelete, which this omits on purpose
+        client.documents.deleteDocument('D-1', { force: true }),
       ).rejects.toThrow('only with hardDelete')
       expect(fetchMock).not.toHaveBeenCalled()
     })
@@ -709,7 +712,7 @@ describe('Service classes via createWipClient', () => {
 
       await client.documents.updateDocument('my-doc', { a: 1 }, { namespace: 'kb' })
       await client.documents.deleteDocuments(['my-doc'], { namespace: 'kb' })
-      await client.documents.createDocument({ template_id: 'T', namespace: 'kb', data: {} } as never)
+      await client.documents.createDocument({ template_id: 'T', namespace: 'kb', data: {} })
 
       expect(fetchMock.mock.calls[0][0]).toContain('namespace=kb')
       expect(fetchMock.mock.calls[1][0]).toContain('namespace=kb')
@@ -949,8 +952,8 @@ describe('Service classes via createWipClient', () => {
 
       const result = await client.documents.queryDocuments({
         template_id: '0190c000-0000-7000-0000-000000000001',
-        filters: { name: 'Test' },
-      } as any)
+        filters: [{ field: 'data.name', operator: 'eq', value: 'Test' }],
+      })
 
       expect(result.items).toHaveLength(1)
       const [url, options] = fetchMock.mock.calls[0]
@@ -962,7 +965,7 @@ describe('Service classes via createWipClient', () => {
       mockJsonResponse({ items: [{ document_id: 'D-001' }], total: 1, page: 1, page_size: 50, pages: 1 })
 
       await client.documents.queryDocuments(
-        { template_value: 'SONG_TRACK', filters: [] } as any,
+        { template_id: 'SONG_TRACK', filters: [] },
         'dev-wip-song',
       )
 
@@ -1016,8 +1019,9 @@ describe('Service classes via createWipClient', () => {
 
       const result = await client.documents.validateDocument({
         template_id: '0190c000-0000-7000-0000-000000000001',
+        namespace: 'wip',
         data: { name: 'Test' },
-      } as any)
+      })
 
       expect(result.valid).toBe(true)
       const [url, options] = fetchMock.mock.calls[0]
@@ -1614,9 +1618,9 @@ describe('Service classes via createWipClient', () => {
       ['a body without results', '{}'],
     ])('a single-item call answered with %s throws "no result"', async (_label, body) => {
       const calls = [
-        () => client.registry.addSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } } as never),
-        () => client.registry.removeSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } } as never),
-        () => client.registry.mergeEntries({ preferred_id: 'A', deprecated_id: 'B' } as never),
+        () => client.registry.addSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } }),
+        () => client.registry.removeSynonym({ target_id: 'E1', synonym_composite_key: { k: 'v' } }),
+        () => client.registry.mergeEntries({ preferred_id: 'A', deprecated_id: 'B' }),
         () => client.registry.deactivateEntry('E1'),
         () => client.registry.lookupEntry('E1'),
         () => client.registry.searchEntries('term'),
@@ -1739,7 +1743,7 @@ describe('Service classes via createWipClient', () => {
       const result = await client.registry.createNamespace({
         prefix: 'custom-ns',
         description: 'Custom namespace',
-      } as any)
+      })
 
       expect(result.prefix).toBe('custom-ns')
       const [url, options] = fetchMock.mock.calls[0]
@@ -1775,7 +1779,7 @@ describe('Service classes via createWipClient', () => {
     it('listEntries sends GET with params', async () => {
       mockJsonResponse({ items: [], total: 0, page: 1, page_size: 50, pages: 0 })
 
-      await client.registry.listEntries({ page: 2, namespace: 'wip-terms' } as any)
+      await client.registry.listEntries({ page: 2, namespace: 'wip-terms' })
 
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/registry/entries')
@@ -1891,12 +1895,12 @@ describe('Service classes via createWipClient', () => {
     it('unifiedSearch sends GET with params', async () => {
       mockJsonResponse({ items: [], total: 0 })
 
-      await client.registry.unifiedSearch({ q: 'test', limit: 10 } as any)
+      await client.registry.unifiedSearch({ q: 'test', page_size: 10 })
 
       const [url] = fetchMock.mock.calls[0]
       expect(url).toContain('/api/registry/entries/search')
       expect(url).toContain('q=test')
-      expect(url).toContain('limit=10')
+      expect(url).toContain('page_size=10')
     })
 
     it('addSynonym sends POST and unwraps result', async () => {
@@ -1905,9 +1909,9 @@ describe('Service classes via createWipClient', () => {
       })
 
       const result = await client.registry.addSynonym({
-        entry_id: 'E-001',
-        composite_key: { namespace: 'wip-terms', value: 'alias' },
-      } as any)
+        target_id: 'E-001',
+        synonym_composite_key: { namespace: 'wip-terms', value: 'alias' },
+      })
 
       expect(result.status).toBe('added')
       expect(result.registry_id).toBe('E-001')
@@ -1919,7 +1923,10 @@ describe('Service classes via createWipClient', () => {
     it('addSynonym resolves on already_exists (the entry holds the synonym)', async () => {
       mockJsonResponse({ results: [{ index: 0, status: 'already_exists', registry_id: 'E-001' }] })
 
-      const result = await client.registry.addSynonym({ entry_id: 'E-001' } as never)
+      const result = await client.registry.addSynonym({
+        target_id: 'E-001',
+        synonym_composite_key: { namespace: 'wip-terms', value: 'alias' },
+      })
 
       expect(result.status).toBe('already_exists')
     })
@@ -1952,9 +1959,9 @@ describe('Service classes via createWipClient', () => {
       })
 
       const result = await client.registry.removeSynonym({
-        entry_id: 'E-001',
-        composite_key: { namespace: 'wip-terms', value: 'alias' },
-      } as any)
+        target_id: 'E-001',
+        synonym_composite_key: { namespace: 'wip-terms', value: 'alias' },
+      })
 
       expect(result.status).toBe('removed')
       const [url, options] = fetchMock.mock.calls[0]
@@ -1970,7 +1977,7 @@ describe('Service classes via createWipClient', () => {
       const result = await client.registry.mergeEntries({
         preferred_id: 'E-001',
         deprecated_id: 'E-002',
-      } as any)
+      })
 
       expect(result.status).toBe('merged')
       expect(result.preferred_id).toBe('E-001')
@@ -2018,7 +2025,7 @@ describe('Service classes via createWipClient', () => {
     it('listFiles sends GET with params', async () => {
       mockJsonResponse({ items: [], total: 0, page: 1, page_size: 50, pages: 0 })
 
-      const result = await client.files.listFiles({ page: 1, status: 'active' } as any)
+      const result = await client.files.listFiles({ page: 1, status: 'active' })
 
       expect(result.items).toEqual([])
       const [url] = fetchMock.mock.calls[0]
@@ -2102,7 +2109,7 @@ describe('Service classes via createWipClient', () => {
         failed: 0,
       })
 
-      await client.files.updateMetadata('F-001', { description: 'Updated desc' } as any)
+      await client.files.updateMetadata('F-001', { description: 'Updated desc' })
 
       const [, options] = fetchMock.mock.calls[0]
       expect(options.method).toBe('PATCH')

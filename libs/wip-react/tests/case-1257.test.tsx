@@ -108,7 +108,7 @@ describe('writes refresh what they change', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries')
     const { result } = renderHook(() => useCreateDocument(), { wrapper: Wrapper })
     await act(async () => {
-      await result.current.mutateAsync({ template_id: 'T', namespace: 'ns', data: {} } as never)
+      await result.current.mutateAsync({ template_id: 'T', namespace: 'ns', data: {} })
     })
     const keys = invalidated(spy)
     expect(keys).toContainEqual([...wipKeys.files.all, 'list'])
@@ -132,7 +132,7 @@ describe('writes refresh what they change', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries')
     const { result } = renderHook(() => useCreateTemplate(), { wrapper: Wrapper })
     await act(async () => {
-      await result.current.mutateAsync({ value: 'T', namespace: 'ns', fields: [] } as never)
+      await result.current.mutateAsync({ value: 'T', label: 'T', namespace: 'ns', fields: [] })
     })
     const call = spy.mock.calls.find((c: unknown[]) => (c[0] as { queryKey: unknown }).queryKey === wipKeys.registry.all)
     expect(call?.[0]).toMatchObject({ refetchType: 'active' })
