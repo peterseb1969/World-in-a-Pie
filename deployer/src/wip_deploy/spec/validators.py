@@ -527,20 +527,31 @@ def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> st
     """The sequence that drops a stale grant, spelled with this install's own
     values so every command in it runs as typed.
 
-    `remove-app` drops the whole `AppRef` and `add-app` puts back only what it
-    is given, so the tag override and the dev source binding are named on the
-    re-add. The namespaces cannot go there: `add-app` takes no namespace option
-    and `app-namespace add` refuses an app the install does not run, so they
-    are re-applied after it."""
+    The `app-namespace list` capture leads it, because this refusal runs while
+    the reference is still on the install and the removal takes it. `remove-app`
+    drops the whole `AppRef` and `add-app` puts back only what it is given, so
+    the tag override and the dev source binding are named on the re-add. The
+    namespaces cannot go there: `add-app` takes no namespace option and
+    `app-namespace add` refuses an app the install does not run, so they are
+    re-applied after it."""
     flags = _re_add_flags(deployment, ref)
     grants = _namespace_grant_calls(ref, install)
     re_add = " ".join(
         ["wip-deploy", "add-app", ref.name, *flags, f"--name {install}"]
     )
+    steps = f"`wip-deploy remove-app {ref.name} --name {install}`, then `{re_add}`"
+    if grants:
+        steps = (
+            f"first `wip-deploy app-namespace list {ref.name} --name {install}`,"
+            " to write down what the app's key reaches and where each grant came"
+            " from (the `--description` and `--setting` values an owned namespace"
+            " was reserved with are not in that output, they are in this"
+            f" install's saved spec), then {steps}"
+        )
     advice = (
-        f"`wip-deploy remove-app {ref.name} --name {install}`, then `{re_add}`. "
-        "The removal drops the whole app reference, so the app comes back bare: "
-        "its key is replaced (the old value is revoked and a new one minted)"
+        f"{steps}. The removal drops the whole app reference, so the app comes"
+        " back bare: its key is replaced (the old value is revoked and a new"
+        " one minted)"
     )
     if not flags and not grants:
         return advice + ", and this install had put nothing else on the reference."
@@ -554,10 +565,7 @@ def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> st
             " `add-app` takes no namespace option, so each namespace is given"
             " back by its own call after the re-add — "
             + ", ".join(f"`{call}`" for call in grants)
-            + f". `wip-deploy app-namespace list {ref.name} --name {install}`"
-            " prints them before the removal; the `--description` and"
-            " `--setting` values an owned namespace was reserved with are not in"
-            " that output, they are in this install's saved spec."
+            + "."
         )
     return advice
 
