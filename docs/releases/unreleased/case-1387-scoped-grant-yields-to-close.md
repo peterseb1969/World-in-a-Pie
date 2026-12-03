@@ -28,9 +28,19 @@ that could time out. A schema whose grants time out waiting for a lock is now
 skipped and named in a warning; the reader keeps the grants it already had
 there, and the next start grants them again.
 
-That bound covers the startup reader grants only. Three steps take the same
-per-schema lock with no timeout, and wait as long as it is held — for a drop,
-as long as counting the namespace's rows takes: the startup close of the
-namespaces the Registry is deleting (privileged SQL answers 503 until it
-finishes), the grant step of a scoped read, and the ensure step of a sync event
-whose namespace schema is missing.
+That bound covers the startup reader grants only. The four other steps that take
+the same per-schema lock have no timeout, and wait as long as it is held — for a
+drop, as long as counting the namespace's rows takes: the close (the Registry's
+namespace-close call, and the startup pass over the namespaces the Registry is
+deleting, during which privileged SQL answers 503), the drop (the Registry's
+namespace delete, and the orphan-schema maintenance), the grant step of a scoped
+read, and the ensure step of a namespace whose schema is missing (from a sync
+event, from the startup pass that recreates registered views, or from a view
+registration).
+
+Two of them run before privileged SQL is served, so an unbounded wait there also
+holds that serving up: the startup close, and the registered-view ensure. The
+ensure takes the lock only when the schema is missing — one catalog read settles a
+schema that exists — so a drop that is counting rows, which leaves its schema
+visible, does not stall it. What can stall it is another holder of that schema's
+lock, such as a concurrent ensure that asks the Registry while it holds it.
