@@ -527,13 +527,13 @@ def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> st
     """The sequence that drops a stale grant, spelled with this install's own
     values so every command in it runs as typed.
 
-    The `app-namespace list` capture leads it, because this refusal runs while
-    the reference is still on the install and the removal takes it. `remove-app`
-    drops the whole `AppRef` and `add-app` puts back only what it is given, so
-    the tag override and the dev source binding are named on the re-add. The
-    namespaces cannot go there: `add-app` takes no namespace option and
-    `app-namespace add` refuses an app the install does not run, so they are
-    re-applied after it."""
+    When the app holds namespaces on the install, the `app-namespace list`
+    capture leads the sequence: this refusal runs while the reference is still
+    there, and the removal takes it. `remove-app` drops the whole `AppRef` and
+    `add-app` puts back only what it is given, so the tag override and the dev
+    source binding are named on the re-add. The namespaces cannot go there:
+    `add-app` takes no namespace option and `app-namespace add` refuses an app
+    the install does not run, so they are re-applied after it."""
     flags = _re_add_flags(deployment, ref)
     grants = _namespace_grant_calls(ref, install)
     re_add = " ".join(

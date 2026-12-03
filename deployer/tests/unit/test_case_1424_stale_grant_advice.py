@@ -224,8 +224,8 @@ def test_the_refusal_offers_the_capture_step_before_the_removal() -> None:
 def test_the_named_commands_are_ordered_as_they_are_meant_to_run() -> None:
     """The capture leads and the grants follow, as in CASE-1424's sequence: the
     list reads the reference the removal is about to drop, and `app-namespace
-    add` needs the app re-added. Naming the capture last told the operator to run
-    it when the reference is already gone."""
+    add` needs the app re-added. Printed last, the capture read as a step for
+    after the removal, when the app has no reference left to list."""
     assert [_argv_of(c)[0] for c in _named_commands(owned=("kb",))] == [
         "app-namespace list", "remove-app", "add-app", "app-namespace add",
     ]
