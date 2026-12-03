@@ -9,9 +9,9 @@ The rule now lives in wip_auth.composite_key.entry_key_hash. This test scans
 the services and the libraries for a literal write of the field onto an entry
 that exists — an attribute or item assignment, a copied dict that sets it, the
 field staged under "$set", an update() keyword, or a setattr naming it — and
-fails on any whose value is not the empty string or a call to the rule, so the
-next new writer is caught here rather than in review. A field name held in a
-variable is invisible to it.
+fails unless the value clears the field, carries an existing hash over, or
+comes from the rule, so the next new writer is caught here rather than in
+review. A field name held in a variable is invisible to it.
 
 Building a new entry (a dict literal without a spread, a constructor keyword),
 carrying an entry's hash over as it is, and querying by the field are not

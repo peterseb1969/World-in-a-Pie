@@ -21,8 +21,8 @@ was then removed as the losing duplicate. Fixed in one place:
   it on a reserved entry, which no merge can have touched. A test scans the
   services and the libraries for a literal write of the field — an assignment,
   a copied dict, a `$set`, an `update()` keyword or a `setattr` naming it —
-  whose value is neither the empty string nor a call to the rule. A field name
-  held in a variable is invisible to it.
+  and fails unless the value clears the field, carries an existing hash over,
+  or comes from the rule. A field name held in a variable is invisible to it.
 - **Claims follow the merge.** The claim backfill, the claim reconcile and a
   restore's claim rebuild give no primary claim to an entry with `merged_into`,
   whatever its hash says (`claims_primary_key`). An entry whose hash a past
