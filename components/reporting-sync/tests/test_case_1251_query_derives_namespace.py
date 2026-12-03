@@ -13,9 +13,12 @@ test_case_996_scoped_sql).
 
 import pytest
 
+from .conftest import requires_postgres
 from .test_case_996_scoped_sql import READER, XREADER, P, _client, _query, scoped  # noqa: F401
 
-pytestmark = pytest.mark.asyncio
+# The imported fixture's module guard does not travel with it: this module
+# needs its own, or it errors instead of skipping where PostgreSQL is absent.
+pytestmark = [requires_postgres, pytest.mark.asyncio]
 
 
 async def test_a_single_namespace_key_reads_unqualified_names_without_naming_it(scoped):  # noqa: F811

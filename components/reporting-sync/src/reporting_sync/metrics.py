@@ -269,8 +269,9 @@ class MetricsCollector:
         the error rate over the events since the loop's last check without
         moving that window, so it neither consumes the loop's samples nor
         leaves the loop an empty window that skips the error-rate check; nor
-        does it count toward the PostgreSQL misses in a row
-        (``POSTGRES_MISSES_TO_ALERT``) that a connection-lost alert needs.
+        does a failed probe count toward the PostgreSQL misses in a row
+        (``POSTGRES_MISSES_TO_ALERT``) that a connection-lost alert needs. A
+        successful manual probe ends that streak.
         """
         if not self._alert_config.enabled:
             return []
@@ -342,10 +343,11 @@ class MetricsCollector:
 
     def _postgres_up(self, probe_ok: bool, advance_window: bool) -> bool:
         """PostgreSQL counts as down only after POSTGRES_MISSES_TO_ALERT failed
-        probes in a row; a manual check (advance_window False) reads the count
-        without moving it."""
+        probes in a row. A manual check (advance_window False) does not count
+        a failed probe, but a successful one ends the streak: the alert it
+        resolves would otherwise come back on the loop's next single miss."""
         misses = 0 if probe_ok else self._postgres_misses + 1
-        if advance_window:
+        if advance_window or probe_ok:
             self._postgres_misses = misses
         return misses < POSTGRES_MISSES_TO_ALERT
 

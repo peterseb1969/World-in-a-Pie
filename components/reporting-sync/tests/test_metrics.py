@@ -806,3 +806,22 @@ async def test_a_manual_check_does_not_count_toward_the_misses():
     assert AlertType.CONNECTION_LOST.value not in collector._active_alerts
     alerts = await collector.check_alerts(None, True, False)
     assert [a.alert_type for a in alerts] == [AlertType.CONNECTION_LOST]
+
+
+@pytest.mark.asyncio
+async def test_a_manual_check_that_resolves_the_alert_ends_the_streak():
+    """A manual check whose probe succeeds resolves the connection-lost
+    alert; it kept the loop's miss count, so the loop's next single miss was
+    past the threshold and paged again."""
+    from reporting_sync.models import AlertType
+
+    collector = MetricsCollector()
+    await collector.check_alerts(None, True, False)
+    alerts = await collector.check_alerts(None, True, False)
+    assert [a.alert_type for a in alerts] == [AlertType.CONNECTION_LOST]
+
+    await collector.check_alerts(None, True, True, advance_window=False)
+    assert AlertType.CONNECTION_LOST.value not in collector._active_alerts
+
+    assert await collector.check_alerts(None, True, False) == []
+    assert AlertType.CONNECTION_LOST.value not in collector._active_alerts
