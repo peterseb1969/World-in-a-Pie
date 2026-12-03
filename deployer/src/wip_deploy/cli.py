@@ -7288,8 +7288,9 @@ def _warn_unmatched_tag_overrides(
 ) -> None:
     """CASE-556: image_ref() looks overrides up per rendered owner
     (`tag_overrides.get(owner.metadata.name)`), so an `--image-tag` key that
-    matches no enabled component/app is never consulted — the service silently
-    renders at the base `--tag`, deploying a different version than intended.
+    matches no enabled component/app is never consulted — the service it was
+    meant for silently renders at the tag it would have without it (see
+    config_gen.images.resolve_tag), deploying a different version than intended.
     Warn (stderr, CASE-366) with the enabled names so the drop is visible."""
     overrides = deployment.spec.images.tag_overrides
     if not overrides:
@@ -7313,7 +7314,8 @@ def _warn_unmatched_tag_overrides(
         typer.echo(
             typer.style(
                 f"⚠ --image-tag {key!r} matches no enabled component/app{hint}; "
-                f"override ignored — the service renders at the base tag.",
+                f"override ignored — the service it was meant for renders at the "
+                f"tag it would have without one.",
                 fg=typer.colors.YELLOW,
             ),
             err=True,
