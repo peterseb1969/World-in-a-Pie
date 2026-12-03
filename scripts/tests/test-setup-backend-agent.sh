@@ -189,22 +189,22 @@ check "backend parses podman 5's map[key:value] form"  "printf '%s' \"\$BE_SCAN\
 check "app parses podman 5's map[key:value] form"      "printf '%s' \"\$APP_SCAN\" | grep -q 'working_dir\[=:\]'"
 check "both scaffolds parse the label string the same way" \
       "[ -n \"\$BE_PARSE\" ] && [ \"\$BE_PARSE\" = \"\$APP_PARSE\" ]"
-check "backend keeps the .wip-deploy filter"  "printf '%s' \"\$BE_SCAN\" | grep -qF '/\.wip-deploy/'"
-check "app keeps the .wip-deploy filter"      "printf '%s' \"\$APP_SCAN\" | grep -qF '/\.wip-deploy/'"
+check "backend's match is scoped to .wip-deploy"  "printf '%s' \"\$BE_SCAN\" | grep -qF '/\.wip-deploy/'"
+check "app's match is scoped to .wip-deploy"      "printf '%s' \"\$APP_SCAN\" | grep -qF '/\.wip-deploy/'"
 check "backend keeps the CASE-534 '|| true' guard" "printf '%s' \"\$BE_SCAN\" | grep -qF '|| true'"
 check "app keeps the CASE-534 '|| true' guard"     "printf '%s' \"\$APP_SCAN\" | grep -qF '|| true'"
 
 # Behaviour, not just text: run each scaffold's own parsing stages — extracted
-# from the source, podman call dropped — over synthetic `podman ps` output. An
-# install dir is always $HOME/.wip-deploy/<name>, and $HOME can contain a space
-# (`/Users/a b` on a macOS account with a two-word name). The label match used to
-# end at the first space, which cut such a path down to `/Users/a`: it then failed
-# the .wip-deploy filter, so the install went undetected — fail-closed (the app
+# from the source, podman call dropped — over synthetic `podman ps` output. The
+# label match used to end at the first space, which cut a home directory that
+# contains one (`/Users/a b`) down to `/Users/a`: what was left was no longer a
+# `.wip-deploy` path, so the install went undetected — fail-closed (the app
 # scaffold reaches CASE-558's refusal, the backend falls through to rung 4 and
 # refuses "several installs" as soon as the host has one). The checks below need
-# both halves of that fix: the match must run to the end of the install NAME, and
-# in the backend the name must come off with sed, since `xargs basename` splits
-# its input on whitespace and would read one spaced path as two installs.
+# both halves of that fix: the match must run past any space in the home part and
+# end the install dir at the first `,`, space or `]` after `/.wip-deploy/`, and in
+# the backend the name must come off with sed, since `xargs basename` splits its
+# input on whitespace and would read one spaced path as two installs.
 pipeline_of() { # <folded scaffold line> -> its parsing stages, podman call dropped
     printf '%s' "$1" \
         | sed -E "s@.*--format '\{\{\.Labels\}\}'@@" \
@@ -225,6 +225,11 @@ LBL_SPACED='map[com.docker.compose.project.config_files:docker-compose.yaml com.
 com.docker.compose.project.working_dir=/Users/a b/.wip-deploy/wip,com.docker.compose.service=def-store'
 LBL_PLAIN='map[com.docker.compose.project.config_files:docker-compose.yaml com.docker.compose.project.working_dir:/home/peter/.wip-deploy/default com.docker.compose.service:registry]
 com.docker.compose.project.working_dir=/home/peter/.wip-deploy/default,com.docker.compose.service=def-store'
+# An install dir named by --install-dir, which takes any path and so is not bound
+# by the deployer's --name rule: `wip_old` is a legal install dir. Ending the
+# match on that rule read it as the install `wip`, which is a different install.
+LBL_NONNAME='map[com.docker.compose.project.config_files:docker-compose.yaml com.docker.compose.project.working_dir:/home/peter/.wip-deploy/wip_old com.docker.compose.service:registry]
+com.docker.compose.project.working_dir=/home/peter/.wip-deploy/wip_old,com.docker.compose.service=def-store'
 BE_PIPE="$(pipeline_of "$BE_SCAN")"
 APP_PIPE="$(pipeline_of "$APP_SCAN")"
 same "app scaffold resolves an install dir whose path has a space" \
@@ -235,6 +240,10 @@ same "app scaffold still resolves an ordinary install dir" \
      "$(printf '%s\n' "$LBL_PLAIN" | run_parse "$APP_PIPE")" "/home/peter/.wip-deploy/default"
 same "backend scaffold still names one ordinary install" \
      "$(printf '%s\n' "$LBL_PLAIN" | run_parse "$BE_PIPE")" "default"
+same "app scaffold resolves an install dir the --name rule would not allow" \
+     "$(printf '%s\n' "$LBL_NONNAME" | run_parse "$APP_PIPE")" "/home/peter/.wip-deploy/wip_old"
+same "backend scaffold names an install dir the --name rule would not allow" \
+     "$(printf '%s\n' "$LBL_NONNAME" | run_parse "$BE_PIPE")" "wip_old"
 
 # ── Summary ────────────────────────────────────────────────────────────────
 echo ""

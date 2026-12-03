@@ -617,17 +617,21 @@ if [ -z "$WIP_API_KEY_FILE" ] && command -v podman >/dev/null 2>&1; then
     # exposes `podman ps` `.Labels` as a comma-joined string, not a map, so the
     # old `{{index .Labels "…"}}` returned empty for every container — silently
     # defeating the running-install detection. (`podman inspect` is still a map.)
-    # podman 5 prints `map[key:value …]` and podman 6 `key=value,…`: accept both
-    # separators and drop a trailing `]`, the same way setup-backend-agent.sh
-    # does, or the detection is dead on a podman 5 host.
-    # The match runs to the end of the install NAME, not to the first space: an
-    # install dir is $HOME/.wip-deploy/<name> and $HOME may contain a space
-    # (`/Users/a b`), which the old `[^, ]*` cut short so nothing was detected.
-    # No delimiter can end the value in general — podman 5 separates its map
-    # entries with spaces, which look exactly like a space inside a path — so the
-    # match self-terminates on the install-name rule (`^[a-z][a-z0-9-]*$`,
-    # deployer spec DeploymentMetadata.name), which no label separator satisfies.
-    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^,]*/\.wip-deploy/[a-z][a-z0-9-]*' | sed -E 's/^[^=:]*[=:]//; s/\]$//' | grep '/\.wip-deploy/' | sort -u || true)"
+    # podman 5 prints `map[key:value …]` and podman 6 `key=value,…`, so the
+    # separator after the key is accepted as either `=` or `:`.
+    # The path is matched in two halves. Up to `/.wip-deploy/` only a comma is
+    # excluded: podman 5 separates its map entries with spaces, which look exactly
+    # like a space inside a path (`/Users/a b`), and the old `[^, ]*` cut such a
+    # path short so nothing was detected. After `/.wip-deploy/` the install dir
+    # ends at the first `,` (podman 6), space or `]` (podman 5's closing bracket).
+    # Ending there takes the whole basename: --install-dir is not bound by the
+    # deployer's `--name` rule (`^[a-z][a-z0-9-]*$`, deployer spec
+    # DeploymentMetadata.name), and a stop at that rule reads `wip_old` as a
+    # different install (`wip`) — see deployer/src/wip_deploy/naming.py.
+    # Still not handled: a basename that itself contains a space, and an
+    # --install-dir outside ~/.wip-deploy (no `/.wip-deploy/` in the label, so
+    # nothing is detected and the refusal below names the escape hatch).
+    _wip_dirs="$(podman ps --format '{{.Labels}}' 2>/dev/null | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^,]*/\.wip-deploy/[^], ]+' | sed -E 's/^[^=:]*[=:]//' | sort -u || true)"
     if [ "$(printf '%s\n' "$_wip_dirs" | grep -c .)" -eq 1 ] && [ -f "$_wip_dirs/secrets/api-key" ]; then
         WIP_API_KEY_FILE="$_wip_dirs/secrets/api-key"
         echo "   Detected running WIP install: $WIP_API_KEY_FILE"

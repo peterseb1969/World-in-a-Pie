@@ -474,14 +474,21 @@ if [[ "$TARGET" == "local" ]]; then
     else
         _running=""
         if command -v podman >/dev/null 2>&1; then
-            # The match runs to the end of the install NAME, not to the first
-            # space, so an install dir under a $HOME that contains one is still
-            # found; and the name comes off with sed, not `xargs basename`, which
-            # splits on whitespace and would read a spaced path as two installs.
+            # The path is matched in two halves: up to `/.wip-deploy/` nothing but
+            # a comma is excluded, because podman 5 separates its map entries with
+            # spaces and $HOME may contain one, so an install dir under a home with
+            # a space is still found; after `/.wip-deploy/` the install dir ends at
+            # the first `,`, space or `]`. Ending there takes the whole basename —
+            # --install-dir is not bound by the deployer's `--name` rule, so
+            # `wip_old` must not stop at the `_` and read as the install `wip`.
+            # Unhandled: a basename containing a space, and an --install-dir
+            # outside ~/.wip-deploy.
+            # The name comes off with sed, not `xargs basename`, which splits on
+            # whitespace and would read a spaced path as two installs.
             # Same parse as create-app-project.sh (Scenario F lockstep).
             _running="$(podman ps --filter label=com.docker.compose.service=registry --format '{{.Labels}}' 2>/dev/null \
-                | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^,]*/\.wip-deploy/[a-z][a-z0-9-]*' | sed -E 's/^[^=:]*[=:]//; s/\]$//' \
-                | grep '/\.wip-deploy/' | sed 's#.*/##' | sort -u || true)"
+                | grep -oE 'com\.docker\.compose\.project\.working_dir[=:][^,]*/\.wip-deploy/[^], ]+' | sed -E 's/^[^=:]*[=:]//' \
+                | sed 's#.*/##' | sort -u || true)"
         fi
         _all="$(for _state in "$HOME"/.wip-deploy/*/deployment.deployer-state; do [ -e "$_state" ] && basename "$(dirname "$_state")"; done | sort -u || true)"
         if [ "$(printf '%s\n' "$_running" | grep -c .)" -eq 1 ]; then
