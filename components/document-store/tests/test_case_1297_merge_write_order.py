@@ -10,6 +10,10 @@ carries, per target, what was written (details.written).
 Reporting is verified at the end of each namespace's documents: it never
 stands between the steps, because a reporting problem is reported, not
 acted on.
+
+A step is recorded once it has written: a namespace with no definitions to
+write is not reported as having received them, and documents that landed are
+reported even when a step after them fails.
 """
 
 from __future__ import annotations
@@ -24,14 +28,18 @@ from document_store.services.backup_engine import (
     RestoreEngineError,
     _StagedMerge,
 )
+from document_store.services.merge_definitions import DefinitionsPlan
 from document_store.services.merge_plan import EntityPlan
 
 POLICY = {"on_clash": "skip", "older_versions": "retire"}
 
 
-def _stage(tgt: str) -> _StagedMerge:
+def _stage(tgt: str, *, definitions: bool = True) -> _StagedMerge:
+    plan = DefinitionsPlan()
+    if definitions:
+        plan.to_add["terms"].append({"term_id": f"TERM-{tgt}", "value": "v"})
     return _StagedMerge(
-        src=tgt, tgt=tgt, definitions=MagicMock(), remapper=MagicMock(),
+        src=tgt, tgt=tgt, definitions=plan, remapper=MagicMock(),
         built={"documents": EntityPlan("documents", to_insert=[{"template_id": f"T-{tgt}"}])},
         doc_groups={}, streamed=None, arriving={}, wanted={},
     )
@@ -62,9 +70,10 @@ def _engine(calls: list[tuple], *, fail_at: tuple | None = None) -> DirectRestor
     return eng
 
 
-async def _write(eng: DirectRestoreEngine) -> None:
+async def _write(eng: DirectRestoreEngine, *, definitions: bool = True) -> None:
     await eng._write_staged_merges(
-        [_stage("a"), _stage("b")], MagicMock(), MagicMock(), MagicMock(),
+        [_stage("a", definitions=definitions), _stage("b", definitions=definitions)],
+        MagicMock(), MagicMock(), MagicMock(),
         policy=POLICY, batch_size=10, skip_documents=False,
     )
 
@@ -115,6 +124,31 @@ async def test_a_failure_in_a_later_namespace_names_the_earlier_one_complete():
         "a": ["definitions", "documents"], "b": ["definitions"],
     }
     assert "'a': definitions and their Registry entries and documents" in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_definitions_step_with_nothing_to_write_is_not_recorded():
+    """No namespace had definitions to write, so a failure in the first
+    namespace's documents comes before any write: it is the plain refusal,
+    not a partial merge."""
+    calls: list[tuple] = []
+    with pytest.raises(RestoreEngineError) as refused:
+        await _write(_engine(calls, fail_at=("documents", "a")), definitions=False)
+    assert ("definitions", "a") in calls
+    assert refused.value.details == {"cause": "documents"}
+    assert "already written" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_documents_that_landed_are_recorded_when_a_later_step_fails():
+    """The documents are recorded as written as soon as they land, so a
+    failure in the steps after them does not report them as missing."""
+    calls: list[tuple] = []
+    with pytest.raises(RestoreEngineError) as refused:
+        await _write(_engine(calls, fail_at=("synonyms", "a")))
+    assert refused.value.details["written"] == {
+        "a": ["definitions", "documents"], "b": ["definitions"],
+    }
 
 
 @pytest.mark.asyncio

@@ -326,7 +326,7 @@ async def test_a_partial_insert_never_leaves_two_active_versions(mongo):
         assert len(await _active(mongo, doc_id)) == 1, doc_id
 
 
-async def _merge_with_a_failing_insert_and(mongo, broken: str):
+async def _merge_with_a_failing_insert_and(mongo, broken: str, older_versions: str = "retire"):
     """Run an overwriting merge whose batch insert fails partway with a driver
     error, while the named recovery step fails too."""
     from pymongo.errors import AutoReconnect
@@ -362,7 +362,7 @@ async def _merge_with_a_failing_insert_and(mongo, broken: str):
         await _run_merge(mongo, _archive({"documents": [
             _doc(1, doc_id="D1", ident="h1", data={"n": "a1"}),
             _doc(1, doc_id="D2", ident="h2", data={"n": "a2"}),
-        ]}), on_clash="overwrite", older_versions="retire")
+        ]}), on_clash="overwrite", older_versions=older_versions)
     return raised.value
 
 
@@ -378,6 +378,18 @@ async def test_a_landed_check_that_fails_too_still_raises_the_insert_error(mongo
         causes.append(type(cause).__name__)
         cause = cause.__cause__
     assert "AutoReconnect" in causes, causes
+
+
+@pytest.mark.asyncio
+async def test_under_keep_a_failed_check_does_not_call_two_active_versions_a_fault(mongo):
+    """keep leaves older versions active by design, so the error says that
+    instead of warning that a document may hold two active versions."""
+    error = await _merge_with_a_failing_insert_and(mongo, "check", older_versions="keep")
+    message = str(error)
+    assert message.startswith("connection closed mid-batch"), message
+    assert "could not be checked (still down)" in message
+    assert "older versions stay active, as older_versions=keep has it" in message
+    assert "may hold two active versions" not in message
 
 
 @pytest.mark.asyncio

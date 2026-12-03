@@ -460,7 +460,8 @@ class RestoreFromJobRequest(StrictModel):
             "Merge only — add terms the target's terminology is missing, "
             "and give the target's copy of an active term the names only the "
             "archive's copy has; a target term that is not active (deprecated "
-            "or inactive) gains none."
+            "or inactive) gains none, and a term the archive retired gives "
+            "none."
         ),
     )
     align_templates: bool = Field(

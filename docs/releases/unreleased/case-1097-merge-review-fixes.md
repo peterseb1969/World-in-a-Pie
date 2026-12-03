@@ -30,5 +30,7 @@ cases: [1097]
   the recount of file references after a complete merge failed (a transient
   MongoDB error), the job failed, skipping the merge's claims, synonym release
   and provenance, and an operator re-ran a merge that had already applied. It
-  is now a warning that the counts may be stale until the next write to each
-  file's documents, as it already was after a failed merge.
+  is now a warning that the counts may be stale, as it already was after a
+  failed merge. Writing a file's documents does not correct a stale count
+  (document writes only add or remove their own references); a later merge of
+  documents or files into the namespace recounts them.

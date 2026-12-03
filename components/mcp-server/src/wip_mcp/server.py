@@ -5309,7 +5309,8 @@ async def start_restore(
     definition matches but its label, description or a term's names differ,
     the target's win and the difference is reported (under
     extend_terminologies the target's copy of an active term also gains the
-    archive's names, and a target term that is not active gains none).
+    archive's names; a target term that is not active gains none, and a term
+    the archive retired gives none).
     Templates are matched by (value, version) unless align_templates is set;
     a template the target holds with no version number in common with the
     archive is refused, naming align_templates. See its description below.
@@ -5385,7 +5386,8 @@ async def start_restore(
         extend_terminologies: Merge only — add terms the target's terminology
             is missing, and give the target's copy of an active term the names
             only the archive's copy has; a target term that is not active
-            (deprecated or inactive) gains none.
+            (deprecated or inactive) gains none, and a term the archive
+            retired gives none.
         align_templates: Merge only — for an archive from another install,
             whose template version numbers do not line up with the target's
             (a fresh bootstrap holds v1 while the archive's history runs to

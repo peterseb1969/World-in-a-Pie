@@ -93,7 +93,8 @@ how many. Where a definition matches but its label, description or a term's
 names differ, the target's win and the difference is reported; under
 `extend_terminologies` the target's copy of an active term also gains the names
 only the archive's copy has (a target term that is not active — deprecated or
-inactive — gains none), and the report names the names kept and added. A
+inactive — gains none, and a term the archive retired gives none), and the
+report names the names kept and added. A
 term's names compare as a set, one per (value, type, language), each name
 whole: a name whose description, source or preferred flag differs is a
 difference too, and the target's copy stands. A terminology's

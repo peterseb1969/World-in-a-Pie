@@ -2418,6 +2418,22 @@ def _partial_merge_error(exc: Exception, written: dict[str, list[str]]) -> Resto
     )
 
 
+def _stage_writes_definitions(stage: _StagedMerge) -> bool:
+    """Whether the definitions step has anything to write for this namespace:
+    definitions the opt-ins add, names extend_terminologies adds, retirements
+    to carry, or the plan's definition rows and their Registry entries. A
+    step with none writes nothing, so it is not recorded as written."""
+    plan = stage.definitions
+    if any(plan.to_add.values()) or plan.extend_names or plan.retire_terms:
+        return True
+    for entity_type in _MERGE_DEFINITION_TYPES:
+        rows = stage.built.get(entity_type)
+        if rows is not None and rows.to_insert:
+            return True
+    entries = stage.built.get("registry_entries")
+    return any(_is_definition_entry(e) for e in (entries.to_insert if entries else []))
+
+
 def _refuse_left_out_references(namespace: str, left_out: list[str]) -> NoReturn:
     """Refuse a merge whose documents reference documents align_templates
     left out as unplaceable."""
@@ -6027,8 +6043,11 @@ class DirectRestoreEngine:
         """Write every planned namespace in two steps across all of them:
         definitions first, then the documents and what is left. What each target
         has received is kept in ``self.result["written"]``, and a failure after
-        the first write carries it. The Registry has accounted for the entry
-        ids already (_commit_staged_merges)."""
+        the first write carries it: a step is recorded once it has written, so
+        a definitions step with nothing to write is not, and the documents are
+        recorded as soon as they land, before the steps that follow them. The
+        Registry has accounted for the entry ids already
+        (_commit_staged_merges)."""
         written: dict[str, list[str]] = {stage.tgt: [] for stage in staged}
         self.result["written"] = written
         try:
@@ -6037,13 +6056,13 @@ class DirectRestoreEngine:
                     stage.tgt, stage.definitions, stage.remapper, batch_size,
                 )
                 await self._apply_merge_definitions(stage.tgt, stage.built, batch_size)
-                written[stage.tgt].append("definitions")
+                if _stage_writes_definitions(stage):
+                    written[stage.tgt].append("definitions")
             for stage in staged:
                 await self._apply_staged_merge(
-                    stage, archive_path, manifest, raw_manifest,
+                    stage, archive_path, manifest, raw_manifest, written[stage.tgt],
                     policy=policy, batch_size=batch_size, skip_documents=skip_documents,
                 )
-                written[stage.tgt].append("documents")
         except Exception as exc:
             if not any(written.values()):
                 raise
@@ -6055,6 +6074,7 @@ class DirectRestoreEngine:
         archive_path: Path,
         manifest: Any,
         raw_manifest: Any,
+        written: list[str],
         *,
         policy: dict[str, Any],
         batch_size: int,
@@ -6062,13 +6082,16 @@ class DirectRestoreEngine:
     ) -> None:
         """Write one planned namespace's documents, files and remaining
         entries (its definitions are written already), then record what
-        arrived."""
+        arrived. ``written`` is the target's list in the result: "documents"
+        goes on it once they have landed, so a failure in the steps after
+        them still reports them as written."""
         src, tgt, built = stage.src, stage.tgt, stage.built
         await self._apply_merge(
             tgt, built, stage.doc_groups or {},
             on_clash=policy["on_clash"], older_versions=policy["older_versions"],
             batch_size=batch_size, streamed=stage.streamed,
         )
+        written.append("documents")
         await self._release_retired_synonyms(tgt)
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         # A merge adds to a namespace that already holds data, so its
@@ -6970,8 +6993,10 @@ class DirectRestoreEngine:
                     self._emit(
                         "warning",
                         f"[{namespace}] the file reference recount after the failed "
-                        f"merge failed too ({exc}); counts may be stale until the next "
-                        "write to each file's documents",
+                        f"merge failed too ({exc}); file reference counts may be "
+                        "stale. Writing a file's documents does not correct them; "
+                        "a later merge of documents or files into this namespace "
+                        "recounts them",
                     )
             raise
         if recount:
@@ -6986,8 +7011,9 @@ class DirectRestoreEngine:
                 self._emit(
                     "warning",
                     f"[{namespace}] the file reference recount after the merge "
-                    f"failed ({exc}); counts may be stale until the next write to "
-                    "each file's documents",
+                    f"failed ({exc}); file reference counts may be stale. Writing "
+                    "a file's documents does not correct them; a later merge of "
+                    "documents or files into this namespace recounts them",
                 )
 
         held = self._held_claims.pop(namespace, (0, 0))
@@ -7325,11 +7351,17 @@ class DirectRestoreEngine:
         try:
             landed = await self._landed_rows(collection, namespace, rows)
         except Exception as check:
+            if older_versions == "keep":
+                outcome = (
+                    "their older versions stay active, as older_versions=keep "
+                    "has it"
+                )
+            else:
+                outcome = "a document in it may hold two active versions"
             return RestoreEngineError(
                 f"{exc} — in '{namespace}', which of the {len(rows)} overwriting "
                 f"version(s) in that batch were written could not be checked "
-                f"({check}): a document in it may hold two active versions. The "
-                "merge stopped there."
+                f"({check}): {outcome}. The merge stopped there."
             )
         try:
             await _retire_superseded(collection, namespace, landed, older_versions)
