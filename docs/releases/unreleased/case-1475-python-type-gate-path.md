@@ -20,15 +20,14 @@ version, an unknown tree — stops the audit with the gate's own message instead
 of counting as zero errors. The audit workflow installs the version the gate
 pins, beside its radon pin.
 
-Three texts drew the gate line where the wrapper does not: they said a run of
-chosen tests skips the gate, and named `-k` beside a file. The split is on
-paths. Any path argument — a file, a nodeid, or a directory, `tests/` or `tests`
-alone — is a selection rather than the suite and skips the gate, while a `-k`/`-m`
+Three texts drew the gate line in the wrong place: they said a run of chosen
+tests skips the gate, and named `-k` beside a file. The split is on paths. Any
+path argument — a file, a nodeid, or a directory, `tests/` or `tests` alone — is
+a selection rather than the suite and skips the gate, while a `-k`/`-m`
 selection carries no path and reaches it. The wrapper's header also never said
-the run exits 1 on a type error after green tests. Corrected in
-`scripts/wip-test.sh`, `docs/slash-commands/backend/wip-check.md` and the
-CASE-1438 fragment, whose advice to install 2.4.0 by hand the wrapper and CI
-now do themselves.
+the run exits 1 on a type error after green tests. All three now read as the
+code does: `scripts/wip-test.sh`, `docs/slash-commands/backend/wip-check.md`
+and the CASE-1438 fragment.
 
 **Action:** none for apps or operators. A contributor running
 `./scripts/quality-audit.sh` in a venv with another mypy is told which version
