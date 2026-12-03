@@ -24,6 +24,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from pymongo.errors import BulkWriteError
 
 from document_store.services.backup_engine import (
     COLLECTION_MAP,
@@ -32,7 +33,7 @@ from document_store.services.backup_engine import (
     _StagedMerge,
 )
 from document_store.services.merge_definitions import DefinitionsPlan
-from document_store.services.merge_plan import EntityPlan
+from document_store.services.merge_plan import Clash, EntityPlan
 
 POLICY = {"on_clash": "skip", "older_versions": "retire"}
 
@@ -118,6 +119,17 @@ class _CollectionHoldingOneAppendedHead:
 
     async def update_many(self, spec: dict, update: dict) -> Any:
         return MagicMock(modified_count=1)
+
+
+class _CollectionRejectingOneRowOfTheBatch:
+    """A collection whose batch insert comes back with one row refused, as a
+    duplicate key does: with ``ordered=False`` the driver wrote the rest of the
+    batch and reports the one it did not."""
+
+    async def insert_many(self, rows: list[dict[str, Any]], ordered: bool = False) -> None:
+        raise BulkWriteError(
+            {"writeErrors": [{"index": 0, "code": 11000, "errmsg": "duplicate key"}]}
+        )
 
 
 async def _write(eng: DirectRestoreEngine, *, definitions: bool = True) -> None:
@@ -255,6 +267,64 @@ async def test_the_rows_a_failed_overwrite_batch_left_record_the_documents():
 
     assert written == ["documents"]
     assert "1 of 2 overwriting version(s) in that batch were written" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_the_rows_a_bulk_error_left_in_a_batch_record_the_documents():
+    """A batch Mongo refused row by row still took the others: those rows are
+    the documents step's write, so the step is named as the error leaves."""
+    eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
+    written: list[str] = []
+    eng._documents_step = written
+    rows = [{"document_id": "D1"}, {"document_id": "D2"}]
+
+    with pytest.raises(RestoreEngineError) as refused:
+        await eng._insert_batch(_CollectionRejectingOneRowOfTheBatch(), rows, "documents")
+
+    assert written == ["documents"]
+    assert "Bulk insert failed for documents" in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_document_replaced_in_place_records_the_documents():
+    """A versioned:false clash the policy takes over is replaced in place, not
+    inserted: that row is one the documents step wrote, so it names the step."""
+    eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
+    written: list[str] = []
+    eng._documents_step = written
+    archive_head = {
+        "document_id": "D1", "template_id": "TPL-1", "version": 1, "status": "active",
+    }
+    target_head = {
+        "document_id": "D1", "template_id": "TPL-1", "version": 1, "revision": 1,
+        "status": "active",
+    }
+    plan = EntityPlan(
+        "documents", diffable=False,
+        clashes=[Clash(entity=archive_head, targets=[target_head])],
+    )
+    replaced: list[dict[str, Any]] = []
+
+    class _CollectionReplacingInPlace:
+        async def replace_one(self, spec: dict, row: dict[str, Any]) -> Any:
+            replaced.append(row)
+            return MagicMock(matched_count=1)
+
+    async def versioned(namespace, template_ids):
+        return {"TPL-1": False}
+
+    async def full_heads(collection, namespace, clashes):
+        return {}
+
+    eng._template_versioned_flags = versioned
+    eng._full_target_heads = full_heads
+    docs_db, docs_coll = COLLECTION_MAP["documents"]
+    eng._mongo = {docs_db: {docs_coll: _CollectionReplacingInPlace()}}
+
+    await eng._overwrite_documents("ns", plan, {}, on_clash="overwrite", batch_size=10)
+
+    assert len(replaced) == 1
+    assert written == ["documents"]
 
 
 @pytest.mark.asyncio
