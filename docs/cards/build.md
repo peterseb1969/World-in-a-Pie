@@ -100,6 +100,7 @@ router.use(express.json())   // body parsers AFTER the proxy
 - G4 Client lib: single-item methods/hooks throw on item failure; bulk methods return `BulkResponse` (see PoNIF #4 below). Typed errors: `WipValidationError` (400/422), `WipNotFoundError`, `WipConflictError`, `WipAuthError` (401/403), `WipServerError`, `WipNetworkError`, `WipBulkItemError` (`errorCode`, `index`, `details`).
 - G5 Data entry: forms via `useFormSchema(templateValue, { namespace })`; edit forms pass `version: doc.template_version` (term → `useTerms`, reference → `resolveReference(client, …)`, file → `useUploadFile`). Files: upload, then link its file ID now (an unlinked file is an orphan). Bulk import: preview, map columns → validate → create → report created/updated/failed per row.
 - G6 Errors: 400/422 → inline field errors, keep form. 401 → "session expired", keep form. 403 → "not permitted", no re-login. 404 → message + back link. 5xx/network → persistent banner + retry button. Success toast ~3s. Only GETs auto-retry (502/503/504), never a write.
+  The `useReportQuery`/`useIntegrityCheck` hooks don't retry these calls either — pass `retry` to override.
 - G7 Testing: data-layer tests vs live WIP in a test namespace (create, re-create → v2, bad term, bad reference, query, file round-trip). Vitest + Testing Library for components; Playwright for ≥1 create→view→update E2E. Done = all pass + health 200 + README.
 
 ## PoNIF #3 — identity (client consequences)
