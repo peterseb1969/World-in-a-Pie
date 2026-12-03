@@ -171,10 +171,7 @@ def run_typecheck(lib_dir: Path) -> str:
         ) from exc
     output = proc.stdout + proc.stderr
     if proc.returncode != 0 and not has_diagnostic(output):
-        raise RuntimeError(
-            f"npm run typecheck:tests exited {proc.returncode} without a tsc diagnostic — "
-            "the run checked nothing"
-        )
+        raise RuntimeError(f"npm run typecheck:tests exited {proc.returncode} without a tsc diagnostic")
     return output
 
 
@@ -282,8 +279,8 @@ def report(results: list[LibResult]) -> int:
         else:
             print(f"{lib.name}: {lib.total} type error(s) in {len(lib.test_files)} test file(s)")
     if any(lib.problems for lib in results):
-        # The hint points at type errors; a run blocked before it checked
-        # anything has none, and `npm run typecheck:tests` would show nothing.
+        # "fix them" points at type errors: a run blocked before it checked
+        # anything has none to fix, and its exit code already carries the failure.
         if any(lib.total for lib in results):
             print("fix them: `npm run typecheck:tests` in the lib shows each error where it is")
         return 1
