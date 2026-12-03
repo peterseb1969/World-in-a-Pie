@@ -10,7 +10,7 @@ import { WipNetworkError } from '../src/errors'
 // three full exports for one slow table, three store scans for one integrity
 // check. Therefore an attempt that ends without an answer — a timeout, or a
 // connection that broke mid-call — is final. A 502/503/504, where nothing ran,
-// still starts another attempt, and that attempt gets a timer of its own.
+// still starts another attempt on a GET, and that attempt gets a timer of its own.
 
 // Every method that carries a floor, keyed by the file and method it is defined
 // in, with the budget it asks for. The last describe pins this list against the

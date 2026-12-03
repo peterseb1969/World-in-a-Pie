@@ -24,7 +24,7 @@ const REPORT_QUERY_STALE_TIME = 10_000 // 10s — report data is eventually cons
 // for the same server-side work four times. A caller who wants retries passes
 // `retry` itself. That key is resolved after the options spread, because a spread
 // writes `retry` even when its value is undefined, and undefined sends the query
-// back to TanStack's default of 3.
+// back to TanStack's own default — 3 retries in the browser, 0 during SSR.
 
 /**
  * Execute a read-only SQL query against the PostgreSQL reporting layer.

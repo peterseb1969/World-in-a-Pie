@@ -79,8 +79,9 @@ describe('floored reporting hooks do not retry on top of the client', () => {
 
   it('an explicit retry: undefined keeps the no-retry default', async () => {
     // Passing the option as `undefined` still writes the key, so an options
-    // spread that comes after the default hands `retry` back to TanStack — and
-    // its fallback (retryer.ts: `config.retry ?? 3`) is three retries.
+    // spread that comes after the default hands `retry` back to TanStack, and its
+    // fallback (`retryer.ts`: `config.retry ?? (isServer ? 0 : 3)`) is three
+    // retries in the browser.
     const client = createMockClient()
     const { Wrapper } = createWrapper(client)
     const scan = renderHook(() => useIntegrityCheck(undefined, { retry: undefined }), { wrapper: Wrapper })
