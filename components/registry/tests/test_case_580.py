@@ -150,6 +150,25 @@ class TestResolveAccessibleNamespaces:
         assert "case580-ungranted" not in accessible
 
 
+    @pytest.mark.asyncio
+    async def test_archived_namespace_with_a_grant_included_locked_not(self, client: AsyncClient):
+        """A reader's list holds an archived namespace they read (archiving
+        hides nothing) and never a locked one, as an administrator's does."""
+        await NamespaceGrant.delete_all()
+        for prefix, status in (("case1462-shelved", "archived"), ("case1462-locked", "locked")):
+            await Namespace(prefix=prefix, status=status).insert()
+            await NamespaceGrant(
+                namespace=prefix, subject="bob@example.com", subject_type="user",
+                permission="read", granted_by="test-admin",
+            ).insert()
+        user = UserIdentity(
+            user_id="bob", username="bob", email="bob@example.com", groups=[], auth_method="jwt",
+        )
+        accessible = await resolve_accessible_namespaces(user)
+        assert "case1462-shelved" in accessible
+        assert "case1462-locked" not in accessible
+
+
 # ──────────────────────────────────────────────────────────────────────
 # browse_entries / unified_search — end-to-end scoping
 

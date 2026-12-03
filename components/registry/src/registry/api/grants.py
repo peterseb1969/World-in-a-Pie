@@ -300,8 +300,10 @@ async def resolve_accessible_namespaces(identity: UserIdentity) -> list[str]:
     """The prefixes of the namespaces a directly-calling identity may read.
 
     Always a list: an administrator gets every namespace except one locked
-    for deletion, so a listing filtered by it drops a locked namespace for
-    every caller. Used by the registry's own enumeration endpoints to scope
+    for deletion, anyone else those of them they can read (an archived one
+    included), so a listing filtered by it drops a locked namespace for every
+    caller and agrees with reading a namespace by name. Used by the
+    registry's own enumeration endpoints to scope
     listings to the caller's grants, the same way the stores scope their
     listings via wip_auth.permissions. This is the in-process twin of the
     service-to-service ``/my/accessible-namespaces`` endpoint: the identity
@@ -311,11 +313,12 @@ async def resolve_accessible_namespaces(identity: UserIdentity) -> list[str]:
     if is_superadmin(identity):
         return await _unlocked_namespaces()
 
-    all_ns = await Namespace.find({"status": "active"}).to_list()
+    # Anyone else: the same namespaces, those they can read, an archived one
+    # included (archiving stops new entries; it hides nothing).
     return [
-        ns.prefix
-        for ns in all_ns
-        if await _resolve_permission(identity, ns.prefix) != "none"
+        prefix
+        for prefix in await _unlocked_namespaces()
+        if await _resolve_permission(identity, prefix) != "none"
     ]
 
 
@@ -806,7 +809,10 @@ async def accessible_namespaces_internal(
     Returns the list of namespace prefixes the user can access, plus
     whether they are a superadmin. A superadmin's list is every namespace
     except one locked for deletion: the list, not the flag, is what a
-    listing filters by.
+    listing filters by. Anyone else's is those same namespaces that they can
+    read: an archived namespace included, as permission resolution reads it
+    (archiving stops new entries, it hides nothing), so a listing that names
+    no namespace agrees with reading the namespace by name.
 
     The user's groups travel in the X-User-Groups header, as for check-permission.
 
@@ -830,11 +836,10 @@ async def accessible_namespaces_internal(
     if is_superadmin(synthetic):
         return {"namespaces": await _unlocked_namespaces(), "is_superadmin": True}
 
-    all_ns = await Namespace.find({"status": "active"}).to_list()
     accessible = []
-    for ns in all_ns:
-        perm = await _resolve_permission(synthetic, ns.prefix)
+    for prefix in await _unlocked_namespaces():
+        perm = await _resolve_permission(synthetic, prefix)
         if perm != "none":
-            accessible.append(ns.prefix)
+            accessible.append(prefix)
 
     return {"namespaces": accessible, "is_superadmin": False}

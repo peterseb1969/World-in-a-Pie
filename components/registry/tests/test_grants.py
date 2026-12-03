@@ -657,6 +657,30 @@ class TestAccessibleNamespacesInternal:
         assert "vendor2" not in data["namespaces"]
 
     @pytest.mark.asyncio
+    async def test_accessible_namespaces_include_an_archived_one_read_is_granted_on(
+        self, client: AsyncClient, auth_headers: dict,
+    ):
+        """Archiving stops new entries and hides nothing: a reader of an
+        archived namespace finds it in the list every unscoped listing filters
+        by, as reading it by name already allows. A locked one stays out."""
+        for prefix, status in (("arch-read", "archived"), ("lock-read", "locked")):
+            await Namespace(prefix=prefix, status=status).insert()
+            await NamespaceGrant(
+                namespace=prefix, subject="archive-reader@example.com",
+                subject_type="user", permission="read", granted_by="test",
+            ).insert()
+        response = await client.get(
+            "/api/registry/my/accessible-namespaces",
+            params={"user_id": "archive-reader", "email": "archive-reader@example.com"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_superadmin"] is False
+        assert "arch-read" in data["namespaces"]
+        assert "lock-read" not in data["namespaces"]
+
+    @pytest.mark.asyncio
     async def test_accessible_namespaces_no_grants(self, client: AsyncClient, auth_headers: dict):
         """Test that a user with no grants gets an empty list."""
         response = await client.get(
