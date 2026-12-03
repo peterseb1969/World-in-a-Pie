@@ -17,9 +17,12 @@ pinned to 2.4.0, since the gate compares output and a mypy release changes what
 it reports. Each of those components' CI jobs runs it after installing the
 component's requirements, so calls into wip-auth are checked against the
 library in the same checkout. `scripts/wip-test.sh <component>` runs it after a
-whole-suite run of a gated component, so a green local run is green in CI; a
-run of chosen tests skips it. `./scripts/check-types.sh --list` names the gated
-trees.
+whole-suite run of a gated component, installing that mypy first as CI's job
+does, so a green local run is green in CI; a run given a path argument — a
+file, a nodeid, or a directory, `tests/` or `tests` alone — skips it, and a
+`-k` selection with no path does not. `./scripts/check-types.sh --list` names
+the gated trees.
 
-**Action:** none for operators. A contributor whose venv has another mypy is
-told to install 2.4.0.
+**Action:** none for operators. `scripts/wip-test.sh` and the CI jobs install
+that mypy; running `scripts/check-types.sh` on its own names the version it
+found and how to install the pinned one.

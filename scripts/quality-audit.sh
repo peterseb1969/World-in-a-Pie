@@ -289,21 +289,25 @@ STEP_START=$(date +%s)
 
 MYPY_TOTAL=0
 
-for component_dir in \
-    "$ROOT_DIR/components/registry/src" \
-    "$ROOT_DIR/components/def-store/src" \
-    "$ROOT_DIR/components/template-store/src" \
-    "$ROOT_DIR/components/document-store/src" \
-    "$ROOT_DIR/components/reporting-sync/src" \
-    "$ROOT_DIR/components/ingest-gateway/src" \
-    "$ROOT_DIR/components/mcp-server/src" \
-    "$ROOT_DIR/libs/wip-auth/src"; do
-
-    component_name=$(echo "$component_dir" | sed "s|$ROOT_DIR/||" | sed 's|/src||' | sed 's|/|-|g')
-    mypy "$component_dir" --config-file "$ROOT_DIR/pyproject.toml" \
-        --no-error-summary \
-        > "$RAW_DIR/mypy-${component_name}.txt" 2>&1 || true
-    count=$(grep -c '^.*: error:' "$RAW_DIR/mypy-${component_name}.txt" 2>/dev/null || true)
+# The gate owns the list of source trees held at zero errors; ask it, so the
+# audit covers what CI covers.
+#
+# The per-tree files are merged by glob further down, so clear the previous
+# run's before writing this one's.
+rm -f "$RAW_DIR"/mypy-*.txt
+for name in $("$ROOT_DIR/scripts/check-types.sh" --list); do
+    rc=0
+    "$ROOT_DIR/scripts/check-types.sh" "$name" \
+        > "$RAW_DIR/mypy-${name}.txt" 2>&1 || rc=$?
+    # 1 is mypy reporting errors, which the count below picks up. Anything
+    # above 1 is the gate refusing to run at all — another mypy version, an
+    # unknown tree — and counting that as zero errors would read as clean.
+    if [ "$rc" -gt 1 ]; then
+        fail "mypy: $name did not run (check-types.sh exit $rc):"
+        cat "$RAW_DIR/mypy-${name}.txt"
+        exit 1
+    fi
+    count=$(grep -c '^.*: error:' "$RAW_DIR/mypy-${name}.txt" 2>/dev/null || true)
     count=${count:-0}
     MYPY_TOTAL=$((MYPY_TOTAL + count))
 done

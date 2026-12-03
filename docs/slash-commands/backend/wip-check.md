@@ -34,7 +34,7 @@ npx eslint <file>                        # TS/JS — run from the dir with the r
 ```bash
 ./scripts/wip-test.sh <component>
 ```
-Do not hand-roll `cd && PYTHONPATH=src pytest` — that's the failure pattern the wrapper prevents (`feedback_use_wip_test_sh.md`). For a gated component (`./scripts/check-types.sh --list`), a whole-suite run of `wip-test.sh` also runs that type check after the tests, and a type error fails the run as it fails CI. A run of chosen tests (a file, `-k`) skips it.
+Do not hand-roll `cd && PYTHONPATH=src pytest` — that's the failure pattern the wrapper prevents (`feedback_use_wip_test_sh.md`). For a gated component (`./scripts/check-types.sh --list`), a whole-suite run of `wip-test.sh` also runs that type check after the tests, installing the gate's pinned mypy first as CI's job does, and a type error fails the run as it fails CI. A run given a path argument — a file, a nodeid, or a directory, `tests/` or `tests` alone — is a selection rather than the suite and skips the check; a `-k`/`-m` selection with no path reaches it.
 
 #### 4. Security scan (changed files)
 - `dev_master_key_for_testing` in non-test files (fixture key, not for runtime)

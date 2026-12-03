@@ -60,7 +60,8 @@
 # rerun what overlaps.
 #
 # Exits with pytest's exit code (or combined exit code for "all"), 75 when
-# superseded.
+# superseded. A whole-suite run of a gated component exits 1 as well when the
+# type gate scripts/check-types.sh reports a mypy error.
 #
 # Path override: if any positional pytest target is supplied (a file
 # path, a tests/... reference, or a nodeid like tests/x.py::test_y),
@@ -561,11 +562,12 @@ run_python_tests() {
     fi
     local rc=0
     _run_watched "$name" "$dir" tests/ ${xdist_args[@]+"${xdist_args[@]}"} "$@" || rc=$?
-    # A whole-suite run also runs the type gate CI runs for this component,
-    # so a green run here is green there. A run of chosen tests does not:
-    # it is not what CI runs, and the type check is not cheap.
+    # The suite passed and no path argument was given (one returned above),
+    # so this also runs the type gate CI runs for the component: a green run
+    # here is green there. A -k/-m selection carries no path and still reaches
+    # it. --install puts the gate's pinned mypy in this venv, as CI's job does.
     if (( rc == 0 )) && "$REPO_ROOT/scripts/check-types.sh" --is-gated "$name"; then
-        "$REPO_ROOT/scripts/check-types.sh" "$name" || rc=1
+        "$REPO_ROOT/scripts/check-types.sh" --install "$name" || rc=1
     fi
     return "$rc"
 }
