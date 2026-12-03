@@ -8,7 +8,7 @@ scaffold's plain record with commit_sha optional. Merging one such
 namespace's archive into the other matches the two templates by value.
 
 Matched by (value, version), the drift refuses the merge. With
-align_templates, an archive version maps onto a target version whose schema
+align_templates, each decided version maps onto a target version whose schema
 can take its documents — and neither app's record schema can take the
 other's (KB's records carry fields Cooking's record lacks; Cooking's would
 miss fields KB's requires). The supported way through is a target-side
