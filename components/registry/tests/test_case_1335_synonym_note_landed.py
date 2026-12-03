@@ -6,9 +6,10 @@ Review of 6775e205 (CASE-1272) found the note taken from a planned position:
 added that synonym first and the re-read answered the item already_exists, the
 entry was stamped with the words of the addition that did not land and dropped
 the words of the one that did. /synonyms/remove picked the last removal it
-planned, which a re-read can also un-land. The note now comes from the same
-outcomes the items are answered from, and remove follows add in taking the
-first that landed.
+planned, which a re-read can also un-land. The note now comes from the
+changes the write that stuck applied (all planned when the first write lands,
+else those the re-read applies), and remove follows add in taking the first
+that landed.
 
 Provenance: CASE-1335.
 """

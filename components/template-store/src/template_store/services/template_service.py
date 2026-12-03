@@ -1748,21 +1748,27 @@ class TemplateService:
     ) -> dict | None:
         """The old and new parent when ``proposed`` inherits from another
         template or version than ``existing``, else None. A request that
-        does not send extends keeps the existing parent; extends compares
-        by what it resolves to (value, ns:VALUE and id are one parent)."""
-        if isinstance(proposed, CreateTemplateRequest) and not (
-            {"extends", "extends_version"} & proposed.model_fields_set
-        ):
-            return None
-        if existing.extends_version == proposed.extends_version and (
+        does not send extends keeps the existing parent, and one that leaves
+        extends or extends_version unset keeps that half, as the write does;
+        extends compares by what it resolves to (value, ns:VALUE and id are
+        one parent)."""
+        extends, extends_version = proposed.extends, proposed.extends_version
+        if isinstance(proposed, CreateTemplateRequest):
+            if not ({"extends", "extends_version"} & proposed.model_fields_set):
+                return None
+            if extends is None:
+                extends = existing.extends
+            if extends_version is None:
+                extends_version = existing.extends_version
+        if existing.extends_version == extends_version and (
             await TemplateService._refs_equivalent(
-                existing.extends, proposed.extends, "template", namespace,
+                existing.extends, extends, "template", namespace,
             )
         ):
             return None
         return {
             "old": {"extends": existing.extends, "extends_version": existing.extends_version},
-            "new": {"extends": proposed.extends, "extends_version": proposed.extends_version},
+            "new": {"extends": extends, "extends_version": extends_version},
         }
 
     @staticmethod

@@ -201,3 +201,86 @@ async def test_an_unreadable_template_store_fails_the_item_not_the_request(
     assert judged["status"] == "error" and judged["error_code"] == "internal_error"
     assert judged["details"]["rule"] == "bare_identity_synonym"
     assert qualified["status"] == "added", qualified
+
+
+# CASE-1521 (review of f63396e9): the walk asks for a missing ancestor once,
+# and the merge door answers an unreadable template like the other doors.
+
+
+@pytest.mark.asyncio
+async def test_an_ancestor_that_does_not_exist_is_asked_for_once(client: AsyncClient, monkeypatch):
+    from registry.services import bare_identity
+
+    child = await _child_template(f"tpl-gone-{uuid.uuid4().hex[:8]}")
+    collection = type(_templates())
+    original = collection.find
+    asked: list[list[str]] = []
+
+    def counting(self, query=None, *args, **kwargs):
+        asked.append(list(query["template_id"]["$in"]))
+        return original(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(collection, "find", counting)
+    rows = await bare_identity._template_rows({child})
+
+    assert len(asked) == 2, asked
+    assert asked[0] == [child]
+    assert rows[child][0] == []
+
+
+@pytest.mark.asyncio
+async def test_a_merge_whose_template_cannot_be_read_names_both_entries_and_the_rule(
+    client: AsyncClient, auth_headers: dict, monkeypatch,
+):
+    from registry.services import bare_identity
+
+    by_code = await _document(client, auth_headers, await _template(["code"]))
+    by_title = await _document(client, auth_headers, await _template(["title"]))
+    assert (await _add(client, auth_headers, by_title, {"code": "X"}))["status"] == "added"
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("template-store database unavailable")
+
+    monkeypatch.setattr(bare_identity, "_template_rows", broken)
+    resp = await client.post(f"{BASE}/synonyms/merge", headers=auth_headers, json=[{
+        "preferred_id": by_code, "deprecated_id": by_title,
+    }])
+
+    assert resp.status_code == 200
+    result = resp.json()["results"][0]
+    assert result["status"] == "error", result
+    assert (result["preferred_id"], result["deprecated_id"]) == (by_code, by_title)
+    assert result["details"]["rule"] == "bare_identity_synonym"
+    deprecated = await RegistryEntry.find_one(RegistryEntry.entry_id == by_title)
+    assert deprecated.status == "active" and deprecated.merged_into is None
+
+
+@pytest.mark.asyncio
+async def test_an_activation_whose_template_cannot_be_read_refuses_only_what_the_rule_judges(
+    client: AsyncClient, auth_headers: dict, monkeypatch,
+):
+    """A failed template read refuses the item carrying a synonym the rule
+    would judge, with the rule; an item with nothing to judge activates."""
+    from registry.services import bare_identity
+
+    template_id = await _template(["code"])
+    judged, plain = await _provision(
+        client, auth_headers, entity_type="documents", defer_claim=True, count=2,
+    )
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("template-store database unavailable")
+
+    monkeypatch.setattr(bare_identity, "_template_rows", broken)
+    resp = await client.post(f"{BASE}/entries/activate", headers=auth_headers, json=[
+        {"entry_id": judged, "composite_key": {"ns": NAMESPACE, "template_id": template_id, "n": 1},
+         "synonyms": [{"synonym_composite_key": {"code": "A-1"}}]},
+        {"entry_id": plain, "composite_key": {"ns": NAMESPACE, "template_id": template_id, "n": 2}},
+    ])
+
+    assert resp.status_code == 200
+    first, second = resp.json()["results"]
+    assert first["status"] == "error" and first["entry_id"] == judged
+    assert first["details"]["rule"] == "bare_identity_synonym"
+    assert second["status"] == "activated", second
+    assert (await RegistryEntry.find_one(RegistryEntry.entry_id == judged)).status == "reserved"

@@ -5,7 +5,9 @@ The rule is template-store's (``TemplateService._effective_identity``, what
 GET /templates serves). Other services judge documents by it from raw
 template rows, without template-store's resolver: the Registry's synonym
 doors and the restore's archive pre-check. Both use this one walk, so they
-cannot disagree about the same template.
+agree with each other about the same template. The walk follows ``extends``
+only; template-store follows the pinned ``extends_version``, so the two
+differ when a template's pinned parent version is missing.
 """
 
 from collections.abc import Mapping, Sequence
@@ -27,9 +29,11 @@ def effective_identity_fields(
     template or ancestor missing from ``rows`` ends the walk with no fields,
     as does a cycle: such a template cannot be judged. The Registry's
     synonym doors and the restore's archive pre-check use this, so they
-    cannot disagree about the same template. document-store's restore
-    rehash walks the chain by pinned version instead (it also needs each
-    version's fields), with the same nearest-declared rule.
+    agree with each other; it ignores ``extends_version``, so it can differ
+    from template-store when a pinned parent version is missing.
+    document-store's restore rehash walks the chain by pinned version
+    instead (it also needs each version's fields), with the same
+    nearest-declared rule.
     """
     seen: set[str] = set()
     tid: str | None = template_id

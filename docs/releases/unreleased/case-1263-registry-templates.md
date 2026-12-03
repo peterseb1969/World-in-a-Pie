@@ -26,7 +26,10 @@ namespace would refuse to restore. Three gaps are closed:
 - **An unreadable template-store** made `/synonyms/add` and
   `/entries/register` fail the whole request with a 500. Each document
   synonym the rule would judge is now refused per item (`internal_error`,
-  rule `bare_identity_synonym`); other items go through.
+  rule `bare_identity_synonym`); other items go through. `/synonyms/merge`
+  answers such an item the same way, with its `preferred_id` and
+  `deprecated_id`. `/entries/activate` failed every item of the request
+  that set a key; it now refuses only an item carrying such a synonym.
 
 ### A namespace locked for deletion refuses a privileged writer's references into it
 
@@ -55,7 +58,9 @@ while it is being deleted.
   new parent could require fields the diff does not list (they are
   inherited, not declared); every document then failed the migration. The
   diff now carries `parent_changed`, and `migration.eligible` is `null`
-  with a pointer to the dry run.
+  with a pointer to the dry run. A re-post that leaves `extends` or
+  `extends_version` unset keeps that half, and `parent_changed` reports the
+  kept value.
 - A changed `default_value` alone was reported as a modified field
   (`modified_existing`, migration not eligible), and kept two otherwise
   identical template versions apart when a merge aligned templates. It is

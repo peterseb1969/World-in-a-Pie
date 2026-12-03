@@ -25,7 +25,6 @@ from ..models.entry import RegistryEntry, Synonym
 from ..services.auth import require_api_key
 from ..services.bare_identity import (
     bare_identity_refusal,
-    identity_fields_by_template,
     identity_fields_or_unreadable,
 )
 from ..services.claims import (
@@ -454,8 +453,10 @@ async def _write_synonym_lists(
     caller's text of that entry's first change that landed, taken from
     ``notes`` (per entry, its changes in item order as (synonym hash, text));
     an entry with nothing in ``notes`` is stamped without a note. The note is
-    picked from the outcomes the items are answered from, so a change another
-    request made first never supplies it.
+    taken from the write that stuck: every planned change when the first write
+    lands, else the changes the re-read applies (decided against the entry as
+    re-read, before an unknown first write's outcomes are mapped for the
+    answers), so a change another request made first never supplies it.
 
     Returns (failed entries with their per-item error fields, the outcomes
     re-decided on a re-read, by entry).
@@ -787,9 +788,12 @@ async def _bare_identity_merge_refusal(
     """A merge moves the deprecated entry's keys onto the preferred one: each
     is judged by the rule every other door applies, against the PREFERRED
     entry's template. A synonym that was not bare on its own document (its
-    template's identity is other fields) can be bare on the preferred one."""
+    template's identity is other fields) can be bare on the preferred one.
+    When the template's identity cannot be read, a key the rule would judge
+    refuses the merge with both ids and the rule, as /entries/register,
+    /entries/activate and /synonyms/add answer it."""
     target = (preferred.entity_type, preferred.primary_composite_key)
-    fields = await identity_fields_by_template([target])
+    fields = await identity_fields_or_unreadable([target])
     if not fields:
         return None
     moving = [deprecated.primary_composite_key, *(syn.composite_key for syn in deprecated.synonyms)]

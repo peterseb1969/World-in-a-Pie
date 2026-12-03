@@ -73,7 +73,6 @@ from ..models.namespace import Namespace
 from ..services.auth import require_api_key, require_privileged_key
 from ..services.bare_identity import (
     bare_identity_refusal,
-    identity_fields_by_template,
     identity_fields_or_unreadable,
 )
 from ..services.claims import (
@@ -1586,13 +1585,17 @@ async def _activate_keyed(
             e.entry_id: e
             async for e in RegistryEntry.find({"entry_id": {"$in": list(first_index)}})
         }
-        identity_fields = await identity_fields_by_template(
+        # A template-store read that fails refuses, per item, each synonym
+        # the bare-identity rule would judge (with its rule); other items go
+        # through, as at /entries/register and /synonyms/add.
+        identity_fields = await identity_fields_or_unreadable(
             (loaded[eid].entity_type, items[i].composite_key)
             for eid, i in first_index.items() if eid in loaded and items[i].synonyms
         )
     except Exception as e:
-        # A failed read decides nothing: every keyed item is an error of its
-        # own, never a whole-request 500 (bulk-first, like the keyless path).
+        # A failed read of the entries decides nothing: every keyed item is an
+        # error of its own, never a whole-request 500 (bulk-first, like the
+        # keyless path).
         for i in keyed:
             results[i] = ActivateItemResponse(
                 index=i, status="error", entry_id=items[i].entry_id, **error_fields(e))

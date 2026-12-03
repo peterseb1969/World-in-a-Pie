@@ -48,6 +48,27 @@ async def test_a_new_parent_version_is_not_offered_as_additive(client: AsyncClie
 
 
 @pytest.mark.asyncio
+async def test_a_parent_half_left_unset_is_reported_as_kept(client: AsyncClient, auth_headers: dict):
+    """A re-post that sends only extends_version keeps the parent it extends,
+    as the write does, so parent_changed reports that parent, not None.
+    (Review of f63396e9, CASE-1521.)"""
+    parent = (await _post(client, auth_headers, [_payload("PARENT_1521", fields=[CODE])]))["results"][0]
+    await _post(client, auth_headers, [_payload("PARENT_1521", fields=[CODE, EMAIL])])
+    child = {"value": "CHILD_1521", "fields": [NOTE], "identity_fields": []}
+    await _post(client, auth_headers, [_payload(**child, extends=parent["id"], extends_version=1)])
+
+    result = await _post(client, auth_headers, [_payload(**child, extends_version=2)])
+
+    item = result["results"][0]
+    assert item["status"] == "updated"
+    changed = item["details"]["parent_changed"]
+    assert changed["new"] == {"extends": changed["old"]["extends"], "extends_version": 2}
+    assert changed["old"]["extends"] is not None
+    stored = await Template.find_one({"template_id": item["id"], "version": item["version"]})
+    assert stored.extends == changed["new"]["extends"]
+
+
+@pytest.mark.asyncio
 async def test_a_default_value_change_alone_is_reported_apart(client: AsyncClient, auth_headers: dict):
     status = {"name": "status", "label": "Status", "type": "string", "default_value": "draft"}
     await _post(client, auth_headers, [_payload("PREFILL_1263", fields=[CODE, status])])

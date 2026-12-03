@@ -90,14 +90,17 @@ async def identity_fields_or_unreadable(
 
 async def _template_rows(template_ids: set[str]) -> dict[str, TemplateIdentityRow]:
     """(identity_fields, extends) of each template and of the ancestors the
-    inheritance walk needs, read level by level."""
+    inheritance walk needs, read level by level. A template the read does not
+    find is asked for once, not again on every level."""
     templates = Namespace.get_motor_collection().database.client["wip_template_store"]["templates"]
     rows: dict[str, TemplateIdentityRow] = {}
+    asked: set[str] = set()
     wanted = set(template_ids)
     for _ in range(_MAX_DEPTH):
-        missing = sorted(wanted - rows.keys())
+        missing = sorted(wanted - rows.keys() - asked)
         if not missing:
             break
+        asked.update(missing)
         async for row in templates.find(
             {"template_id": {"$in": missing}},
             {"template_id": 1, "identity_fields": 1, "extends": 1},

@@ -4835,16 +4835,20 @@ class DirectRestoreEngine:
     ) -> None:
         """Add to ``rows`` the templates, and the ancestors their identity
         walk needs, that the archive does not carry, read from this install's
-        template-store level by level (the Registry's doors read the same)."""
+        template-store level by level (the Registry's doors read the same).
+        A template the read does not find is asked for once, not again on
+        every level."""
         if self._mongo is None:
             return
         db_name, coll_name = COLLECTION_MAP["templates"]
         templates = self._mongo[db_name][coll_name]
+        asked: set[str] = set()
         wanted = template_ids
         for _ in range(10):  # inheritance chains are shallow; a cycle stops here
-            missing = sorted(wanted - rows.keys())
+            missing = sorted(wanted - rows.keys() - asked)
             if not missing:
                 return
+            asked.update(missing)
             async for row in templates.find(
                 {"template_id": {"$in": missing}},
                 {"template_id": 1, "identity_fields": 1, "extends": 1},

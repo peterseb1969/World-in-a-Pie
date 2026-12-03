@@ -139,3 +139,41 @@ async def test_a_fresh_restore_of_an_old_archive_writes_nothing(live_registry): 
 
 def test_fresh_restore_no_longer_runs_the_requalify_pass():
     assert not hasattr(backup_engine, "requalify_identity_synonyms")
+
+
+class _CountingTemplates:
+    """A templates collection holding ``rows``, counting the ids each find asks for."""
+
+    def __init__(self, rows: list[dict]) -> None:
+        self.rows = rows
+        self.asked: list[list[str]] = []
+
+    def find(self, query: dict, _projection: dict):
+        ids = query["template_id"]["$in"]
+        self.asked.append(list(ids))
+        found = [r for r in self.rows if r["template_id"] in ids]
+
+        async def rows():
+            for r in found:
+                yield r
+
+        return rows()
+
+
+@pytest.mark.asyncio
+async def test_an_ancestor_this_install_lacks_is_asked_for_once():
+    """A parent the read never finds is not asked for again on every level
+    (review of f63396e9, CASE-1521)."""
+    from document_store.services.backup_engine import COLLECTION_MAP
+
+    db, coll = COLLECTION_MAP["templates"]
+    templates = _CountingTemplates([
+        {"template_id": "CHILD", "identity_fields": [], "extends": "GONE"},
+    ])
+    engine = DirectRestoreEngine({db: {coll: templates}}, None, lambda event: None)
+    rows: dict = {}
+
+    await engine._add_live_template_rows(rows, {"CHILD"})
+
+    assert templates.asked == [["CHILD"], ["GONE"]]
+    assert rows == {"CHILD": ([], "GONE")}
