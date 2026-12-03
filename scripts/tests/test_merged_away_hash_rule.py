@@ -15,8 +15,9 @@ review. A field name held in a variable is invisible to it.
 
 Building a new entry (a dict literal without a spread, a constructor keyword),
 carrying an entry's hash over as it is, and querying by the field are not
-rewrites and are not checked. Activation is the one allowed direct write: it
-gives a reserved entry, which no merge can have touched, its first key.
+rewrites and are not checked. A value that clears the field is allowed, and
+activation is the one write allowed by name: it gives a reserved entry, which
+no merge can have touched, its first key.
 """
 
 from __future__ import annotations

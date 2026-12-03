@@ -16,9 +16,11 @@ was then removed as the losing duplicate. Fixed in one place:
 
 - **One rule for the hash.** A rewrite of an entry's primary key hash computes
   it through `wip_auth.composite_key.entry_key_hash`, which keeps a merged-away
-  entry's hash empty. The writes outside the rule give an entry its first key:
-  register and reserve set the hash as the entry is built, and activation sets
-  it on a reserved entry, which no merge can have touched. A test scans the
+  entry's hash empty. The writes outside the rule either give an entry its
+  first key — register and reserve set the hash as the entry is built, and
+  activation sets it on a reserved entry, which no merge can have touched — or
+  clear the field outright: the merge retiring the merged-away entry, and the
+  hash repair run by `admin_merged_away_hashes --repair`. A test scans the
   services and the libraries for a literal write of the field — an assignment,
   a copied dict, a `$set`, an `update()` keyword or a `setattr` naming it —
   and fails unless the value clears the field, carries an existing hash over,
