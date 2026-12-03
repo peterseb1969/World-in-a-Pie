@@ -562,11 +562,10 @@ run_python_tests() {
     fi
     local rc=0
     _run_watched "$name" "$dir" tests/ ${xdist_args[@]+"${xdist_args[@]}"} "$@" || rc=$?
-    # The suite passed and collected everything (a path argument returned
-    # above), so this also runs the type gate CI runs for the component: a
-    # green run here is green there. A -k/-m selection carries no path and
-    # still reaches it. --install puts the gate's pinned mypy in this venv,
-    # as CI's job does.
+    # The suite passed and no path argument was given (one returned above),
+    # so this also runs the type gate CI runs for the component: a green run
+    # here is green there. A -k/-m selection carries no path and still reaches
+    # it. --install puts the gate's pinned mypy in this venv, as CI's job does.
     if (( rc == 0 )) && "$REPO_ROOT/scripts/check-types.sh" --is-gated "$name"; then
         "$REPO_ROOT/scripts/check-types.sh" --install "$name" || rc=1
     fi
