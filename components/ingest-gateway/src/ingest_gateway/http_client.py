@@ -196,12 +196,14 @@ class IngestHTTPClient:
         except Exception:
             response_data = {"raw": response.text[:1000]}
 
-        # Handle HTTP-level errors. A 5xx, 408 or 429 means the target
-        # could not take the request right now (starting, overloaded,
-        # restarting) — redelivery may succeed. Any other 4xx is a
-        # definitive answer about this request (validation, auth,
-        # not found) that redelivery cannot change.
-        if response.status_code >= 400:
+        # Anything but a 2xx wrote nothing. A 5xx, 408 or 429 means the
+        # target could not take the request right now (starting,
+        # overloaded, restarting) — redelivery may succeed. Any other 4xx
+        # is a definitive answer about this request (validation, auth, not
+        # found) that redelivery cannot change, and so is a redirect: the
+        # client does not follow it, and redelivery to the same URL gets
+        # the same redirect.
+        if not 200 <= response.status_code < 300:
             # Bounded: the outcome is one NATS message, and an outcome too
             # large to publish never reaches its producer.
             detail = response_data.get("detail") if isinstance(response_data, dict) else None

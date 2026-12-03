@@ -174,6 +174,31 @@ async def test_an_outcome_over_max_payload_is_published_with_counts_only():
 
 
 @pytest.mark.asyncio
+async def test_an_oversize_answer_without_counts_is_published_marked_truncated():
+    """A non-bulk answer cut for the bus keeps no counts: it is only marked
+    truncated, and the outcome's status says what happened (review of
+    d60c6a73, CASE-1525)."""
+    bus = _Bus(max_payload=4096)
+    result = _outcome(200, {"payload": "p" * 8192})
+
+    assert await ResultPublisher(bus).publish(result)
+
+    published = json.loads(bus.published[0])
+    assert published["response"] == {"truncated": True}
+    assert (published["status"], published["http_status_code"]) == ("success", 200)
+
+
+@pytest.mark.parametrize("status_code", [301, 302, 307, 308])
+def test_a_redirect_is_a_failure_that_redelivery_cannot_change(status_code):
+    """A redirect wrote nothing: it is not acked as a success (review of
+    d60c6a73, CASE-1525)."""
+    result = _outcome(status_code, {"detail": "moved"})
+
+    assert result.status == IngestResultStatus.FAILED
+    assert result.retryable is False
+    assert result.error == f"HTTP {status_code}: moved"
+
+@pytest.mark.asyncio
 async def test_an_oversize_outcome_is_settled_without_retry(mock_http_client):
     bus = _Bus(max_payload=4096)
     mock_http_client.forward_request = AsyncMock(return_value=_outcome(200, _terms_answer(100)))

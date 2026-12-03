@@ -17,9 +17,11 @@ never be published: the items were written, the message was retried for about
   `id`, `error_code`, `document_id` and `version`, as many as fit;
   `results_truncated` says whether any were left out. Any other answer over the
   bound becomes `{"truncated": true, "raw": …}`.
-- An outcome still over the connection's `max_payload` is published with its
-  answer cut to the counts (`results: []`, `results_truncated: true`) instead
-  of being retried.
+- An outcome still over the connection's `max_payload` is published instead
+  of being retried, with its answer cut to the counts it has (`results: []`,
+  `results_truncated: true`); an answer without counts becomes
+  `{"truncated": true}`. The outcome's `status`, `http_status_code` and
+  `error` are kept.
 
 **Producers:** an outcome's `response` is no longer always the target's full
 answer. Rely on the counts and the item `status`; read other per-item fields
