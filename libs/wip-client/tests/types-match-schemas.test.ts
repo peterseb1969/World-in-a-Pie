@@ -17,8 +17,9 @@ import { CLIENT_ONLY, MAPPED, SERVICES, type Mapping } from './types-schema-map'
 // mention is compared with the component of the same name when exactly one
 // service has one; otherwise it must be mapped or listed as client-only, so a
 // new type cannot slip past. A name listed as client-only expires when a
-// component of that name appears, and a type with no properties is compared like
-// any other: it then lacks every field the component it maps to has. Field types
+// component of that name appears; a type with no properties is still compared
+// with a same-named component, and then lacks every field that component has,
+// while one no component shares its name needs no map entry. Field types
 // and optionality are not compared: the hand-written types keep their narrowed
 // unions and their docs.
 
