@@ -250,9 +250,8 @@ which only that matching turns into the id the target holds. So:
    document's version reported `unplaced` instead of `history`. The pair runs
    again, and again, until nothing new stays out; only rows leave, none return,
    so the passes end. A repeat re-decides every version the pass before it
-   decided, so the plan's
-   tallies are rewound to what they held before the first settling and the
-   last pass leaves the account the job reports.
+   decided, so the plan's tallies are rewound to what they held before the
+   first settling and the last pass leaves the account the job reports.
 8. **One account per version.** Every archived version of an aligned
    template is reported with its `outcome` and reason, on the merge's result
    and on a refusal alike.
