@@ -1,6 +1,7 @@
 """Two merge messages that stated less than the rule they report.
 
-Provenance: CASE-1464 (sweep 3, G79 rows 1 and 3).
+Provenance: CASE-1464 (sweep 3, G79 row 3; the settling-order row is a
+docs-only fix, so no message of it is held here).
 
 The unplaceable-documents warning advised migrating and re-exporting without
 its condition: a migrated document's superseded rows keep pinning the old
