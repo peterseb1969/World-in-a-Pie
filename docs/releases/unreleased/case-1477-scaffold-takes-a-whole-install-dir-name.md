@@ -14,9 +14,16 @@ as `~/.wip-deploy/wip`. Where that truncated directory exists and holds
 `secrets/api-key`, `create-app-project.sh` wrote that other install's key path into
 the app's `.mcp.json` and `setup-backend-agent.sh` took that other install's name;
 both logged the path they resolved, so the line read like an ordinary detection.
-The match now ends at the first `,`, space or `]` after `/.wip-deploy/`, so the
-whole basename is taken.
+The match now ends at the first `,`, space or `]` after `/.wip-deploy/`, so a
+basename containing none of those is taken whole; a last path component with a
+space or a comma in it is still cut there.
 
 **Action:** if you installed with `--install-dir` and the last path component is not
-a name `--name` would accept, re-run the scaffold and check that the
-`WIP_API_KEY_FILE` in the generated `.mcp.json` points at your install.
+a name `--name` would accept, a pre-fix run may have recorded the wrong install —
+and a plain re-run keeps it: `create-app-project.sh` preserves a readable
+`WIP_API_KEY_FILE` already in the app's `.mcp.json`, and `setup-backend-agent.sh`
+re-reads the install bound in `.claude/wip-install`, both ahead of any detection.
+Check `WIP_API_KEY_FILE` in the app's `.mcp.json`. If it names another install,
+re-run with `WIP_API_KEY_FILE_OVERRIDE=$HOME/.wip-deploy/<your install>/secrets/api-key`,
+which both scaffolds read first (and which re-binds the backend clone when the path
+is under `~/.wip-deploy/`).
