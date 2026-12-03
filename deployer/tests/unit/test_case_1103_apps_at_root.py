@@ -28,6 +28,7 @@ under.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -267,7 +268,7 @@ def test_an_existing_certificate_without_the_app_origins_is_refused() -> None:
             MagicMock(returncode=0, stdout=cert, stderr=""), san("DNS:wip.example"),
             MagicMock(returncode=0, stdout=cert, stderr=""), san("DNS:wip.example"),
         ]
-        with pytest.raises(ApplyError, match="does not cover hostname 'app.wip.example'"):
+        with pytest.raises(ApplyError, match=re.escape("does not cover hostname 'app.wip.example'")):
             _ensure_self_signed_tls_secret(
                 ns="wip", secret_name="wip-tls", hostname="wip.example",
                 extra_names=("*.wip.example",),
