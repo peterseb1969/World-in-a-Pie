@@ -18,9 +18,11 @@
 # are named per install (`<install>_wip-<svc>`); the install is this
 # clone's (.claude/wip-install, written by setup-backend-agent.sh), else
 # `default`. That install must mount THIS clone's source, or the specs
-# describe another checkout's code. Its images must also be built under
-# the current constraints-api.txt (the FastAPI/pydantic pins CI tests with):
-# after a pin bump, rebuild them before running this. Override with
+# describe another checkout's code. Each container must also carry the
+# versions constraints-api.txt pins — the versions CI's spec gates install
+# — and the script checks that before fetching: an image behind the pin is
+# named and its spec left as it was. Rebuild such a service
+# (`wip-deploy rebuild <svc>`) and run this again. Override with
 # CONTAINER_PREFIX:
 #
 #     CONTAINER_PREFIX=tc01_wip- ./scripts/update-schemas.sh
@@ -43,7 +45,46 @@ if ! command -v podman >/dev/null 2>&1; then
   exit 1
 fi
 
+# The versions constraints-api.txt pins, as "name==version" specs, plus the
+# package names among them. Each container's own installed versions are read
+# below, before its spec is fetched.
+PIN_FILE="$REPO_ROOT/constraints-api.txt"
+if [ ! -f "$PIN_FILE" ]; then
+  echo "ERROR: $PIN_FILE not found — it names the versions the spec gates install" >&2
+  exit 1
+fi
+PIN_SPECS=()
+# `|| [ -n "$line" ]` keeps a last line the file left unterminated.
+while IFS= read -r line || [ -n "${line}" ]; do
+  case "$line" in
+    '' | '#'*) ;;
+    *==*) PIN_SPECS+=("$line") ;;
+  esac
+done <"$PIN_FILE"
+if [ ${#PIN_SPECS[@]} -eq 0 ]; then
+  echo "ERROR: $PIN_FILE holds no name==version line" >&2
+  exit 1
+fi
+PIN_NAMES=()
+for spec in "${PIN_SPECS[@]}"; do
+  PIN_NAMES+=("${spec%%==*}")
+done
+
+# One "name=version" line per argument, "name=not-installed" when the image
+# has no such package. Runs in the image's own Python, which is where the
+# service's FastAPI came from.
+VERSION_PROBE='
+import importlib.metadata as metadata, sys
+
+for name in sys.argv[1:]:
+    try:
+        print(name + "=" + metadata.version(name))
+    except metadata.PackageNotFoundError:
+        print(name + "=not-installed")
+'
+
 failed=0
+saved=0
 for entry in $SERVICES; do
   name="${entry%%:*}"
   port="${entry##*:}"
@@ -51,12 +92,40 @@ for entry in $SERVICES; do
   out="${SCHEMA_DIR}/${name}.json"
   printf "  %-20s %s ... " "$name" "${container}:${port}"
 
+  # The image must be built on the current pin: the OpenAPI document it
+  # serves comes from its own FastAPI, and the spec gates compare that
+  # document with schemas/ on the pinned versions. Fetching from an image
+  # behind the pin would rewrite a spec to something the gates then reject,
+  # looking like a route change.
+  if ! installed="$(podman exec "${container}" python -c "${VERSION_PROBE}" "${PIN_NAMES[@]}" 2>/dev/null)"; then
+    echo "FAILED (cannot read package versions from ${container})"
+    failed=$((failed + 1))
+    continue
+  fi
+
+  stale=""
+  for spec in "${PIN_SPECS[@]}"; do
+    pkg="${spec%%==*}"
+    want="${spec#*==}"
+    got="$(printf '%s\n' "${installed}" | awk -F= -v pkg="${pkg}" '$1 == pkg { print $2 }')"
+    if [ "${got}" != "${want}" ]; then
+      stale="${stale:+${stale}, }${pkg} ${got:-not-reported} != pin ${want}"
+    fi
+  done
+  if [ -n "${stale}" ]; then
+    echo "STALE IMAGE (${stale}) — not fetched, keeping the existing spec"
+    echo "                      rebuild it on the pin: wip-deploy rebuild ${name}"
+    failed=$((failed + 1))
+    continue
+  fi
+
   # Run curl inside the container; capture stdout to the host file.
   # `podman exec` has no -q flag — use --no-trunc=false isn't a thing
   # either; just pipe and check the exit code.
   if podman exec "${container}" curl -sf "http://localhost:${port}/openapi.json" > "${out}.tmp" 2>/dev/null \
      && [ -s "${out}.tmp" ]; then
     mv "${out}.tmp" "${out}"
+    saved=$((saved + 1))
     echo "OK ($(wc -c < "${out}" | tr -d ' ') bytes)"
   else
     rm -f "${out}.tmp"
@@ -66,7 +135,7 @@ for entry in $SERVICES; do
 done
 
 echo
-echo "Schemas saved to: $SCHEMA_DIR"
+echo "Schemas saved to: $SCHEMA_DIR ($saved of 5 refreshed)"
 echo "Next steps:"
 echo "  MCP server:   cd components/mcp-server && python -m scripts.generate_schemas"
 echo "  @wip/client:  edit libs/wip-client/src/types/ by hand, then"
@@ -78,6 +147,8 @@ echo "                imports, so running it refreshes no type the client ships.
 
 if [ "$failed" -gt 0 ]; then
   echo
-  echo "WARNING: $failed of 5 services failed. Check 'podman ps' for ${CONTAINER_PREFIX}* containers." >&2
+  echo "WARNING: $failed of 5 services kept their existing spec. For a container" >&2
+  echo "         that did not answer, check 'podman ps' for ${CONTAINER_PREFIX}*;" >&2
+  echo "         for a STALE IMAGE line, rebuild that service on the pin." >&2
   exit 1
 fi
