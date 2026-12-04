@@ -37,6 +37,7 @@ from registry.models.namespace import Namespace  # noqa: E402
 from registry.services.auth import AuthService  # noqa: E402
 from wip_auth.fastapi_helpers import (  # noqa: E402
     _derive_namespace_from_identity,
+    field_unresolved_detail,
     resolve_or_404,
 )
 from wip_auth.identity import set_current_identity  # noqa: E402
@@ -295,3 +296,33 @@ class TestResolveOr404BypassCache:
         assert fresh == new_id
         # The bypassed resolution re-primed the cache: readers now see it too.
         assert await resolve_or_404("AA_CHAPTER", "template", "aa") == new_id
+
+
+class TestFieldUnresolvedDetail:
+    """field_unresolved_detail — the 404 text for a term value that names
+    nothing. It names the namespace the resolver searched, and none where no
+    namespace was searched (CASE-1499, review of 73b29b96 R6)."""
+
+    @pytest.mark.asyncio
+    async def test_the_namespace_the_door_gave_is_named(self):
+        set_current_identity(None)
+        detail = await field_unresolved_detail("RED", "COLORS", "aa", "term_id")
+        assert detail == (
+            "Could not resolve term_id value 'RED' in terminology 'COLORS' (namespace 'aa')"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_single_namespace_key_supplies_its_own_namespace(self):
+        set_current_identity(_make_identity(namespaces=["my-app"]))
+        detail = await field_unresolved_detail("RED", "COLORS", None, "term_id")
+        assert detail.endswith("(namespace 'my-app')")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("namespaces", [["ns-a", "ns-b"], None])
+    async def test_no_namespace_to_search_names_none(self, namespaces):
+        """The resolver then takes the terminology's own namespace, which this
+        text cannot know: naming the absent context read "namespace 'None'"."""
+        set_current_identity(_make_identity(namespaces=namespaces))
+        detail = await field_unresolved_detail("RED", "COLORS", None, "term_id")
+        assert detail == "Could not resolve term_id value 'RED' in terminology 'COLORS'"
+        assert "None" not in detail
