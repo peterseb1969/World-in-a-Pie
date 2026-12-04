@@ -115,7 +115,7 @@ async def test_cancel_running_session():
     real_task = asyncio.create_task(_noop())
     service._tasks["test-002"] = real_task
 
-    with patch.object(service, "_cleanup_stream", new_callable=AsyncMock) as mock_cleanup:
+    with patch.object(service, "_delete_stream", new_callable=AsyncMock) as mock_cleanup:
         result = await service.cancel("test-002")
 
     assert result is True
@@ -142,7 +142,7 @@ async def test_cancel_completed_session():
     )
     service._sessions["test-003"] = session
 
-    with patch.object(service, "_cleanup_stream", new_callable=AsyncMock):
+    with patch.object(service, "_delete_stream", new_callable=AsyncMock):
         result = await service.cancel("test-003")
 
     assert result is True

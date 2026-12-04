@@ -5,7 +5,9 @@ import contextlib
 import json
 import logging
 import uuid
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, cast
 
 logger = logging.getLogger(__name__)
@@ -17,8 +19,75 @@ REPLAY_STREAM_MAX_AGE_SECONDS = 24 * 60 * 60
 REPLAY_STREAM_PREFIX = "WIP_REPLAY_"
 # Finished sessions kept readable (status, error) before the oldest are forgotten.
 KEEP_FINISHED_SESSIONS = 50
-# How long the startup sweep waits for NATS before it logs that it is still waiting.
+# How long the startup sweep waits for NATS before it logs that it is still
+# waiting. The wait runs in chunks of this long, so the notice follows the
+# clock rather than the answer of a single wait (which a disconnect can cut
+# short before the window has passed).
 SWEEP_WAIT_NOTICE_SECONDS = 60.0
+# How often the startup sweep starts over when NATS went away during a pass.
+# A pass that ends because NATS would not answer could otherwise be started
+# again the moment the connection check passes, without waiting for anything.
+SWEEP_RECONNECT_RETRIES = 3
+
+
+class StreamDeletion(StrEnum):
+    """How NATS answered a request to delete a replay stream."""
+
+    DELETED = "deleted"
+    """NATS removed the stream."""
+    ABSENT = "absent"
+    """NATS holds no such stream: there is nothing left to delete."""
+    REFUSED = "refused"
+    """NATS answered and would not remove it."""
+    UNREACHABLE = "unreachable"
+    """There was no connection to ask, or the request could not reach NATS."""
+
+    @property
+    def gone(self) -> bool:
+        """The stream is no longer in NATS, whether this request removed it or
+        it was already missing."""
+        return self in (StreamDeletion.DELETED, StreamDeletion.ABSENT)
+
+
+@dataclass(frozen=True)
+class SweepOutcome:
+    """What the orphan sweep got done.
+
+    ``deleted`` accumulates over the passes of one startup sweep: a rerun
+    re-lists, so a stream an earlier pass deleted is not asked for twice, and
+    the counts of the last pass describe what is still in NATS.
+    """
+
+    deleted: int = 0
+    refused: int = 0
+    not_tried: int = 0
+    listing_complete: bool = True
+
+    @property
+    def clean(self) -> bool:
+        """NATS answered every part of this sweep and nothing was left."""
+        return self.refused == 0 and self.not_tried == 0 and self.listing_complete
+
+    @property
+    def interrupted(self) -> bool:
+        """NATS did not answer the whole pass — it went away before a delete,
+        or the listing stopped early — so a rerun once it is back can still
+        reach what is left. A delete NATS refused is not an interruption:
+        asking again gets the same answer."""
+        return self.not_tried > 0 or not self.listing_complete
+
+    @property
+    def problems(self) -> str:
+        """What this sweep did not get done, as one clause; empty when it got
+        all of it, so a caller never reads a bare low count as an empty run."""
+        parts = []
+        if self.refused:
+            parts.append(f"{self.refused} delete(s) NATS refused")
+        if self.not_tried:
+            parts.append(f"{self.not_tried} stream(s) NATS did not reach before it went away")
+        if not self.listing_complete:
+            parts.append("the stream listing did not finish, so NATS may hold more")
+        return ", ".join(parts)
 
 
 async def _stream_names(js: Any) -> tuple[list[str], Exception | None]:
@@ -38,21 +107,22 @@ async def _stream_names(js: Any) -> tuple[list[str], Exception | None]:
         names.extend(info.config.name for info in page)
 
 
-async def _sweepable_names(js: Any) -> list[str] | None:
-    """The stream names the startup sweep may act on: every name when the
-    listing finished, the names gathered before a page failed (logged), or
-    None when the first page failed (logged)."""
+async def _sweepable_names(js: Any) -> tuple[list[str], bool]:
+    """The stream names the startup sweep may act on, and whether the listing
+    ran to the end. A page that fails is logged, and the names the earlier
+    pages gave are kept: an outage partway still sweeps what NATS named. A
+    listing that fails on its first page names nothing."""
     names, error = await _stream_names(js)
     if error is None:
-        return names
+        return names, True
     if not names:
         logger.warning(f"Replay stream sweep could not list NATS streams: {error}")
-        return None
+        return [], False
     logger.warning(
         f"Replay stream sweep: the NATS stream listing stopped after "
         f"{len(names)} stream(s) ({error}); sweeping those"
     )
-    return names
+    return names, False
 
 
 class ReplayService:
@@ -237,7 +307,7 @@ class ReplayService:
         and swallows its own failure, so eviction never breaks a start. With
         no running loop (a synchronous caller) there is nothing to schedule
         into, and the coroutine is closed rather than left dangling."""
-        pending = self._cleanup_stream(stream_name)
+        pending = self._delete_stream(stream_name)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -249,21 +319,22 @@ class ReplayService:
         self._stream_deletes.add(task)
         task.add_done_callback(self._stream_deletes.discard)
 
-    async def sweep_orphan_streams(self) -> int | None:
+    async def sweep_orphan_streams(self) -> SweepOutcome | None:
         """Delete replay streams left behind by an earlier run of this process.
 
         Session state lives only in memory: after a restart no session can be
         listed, resumed or cancelled, so every WIP_REPLAY_* stream NATS still
-        holds is unreachable. Cancel and eviction delete only the streams of
-        sessions this process knows, so without this sweep those streams
-        accumulate for the whole age-out window. Streams of
-        sessions this process knows when the listing ends are left alone,
-        including a session started while the listing ran. A listing that
-        fails partway is logged, and the names it gave are swept. Returns how
-        many streams were deleted (a delete NATS refused is logged and not
-        counted), or None when NATS could not be asked (not connected, or the
-        listing's first page failed, which is logged): startup does not fail
-        on it, and nothing reports "deleted 0" for a sweep that never looked.
+        holds belongs to nothing anyone can address. While this process runs, a
+        stream whose session it still knows is one its own paths can still
+        reach, so those are left alone, including a session started while the
+        listing ran. That is why the live set is read after the listing.
+
+        The return says what NATS did: how many streams it deleted, and what it
+        refused or did not reach before it went away (``SweepOutcome``). None
+        means there was no connection to ask: startup does not fail on it, and
+        nothing reports "deleted 0" for a sweep that never looked. A listing
+        that fails partway sweeps the names it gave and reports itself
+        unfinished; both cases are logged.
 
         One process owns every replay stream: document-store runs as a single
         replica on every target, and the sessions live in its memory. A second
@@ -273,9 +344,7 @@ class ReplayService:
         js = get_jetstream()
         if js is None:
             return None
-        names = await _sweepable_names(js)
-        if names is None:
-            return None
+        names, listing_complete = await _sweepable_names(js)
         # Read after the listing: a session started while it ran has its
         # stream listed and must count as live.
         live = {session.stream_name for session in self._sessions.values()}
@@ -283,29 +352,94 @@ class ReplayService:
             name for name in names
             if name and name.startswith(REPLAY_STREAM_PREFIX) and name not in live
         ]
-        return sum([await self._cleanup_stream(name) for name in orphans])
+        deleted_orphans = await self._delete_orphans(orphans)
+        return replace(deleted_orphans, listing_complete=listing_complete)
 
-    async def sweep_once_connected(self) -> int | None:
-        """The startup sweep: wait until NATS is connected, then sweep.
+    async def _delete_orphans(self, orphans: list[str]) -> SweepOutcome:
+        """Delete the orphaned names in order and count how NATS answered each.
+        A name it could not reach ends the pass: every name after it is
+        untouched too, and that is what ``not_tried`` says."""
+        deleted = refused = not_tried = 0
+        for index, name in enumerate(orphans):
+            result = await self._delete_stream(name)
+            if result is StreamDeletion.DELETED:
+                deleted += 1
+            elif result is StreamDeletion.REFUSED:
+                refused += 1
+            elif result is StreamDeletion.UNREACHABLE:
+                # NATS went away: every name after this one is untouched.
+                not_tried = len(orphans) - index
+                break
+            # ABSENT: NATS holds it no longer — nothing deleted, nothing left.
+        return SweepOutcome(deleted=deleted, refused=refused, not_tried=not_tried)
+
+    async def _await_connection(self) -> bool:
+        """Wait for a live NATS connection. False only when this service has no
+        NATS configured, so no replay stream can exist to sweep.
+
+        Logs once that the sweep is still waiting, and only once
+        SWEEP_WAIT_NOTICE_SECONDS has actually passed: ``wait_connected``
+        answers False as soon as a connection drops, even one that had been up,
+        so its answer cannot mark the window — the clock does."""
+        from .nats_client import get_jetstream, nats_stats, wait_nats_connected
+
+        loop = asyncio.get_running_loop()
+        notice_at = loop.time() + SWEEP_WAIT_NOTICE_SECONDS
+        notified = False
+        while get_jetstream() is None:
+            if not await wait_nats_connected(SWEEP_WAIT_NOTICE_SECONDS):
+                if nats_stats().get("state") == "not_configured":
+                    return False
+                if not notified and loop.time() >= notice_at:
+                    notified = True
+                    logger.warning(
+                        f"Replay stream sweep: NATS has not connected after "
+                        f"{SWEEP_WAIT_NOTICE_SECONDS:.0f} s; the sweep runs once it does"
+                    )
+        return True
+
+    async def sweep_once_connected(self) -> SweepOutcome | None:
+        """The startup sweep: wait until NATS is connected, then sweep, and run
+        the sweep again if NATS went away before it was through.
 
         On a whole-stack start NATS connects in the background after startup
         has begun, so a sweep run at once would find no connection and do
         nothing. This waits as long as it takes (the task is cancelled at
-        shutdown), and logs once that it is still waiting when NATS has not
-        connected within SWEEP_WAIT_NOTICE_SECONDS. None when no NATS is
-        configured: then no replay stream can exist."""
-        from .nats_client import nats_stats, wait_nats_connected
+        shutdown). A pass NATS did not finish is retried once the connection is
+        back — a rerun re-lists, so a stream an earlier pass deleted is not
+        asked for twice — up to SWEEP_RECONNECT_RETRIES times: a NATS that
+        passes the connection check and then will not answer deletes would
+        otherwise restart the sweep forever.
 
-        if not await wait_nats_connected(SWEEP_WAIT_NOTICE_SECONDS):
-            if nats_stats().get("state") == "not_configured":
-                return None
+        None is the answer only when no NATS is configured. Every other answer
+        carries what was deleted and what was left, so a low count is never read
+        as an empty earlier run."""
+        if not await self._await_connection():
+            return None
+        deleted = 0
+        outcome = SweepOutcome()
+        retries = 0
+        while True:
+            swept = await self.sweep_orphan_streams()
+            # None here means NATS went away between the connection check and
+            # the sweep: this pass listed nothing.
+            outcome = swept if swept is not None else SweepOutcome(listing_complete=False)
+            deleted += outcome.deleted
+            if not outcome.interrupted:
+                break
+            if retries >= SWEEP_RECONNECT_RETRIES:
+                logger.warning(
+                    f"Replay stream sweep: gave up after {retries} retry(ies); {outcome.problems}"
+                )
+                break
+            retries += 1
             logger.warning(
-                f"Replay stream sweep: NATS has not connected after "
-                f"{SWEEP_WAIT_NOTICE_SECONDS:.0f} s; the sweep runs once it does"
+                f"Replay stream sweep: {outcome.problems}; running the sweep again "
+                f"once NATS answers (retry {retries} of {SWEEP_RECONNECT_RETRIES})"
             )
-            if not await wait_nats_connected():
-                return None
-        return await self.sweep_orphan_streams()
+            if not await self._await_connection():
+                break
+        return replace(outcome, deleted=deleted)
 
     def get_session(self, session_id: str) -> dict | None:
         """Get replay session state."""
@@ -362,24 +496,35 @@ class ReplayService:
         session.status = ReplayStatus.CANCELLED
 
         # Delete NATS stream
-        await self._cleanup_stream(session.stream_name)
+        await self._delete_stream(session.stream_name)
 
         return True
 
-    async def _cleanup_stream(self, stream_name: str) -> bool:
-        """Delete a replay NATS stream. True when NATS deleted it; a failure
-        is logged and answers False, as does no NATS connection."""
+    async def _delete_stream(self, stream_name: str) -> StreamDeletion:
+        """Ask NATS to delete a replay stream, and report how it answered. Only
+        a refusal is logged here, with NATS's reason: whether an unanswered
+        name matters is the caller's, which knows if it can try again."""
+        from nats.errors import ConnectionClosedError
+        from nats.js.errors import NotFoundError, ServiceUnavailableError
+
         from .nats_client import get_jetstream
+
         js = get_jetstream()
-        if not js:
-            return False
+        if js is None:
+            return StreamDeletion.UNREACHABLE
         try:
             await js.delete_stream(stream_name)
+        except NotFoundError:
+            return StreamDeletion.ABSENT
+        except (ConnectionClosedError, ServiceUnavailableError):
+            # The request never reached the server: nothing was refused, so the
+            # name counts as not tried rather than failed.
+            return StreamDeletion.UNREACHABLE
         except Exception as e:
             logger.warning(f"Failed to delete stream {stream_name}: {e}")
-            return False
+            return StreamDeletion.REFUSED
         logger.info(f"Deleted replay stream {stream_name}")
-        return True
+        return StreamDeletion.DELETED
 
     async def _publish_replay(self, session_id: str):
         """Background task that publishes replay events."""

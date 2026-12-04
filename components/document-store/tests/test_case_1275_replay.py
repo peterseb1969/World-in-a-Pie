@@ -16,6 +16,7 @@ not a bare 500.
 """
 
 import asyncio
+import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -53,6 +54,9 @@ class _FakeJetStream:
 
     async def delete_stream(self, name):
         self.deleted.append(name)
+        # NATS really drops the stream: a later listing no longer names it.
+        if name in self.stream_names:
+            self.stream_names.remove(name)
 
     async def add_stream(self, config):
         if self.fail_add_with is not None:
@@ -65,6 +69,21 @@ class _FakeJetStream:
 
 def _nats(js: _FakeJetStream):
     return patch.object(nats_client, "get_jetstream", lambda: js)
+
+
+class _DropsAfterNDeletes(_FakeJetStream):
+    """A NATS that goes away after ``after`` deletes and stays away until
+    ``up`` is set back (which the patched connection wait stands for)."""
+
+    def __init__(self, stream_names, after: int = 1):
+        super().__init__(stream_names=stream_names)
+        self.after = after
+        self.up = True
+
+    async def delete_stream(self, name):
+        await super().delete_stream(name)
+        if len(self.deleted) >= self.after:
+            self.up = False
 
 
 def _session(session_id: str, status: ReplayStatus) -> ReplaySession:
@@ -85,21 +104,36 @@ async def test_the_startup_sweep_deletes_streams_no_session_owns():
     service._sessions["live"] = _session("live", ReplayStatus.RUNNING)
 
     with _nats(js):
-        swept = await service.sweep_orphan_streams()
+        outcome = await service.sweep_orphan_streams()
 
-    assert swept == 2
+    assert (outcome.deleted, outcome.refused, outcome.not_tried) == (2, 0, 0)
+    assert outcome.clean
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1", f"{REPLAY_STREAM_PREFIX}OLD2"]
 
 
 @pytest.mark.asyncio
-async def test_the_sweep_reports_a_nats_it_cannot_ask_rather_than_failing():
+async def test_the_sweep_reports_nothing_when_there_is_no_connection_to_ask():
+    with patch.object(nats_client, "get_jetstream", lambda: None):
+        assert await ReplayService().sweep_orphan_streams() is None
+
+
+@pytest.mark.asyncio
+async def test_a_listing_that_fails_at_once_reports_itself_unfinished():
+    """A sweep that could not list must not read as "deleted 0, all clear": it
+    reports the listing as unfinished, and that is what the startup line adds
+    to its count."""
     class Broken(_FakeJetStream):
         async def streams_info(self, offset=0):
             raise RuntimeError("nats down")
 
     service = ReplayService()
     with _nats(Broken()):
-        assert await service.sweep_orphan_streams() is None
+        outcome = await service.sweep_orphan_streams()
+
+    assert outcome.deleted == 0
+    assert not outcome.listing_complete
+    assert not outcome.clean
+    assert outcome.problems
 
 
 @pytest.mark.asyncio
@@ -153,7 +187,7 @@ async def test_the_startup_sweep_waits_for_nats_to_connect():
         await asyncio.sleep(0.05)
         assert not task.done(), "the sweep gave up before NATS connected"
         connected.set()
-        assert await asyncio.wait_for(task, 1) == 1
+        assert (await asyncio.wait_for(task, 1)).deleted == 1
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
 
 
@@ -185,7 +219,7 @@ async def test_a_session_started_during_the_listing_keeps_its_stream():
 
     js = StartsMidListing(stream_names=[f"{REPLAY_STREAM_PREFIX}OLD1", "WIP_DOCUMENTS"])
     with _nats(js):
-        assert await service.sweep_orphan_streams() == 1
+        assert (await service.sweep_orphan_streams()).deleted == 1
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
 
 
@@ -202,9 +236,13 @@ async def test_a_listing_that_fails_partway_sweeps_the_names_it_gave():
         f"{REPLAY_STREAM_PREFIX}OLD1", "WIP_DOCUMENTS", f"{REPLAY_STREAM_PREFIX}OLD2",
     ])
     with _nats(js):
-        assert await ReplayService().sweep_orphan_streams() == 1
-    # OLD2 was on the page that failed: left for the next sweep or the age-out.
+        outcome = await ReplayService().sweep_orphan_streams()
+    # OLD2 was on the page that failed: left for the retry or the age-out, and
+    # the outcome says the listing did not finish rather than claiming a count.
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
+    assert outcome.deleted == 1
+    assert not outcome.listing_complete
+    assert outcome.interrupted
 
 
 @pytest.mark.asyncio
@@ -218,36 +256,124 @@ async def test_the_sweep_counts_only_the_deletes_nats_made():
 
     js = RefusesOne(stream_names=[f"{REPLAY_STREAM_PREFIX}OLD1", f"{REPLAY_STREAM_PREFIX}OLD2"])
     with _nats(js):
-        assert await ReplayService().sweep_orphan_streams() == 1
+        outcome = await ReplayService().sweep_orphan_streams()
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
+    assert (outcome.deleted, outcome.refused, outcome.not_tried) == (1, 1, 0)
+    # A refusal is NATS answering "no": the sweep does not retry it forever.
+    assert not outcome.clean and not outcome.interrupted
 
 
 @pytest.mark.asyncio
-async def test_a_sweep_still_waiting_for_nats_says_so(caplog):
+async def test_a_sweep_still_waiting_for_nats_says_so_once(monkeypatch, caplog):
     """d8fa5c79 R4: a NATS that never connected left the sweep waiting with
-    nothing logged. A configured NATS that has not connected within the
-    notice time is now logged once; the sweep keeps waiting."""
+    nothing logged. The notice fires once the wait has actually run its length,
+    and only once; the sweep keeps waiting after it."""
+    import document_store.services.replay_service as mod
+
+    monkeypatch.setattr(mod, "SWEEP_WAIT_NOTICE_SECONDS", 0.02)
     connected = asyncio.Event()
-    calls: list[float | None] = []
+    waits: list[float | None] = []
 
     async def wait_connected(timeout=None):
-        calls.append(timeout)
-        if timeout is not None:
-            return False
-        await connected.wait()
-        return True
+        waits.append(timeout)
+        await asyncio.sleep(timeout or 0)
+        return connected.is_set()
 
     js = _FakeJetStream()
     with patch.object(nats_client, "wait_nats_connected", wait_connected), \
             patch.object(nats_client, "nats_stats", lambda: {"state": "connecting"}), \
-            _nats(js):
+            patch.object(nats_client, "get_jetstream", lambda: js if connected.is_set() else None):
         task = asyncio.create_task(ReplayService().sweep_once_connected())
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.15)
         assert not task.done()
-        assert "NATS has not connected" in caplog.text
+        assert caplog.text.count("has not connected") == 1
         connected.set()
-        assert await asyncio.wait_for(task, 1) == 0
-    assert calls[0] is not None and calls[1:] == [None]
+        assert (await asyncio.wait_for(task, 1)).deleted == 0
+    assert waits and all(w == 0.02 for w in waits)
+
+
+@pytest.mark.asyncio
+async def test_the_notice_does_not_claim_a_window_that_did_not_pass(monkeypatch, caplog):
+    """f7a89341 R2: wait_connected answers False the moment a connection drops,
+    even one that had been up. The sweep read that as the notice window having
+    passed, and logged a wait of SWEEP_WAIT_NOTICE_SECONDS that had not
+    happened. The notice now follows the clock."""
+    import document_store.services.replay_service as mod
+
+    monkeypatch.setattr(mod, "SWEEP_WAIT_NOTICE_SECONDS", 0.5)
+    connected = asyncio.Event()
+
+    async def raced_wait(timeout=None):
+        # The disconnect lands right after the connect is reported: the answer
+        # comes back in milliseconds, whatever the window was.
+        await asyncio.sleep(0.01)
+        return False
+
+    js = _FakeJetStream(stream_names=[f"{REPLAY_STREAM_PREFIX}OLD1"])
+    with patch.object(nats_client, "wait_nats_connected", raced_wait), \
+            patch.object(nats_client, "nats_stats", lambda: {"state": "reconnecting"}), \
+            patch.object(nats_client, "get_jetstream", lambda: js if connected.is_set() else None):
+        task = asyncio.create_task(ReplayService().sweep_once_connected())
+        await asyncio.sleep(0.2)
+        assert not task.done(), "the sweep left the wait at the first false answer"
+        assert "has not connected" not in caplog.text
+        connected.set()
+        assert (await asyncio.wait_for(task, 1)).deleted == 1
+
+
+@pytest.mark.asyncio
+async def test_a_nats_that_goes_away_mid_sweep_reports_what_it_left():
+    """f7a89341 R3: the deletes after the drop were skipped without a word, and
+    the count read as the whole of the sweep."""
+    js = _DropsAfterNDeletes([f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)])
+    with patch.object(nats_client, "get_jetstream", lambda: js if js.up else None):
+        outcome = await ReplayService().sweep_orphan_streams()
+
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
+    assert (outcome.deleted, outcome.not_tried) == (1, 2)
+    assert not outcome.clean and outcome.interrupted
+    assert outcome.problems
+
+
+@pytest.mark.asyncio
+async def test_a_sweep_interrupted_by_nats_runs_again_once_it_is_back(caplog):
+    """Across a reconnect the rest is swept, and the count is the whole of it:
+    a rerun re-lists, so a stream an earlier pass deleted is not asked for
+    twice."""
+    js = _DropsAfterNDeletes([f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)])
+
+    async def reconnecting_wait(timeout=None):
+        # The wait stands for the reconnect itself: it ends with NATS back.
+        js.up = True
+        return True
+
+    with patch.object(nats_client, "wait_nats_connected", reconnecting_wait), \
+            patch.object(nats_client, "get_jetstream", lambda: js if js.up else None):
+        outcome = await ReplayService().sweep_once_connected()
+
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)]
+    assert outcome.deleted == 3 and outcome.clean
+    assert any(r.levelno >= logging.WARNING for r in caplog.records), "the interrupted pass went unreported"
+
+
+@pytest.mark.asyncio
+async def test_a_nats_that_keeps_going_away_is_not_swept_after_forever(caplog):
+    """A reconnect that does not hold must end in a reported partial sweep, not
+    in the sweep restarting without end."""
+    js = _DropsAfterNDeletes([f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3, 4, 5)])
+
+    async def reconnecting_wait(timeout=None):
+        js.up = True
+        return True
+
+    with patch.object(nats_client, "wait_nats_connected", reconnecting_wait), \
+            patch.object(nats_client, "get_jetstream", lambda: js if js.up else None):
+        outcome = await ReplayService().sweep_once_connected()
+
+    assert len(js.deleted) == 4
+    assert (outcome.deleted, outcome.not_tried) == (4, 1)
+    assert not outcome.clean
+    assert any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
 @pytest.mark.asyncio
