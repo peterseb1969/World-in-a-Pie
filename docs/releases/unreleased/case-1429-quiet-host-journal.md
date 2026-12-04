@@ -20,8 +20,7 @@ fixed or made configurable:
 - **Test containers log to a size-capped file, not the journal.**
   `scripts/wip-test.sh` starts its MongoDB, PostgreSQL and NATS with
   `--log-driver k8s-file` (`json-file` under docker) and `max-size=10m`.
-  `podman logs` still works after a failed run. A container left from before,
-  still logging to the journal, is created again on the next run.
+  `podman logs` still works after a failed run.
 - **Host settings come from a new script, `scripts/podman-machine-tune.sh`.**
   It sets the podman service to `--log-level=warn`; at a podman machine's
   default, `info`, every healthcheck wrote four lines. With `--journal-max SIZE` it also caps
