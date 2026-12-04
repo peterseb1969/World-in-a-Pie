@@ -31,5 +31,5 @@ another install, delete `.env` and re-run with
 `WIP_API_KEY_FILE_OVERRIDE=$HOME/.wip-deploy/<your install>/secrets/api-key`:
 `create-app-project.sh` reads the override ahead of the preserve and the detection
 and writes both files from it, and `setup-backend-agent.sh`, on a local target,
-reads it after `WIP_INSTALL` and re-binds the clone when the path is exactly
-`$HOME/.wip-deploy/<install>/secrets/api-key`.
+reads it after `WIP_INSTALL` and re-binds the clone when the path starts at
+`$HOME/.wip-deploy/` and ends at `/secrets/api-key`.
