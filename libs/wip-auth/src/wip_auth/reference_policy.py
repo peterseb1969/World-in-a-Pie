@@ -71,8 +71,10 @@ def inbound_open(target_ns: str, target_config: dict[str, Any]) -> bool:
     Registry refuses everyone on a locked namespace) decides instead. Each
     store reads these settings through its own namespace-config cache, whose
     entries expire after 5 s (``NAMESPACE_CACHE_TTL_SECONDS`` in both stores'
-    ``reference_validator``), so a lock closes new references within that
-    window rather than at the moment it is written.
+    ``reference_validator``), so this function can see a lock up to that long
+    after it is written; the caller's read, asked next, comes from the 30 s
+    grant cache in ``wip_auth.permissions`` until the lock's announcement
+    clears that cache or the entry expires.
     """
     if target_ns == WIP_NAMESPACE:
         return True
