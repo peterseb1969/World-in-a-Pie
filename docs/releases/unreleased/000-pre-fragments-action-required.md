@@ -1968,13 +1968,12 @@ to `REPORT` could be attached to any template's document. Now:
   ids, not the spellings sent.
 - **`PATCH` with `allowed_templates: []` removes the restriction.** It used
   to store an empty list that no template could match.
-- **Files stored before this release hold values.** Document-store converts
-  them to ids in the background at startup, through the Registry. An entry
-  that names no template is kept and logged; it matches nothing, so the file
-  stays restricted. If the Registry is unreachable, the conversion is retried
-  at the next start, and until then such a file is refused everywhere. A
-  restore from an older archive brings values back, which the next start
-  converts.
+- **Files stored before this release hold values.** Nothing rewrites them:
+  reading a file's restriction resolves each entry through the Registry, in
+  the file's namespace, so such a row enforces the templates its values name.
+  An entry that resolves to nothing is kept as it is spelled; it matches
+  nothing, so the file stays restricted. A restore from an older archive
+  brings values back, and they are resolved on read the same way.
 - **Fresh and merge restores rewrite a file's `allowed_templates`** onto the
   ids its templates get on the target. A plain restore keeps ids.
 

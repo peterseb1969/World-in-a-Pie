@@ -166,10 +166,10 @@ async def stored_allowed_templates(file_doc: File) -> list[str] | None:
     very template the entry names, so the entries are resolved on every use —
     through the Registry, in the file's namespace — and never written back:
     the validation stage that reads this is shared by the dry-run validation
-    doors, which persist nothing, and converting a stored row is the startup
-    conversion's job. Inside a request that may write, the Registry is asked
-    every time (a write never reads the resolve cache); outside one, a cached
-    answer may serve.
+    doors, which persist nothing. Nothing rewrites such a row into ids; this
+    resolution is what makes it enforce what it names. Inside a request that
+    may write, the Registry is asked every time (a write never reads the
+    resolve cache); outside one, a cached answer may serve.
 
     An entry that resolves to nothing keeps its spelling: it then matches no
     template, so the file stays restricted instead of opening up. A Registry
