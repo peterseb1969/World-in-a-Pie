@@ -69,9 +69,12 @@ echo
 echo "Schemas saved to: $SCHEMA_DIR"
 echo "Next steps:"
 echo "  MCP server:   cd components/mcp-server && python -m scripts.generate_schemas"
-echo "  @wip/client:  no generator — the types are hand-written. Edit"
-echo "                libs/wip-client/src/types/, then cd libs/wip-client && npm test:"
+echo "  @wip/client:  edit libs/wip-client/src/types/ by hand, then"
+echo "                cd libs/wip-client && npm test:"
 echo "                tests/types-match-schemas.test.ts compares them with these specs."
+echo "                Its generator (npm run generate-types) writes"
+echo "                src/types/generated/, which the library neither commits nor"
+echo "                imports, so running it refreshes no type the client ships."
 
 if [ "$failed" -gt 0 ]; then
   echo
