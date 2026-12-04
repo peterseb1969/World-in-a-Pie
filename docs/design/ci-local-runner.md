@@ -140,7 +140,12 @@ containers and lock.
      log driver from the workflow: the runner ignores `--log-driver` and
      `--log-opt` in a service's `options` unless privileged mode is on ("not
      allowed when privileged mode is disabled"). They follow podman's default
-     instead, which `scripts/podman-machine-tune.sh` sets to a capped file;
+     instead, which `scripts/podman-machine-tune.sh` sets to a capped file.
+     That file goes with the container, but its content is not lost: at the
+     job's end, before removing the services, the runner prints each service
+     container's log into the job log ("Print service container logs:
+     mongo"), a failed job included, so it stays readable there (in Gitea,
+     and on the runner machine under `~/gitea-runner/jobs/`);
    - **concurrency:** `runner.capacity` was set to 16, one slot per job in
      the `test.yaml` of the day. It is a host setting
      (`~/gitea-runner/config.yaml`, outside this repo), so the number in force
