@@ -48,6 +48,9 @@ spec:
       # off k8s).
       - {name: WIP_TRUSTED_PROXIES, source: {from_spec: network.trusted_proxies}}
     optional:
+      # The log level, from the deployment's --log-level. Empty when the spec
+      # names none: configure_logging then keeps the service's own default.
+      - {name: WIP_LOG_LEVEL, source: {from_spec: runtime.log_level}}
       # NATS is optional — only present when reporting or ingest module active.
       # Document-store gracefully skips publish when NATS_URL is empty.
       - {name: NATS_URL, source: {from_component: nats}}

@@ -45,6 +45,9 @@ spec:
       - {name: TEMPLATE_STORE_URL, source: {from_component: template-store}}
       - {name: TEMPLATE_STORE_API_KEY, source: {from_secret: api-key}}
     optional:
+      # The log level, from the deployment's --log-level. Empty when the spec
+      # names none: configure_logging then keeps the service's own default.
+      - {name: WIP_LOG_LEVEL, source: {from_spec: runtime.log_level}}
       - {name: CORS_ORIGINS, source: {from_spec: network.cors_origins}}
       # NATS is optional — only present when reporting or ingest module active.
       # Def-store publishes terminology/term/term_relation events here;

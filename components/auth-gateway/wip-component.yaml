@@ -67,6 +67,10 @@ spec:
       # so route gates and X-WIP-Groups see the policy. A file, re-read on
       # change, so a mapping change needs no restart; empty without connectors.
       - {name: WIP_AUTH_FEDERATED_GROUPS_FILE, source: {from_spec: security.federated_groups_file}}
+    optional:
+      # The log level, from the deployment's --log-level. Empty when the spec
+      # names none: configure_logging then keeps the service's own default.
+      - {name: WIP_LOG_LEVEL, source: {from_spec: runtime.log_level}}
 
   depends_on: [dex]
 

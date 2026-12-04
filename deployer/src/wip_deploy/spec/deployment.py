@@ -35,6 +35,11 @@ Target = Literal["compose", "k8s", "dev"]
 # local-dev shapes; only explicit operator intent may assert prod.
 Variant = Literal["dev", "prod"]
 
+# The levels Python logging names, spelled as wip-auth's `WIP_LOG_LEVEL` reader
+# expects (it uppercases, so these are the only accepted forms). The seven
+# services that call `wip_auth.configure_logging()` read this env var.
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
 
 class DeploymentMetadata(WIPModel):
     name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9-]*$")
@@ -732,6 +737,11 @@ class ApplySpec(WIPModel):
 class DeploymentSpec(WIPModel):
     target: Target
     variant: Variant = "dev"
+    # The level the backend services log at, rendered as WIP_LOG_LEVEL for the
+    # seven services that call `wip_auth.configure_logging()`. None leaves the
+    # var unset, so each service keeps its own default (INFO; DEBUG where a
+    # debug setting is on).
+    log_level: LogLevel | None = None
     modules: ModulesSpec = Field(default_factory=ModulesSpec)
     apps: list[AppRef] = Field(default_factory=list)
     auth: AuthSpec
