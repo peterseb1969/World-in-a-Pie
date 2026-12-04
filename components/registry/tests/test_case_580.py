@@ -10,8 +10,9 @@ stays open — that is a separate, deliberate guarantee gated by isolation,
 not grants, and enforced at the stores).
 
 These tests cover:
-  - ``resolve_accessible_namespaces`` (the scoping decision): superadmin →
-    None (no filter); scoped key → only granted / in-scope namespaces.
+  - ``resolve_accessible_namespaces`` (the scoping decision): always a list —
+    superadmin → every namespace except one locked for deletion; anyone else →
+    those of them they can read, an archived one included.
   - ``browse_entries`` end-to-end with a scoped identity: unfiltered browse
     returns only in-scope entries; an explicit foreign namespace returns an
     empty page (no leak, no 404-vs-empty distinction to probe); an explicit
