@@ -328,14 +328,24 @@ MISS_ANSWER_FUNCTIONS = {
 #     where the test's own evaluation cannot skip it counts: in
 #     `if existing and not await can_read(...)`, a falsy `existing` never asks
 #     the auth layer, so that gate is conditional like one under `if existing:`;
+#   - in the body of an `if`, when the test coming out true means a gate
+#     passed, and in the `else`, when coming out false does. An answering gate
+#     (can_read, is_superadmin, _audited_namespace) passes only when it answers
+#     truthy, so `if await can_read(...)` gates its body but not its `else`,
+#     `if not await can_read(...)` the `else` but not the body; the path that
+#     took the refusal passed nothing there and gates on its own. A gate that
+#     refuses by raising has passed wherever the test reads, so it gates both;
 #   - in every branch of an `if`/`else`: one branch skipping the gate is
 #     exactly the fall-through that must not pass;
-#   - after an `if` whose body always ends the call, when its test cannot
-#     come out false without a gate passing: `or` — in any operand; `and` —
-#     in the first; `not` swaps the two. An answering gate (can_read,
-#     is_superadmin, _audited_namespace) passes only when it answers truthy,
-#     so `if x is None or not await can_read(...): raise` counts and
-#     `if x is None or await can_read(...): raise` does not;
+#   - after an `if` whose body always ends the call, when its test cannot come
+#     out false without a gate passing — an `else` that always ends the call
+#     mirrors this for the true side. Which operands a side can rely on: for
+#     the false side `or` — any of them, `and` — the first alone, and for the
+#     true side the two swap. Where only the first operand is certain, a gate
+#     in it counts only if it passes whichever way that operand answered, since
+#     the outcome does not say which operand failed; `not` swaps the sides. So
+#     `if x is None or not await can_read(...): raise` counts and `if x is
+#     None or await can_read(...): raise` does not;
 #   - first in the body of a `for` over the items or namespaces a request
 #     names, or after statements that only abort the iteration — the bulk
 #     idiom, where each item is gated before anything of it is written;
@@ -355,6 +365,12 @@ MISS_ANSWER_FUNCTIONS = {
 # What the scan will not try to prove, and so reports for review:
 #   - that a branch skipped by a condition writes nothing (`if ids:`); see
 #     PERMISSION_CONDITIONAL_GATE_FUNCTIONS;
+#   - that what an `if` leaves to its false path only refuses. A door that
+#     answers under `if await can_read(...)` and writes its refusal after the
+#     statement does keep its answer on the gated path, but the walk follows the
+#     false path on and cannot tell a `raise` there from a second answer, so it
+#     reports the door. With the refusal in an `else`, or a gate on the
+#     continuing path, the same door passes;
 #   - that a service call behind the gate would have failed anyway — a door
 #     with no entity answers its own miss instead, so this never has to be
 #     assumed.
@@ -418,12 +434,14 @@ def _gate_when_false(expr: ast.expr) -> bool:
 
     `X1 or … or Xn` is false only once every operand ran and was false, so a
     gate in any of them counts. `X1 and …` may be false through any operand,
-    so only X1 certainly ran. `not X` is false when X is true. An answering
-    gate that came out false refused, so it does not count there."""
+    so only X1 certainly ran — and an `and` coming out false does not say
+    whether X1 was the operand that failed, so a gate in X1 counts there only
+    if it passes whichever way X1 answered. `not X` is false when X is true.
+    An answering gate that came out false refused, so it does not count there."""
     if isinstance(expr, ast.BoolOp):
         if isinstance(expr.op, ast.Or):
             return any(_gate_when_false(value) for value in expr.values)
-        return _gate_in_expr(expr.values[0])
+        return _gate_ran_and_passed(expr.values[0])
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
         return _gate_when_true(expr.operand)
     if _answering_gate(expr):
@@ -433,16 +451,25 @@ def _gate_when_false(expr: ast.expr) -> bool:
 
 def _gate_when_true(expr: ast.expr) -> bool:
     """The mirror of `_gate_when_false`: `X1 and … and Xn` is true only once
-    every operand ran, while `X1 or …` may be true through X1 alone."""
+    every operand ran, while `X1 or …` may be true through X1 alone, with X1's
+    own answer unknown."""
     if isinstance(expr, ast.BoolOp):
         if isinstance(expr.op, ast.And):
             return any(_gate_when_true(value) for value in expr.values)
-        return _gate_in_expr(expr.values[0])
+        return _gate_ran_and_passed(expr.values[0])
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
         return _gate_when_false(expr.operand)
     if _answering_gate(expr):
         return True
     return _gate_in_expr(expr)
+
+
+def _gate_ran_and_passed(expr: ast.expr) -> bool:
+    """Whether evaluating `expr` certainly passed a gate, whichever way `expr`
+    itself came out. A gate that raises when it refuses qualifies: reaching the
+    point after `expr` means it did not refuse. An answering gate does not,
+    because one of its two answers is a refusal."""
+    return _gate_when_true(expr) and _gate_when_false(expr)
 
 
 def _never_falls_through(stmts: list) -> bool:
@@ -604,6 +631,32 @@ def _scan_try(st: ast.Try) -> str:
     return _OPEN
 
 
+def _scan_if(st: ast.If) -> str:
+    """Verdict for an `if`, for each side its test decides.
+
+    A gate in the test runs whenever the statement does, but a branch is gated
+    only where the test's own outcome says a gate passed: an answering gate
+    (can_read, is_superadmin, _audited_namespace) passes on one side only, so
+    `if await can_read(...)` gates its body and `if not await can_read(...)`
+    gates its `else`, while the path that took the refusal gates nothing there
+    and must gate on its own."""
+    on_true, on_false = _gate_when_true(st.test), _gate_when_false(st.test)
+    if on_true and on_false:
+        # Whichever way the test decides, a gate was passed.
+        return _GATE
+    body = _GATE if on_true else _scan_seq(st.body)
+    orelse = _GATE if on_false else _scan_seq(st.orelse)
+    # A body that always ends the call leaves only the false path to go on: if
+    # the test cannot come out false without a gate passing, the `else` and
+    # everything after the statement run with it passed. An `else` that always
+    # ends the call mirrors this for the true path.
+    if body != _ESCAPE and _never_falls_through(st.body) and on_false:
+        return _GATE
+    if orelse != _ESCAPE and _never_falls_through(st.orelse) and on_true:
+        return _GATE
+    return _combine(body, orelse)
+
+
 def _scan_stmt(st: ast.stmt) -> str:
     """Verdict for one statement, for the path that runs it."""
     if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -618,18 +671,12 @@ def _scan_stmt(st: ast.stmt) -> str:
     if isinstance(st, ast.Raise):
         return _GATE if _gate_in_expr(st.exc) else _OPEN
     if isinstance(st, ast.If):
-        if _gate_in_expr(st.test):
-            return _GATE
-        body = _scan_seq(st.body)
-        # A body that always ends the call leaves only the false path to go
-        # on: if the test cannot come out false without calling a gate, the
-        # `else` and everything after the statement run with it passed.
-        if (body != _ESCAPE and _never_falls_through(st.body)
-                and _gate_when_false(st.test)):
-            return _GATE
-        return _combine(body, _scan_seq(st.orelse))
+        return _scan_if(st)
     if isinstance(st, ast.While):
-        if _gate_in_expr(st.test):
+        # A gate in the test runs on every iteration that runs; which side it
+        # passed decides nothing here, since either outcome leaves the body to
+        # go on, so only a gate that passes either way counts.
+        if _gate_ran_and_passed(st.test):
             return _GATE
         return _scan_loop(st.body)
     if isinstance(st, (ast.For, ast.AsyncFor)):

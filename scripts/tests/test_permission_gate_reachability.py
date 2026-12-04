@@ -230,6 +230,69 @@ def test_gate_in_a_later_operand_without_a_certain_exit_is_reported(body: str) -
     assert [v["function"] for v in violations] == ["get_thing"]
 
 
+@pytest.mark.parametrize("body", [
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace):
+                raise HTTPException(404, "Thing not found")
+            return existing
+    """, id="if-can_read-raises"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if is_superadmin(identity):
+                raise HTTPException(403, "admins only")
+            return await ThingService.export(thing_id)
+    """, id="if-is-superadmin-raises"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace) and existing:
+                raise HTTPException(404, "Thing not found")
+            return await ThingService.export(thing_id)
+    """, id="if-can_read-and-raises"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            while is_superadmin(identity):
+                raise HTTPException(403, "admins only")
+            return await ThingService.export(thing_id)
+    """, id="while-is-superadmin-raises"),
+])
+def test_an_inverted_answering_gate_test_is_reported(body: str) -> None:
+    """The inverted check: an answering gate (can_read, is_superadmin) in an
+    `if`/`while` test counts on the side where it answered a pass, so refusing
+    the readers and then answering leaves an ungated path. Running the gate is
+    not passing it — which way the statement's own test reads decides."""
+    violations = _permission_violations(body)
+    assert [v["function"] for v in violations] == ["get_thing"]
+    assert "reaches no permission gate" in violations[0]["message"]
+
+
+def test_a_gated_answer_with_its_refusal_written_after_the_if_is_reported():
+    """The answer here sits on the path where `can_read` passed, so nothing
+    leaks, and the rule still reports it: the walk follows the test-false path
+    on and cannot tell the `raise` there from a second answer. Writing the
+    refusal in an `else`, or gating the continuing path, proves the same door —
+    the accepted list carries those two, as
+    `answering-gate-answers-on-the-side-it-passed` and
+    `answering-gate-then-gate-on-the-continuing-path`."""
+    violations = _permission_violations("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace):
+                return await ThingService.export(thing_id)
+            raise HTTPException(403, "no read access")
+    """)
+    assert [v["function"] for v in violations] == ["get_thing"]
+
+
 def test_method_call_returned_before_the_gate_is_reported():
     """`cached.model_dump()` takes no arguments, but emptiness is what a
     constructor is given, not what a method happens to be called on."""
@@ -500,6 +563,42 @@ def test_parent_lookup_that_gates_only_when_it_finds_a_row_is_reported():
             await check_entity_permission(identity, parent.namespace, "write", "Terminology not found")
             return await TerminologyService.create_terms_bulk(terminology_id, items)
     """, id="parent-miss-answered-then-gate"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace):
+                return await ThingService.export(thing_id)
+            else:
+                raise HTTPException(403, "no read access")
+    """, id="answering-gate-answers-on-the-side-it-passed"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace):
+                row = await ThingService.export(thing_id)
+            else:
+                raise HTTPException(403, "no read access")
+            return row
+    """, id="else-that-refuses-gates-what-follows-the-if"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await can_read(identity, existing.namespace):
+                return await ThingService.export(thing_id)
+            await resolve_accessible_namespaces(identity)
+            raise HTTPException(403, "no read access")
+    """, id="answering-gate-then-gate-on-the-continuing-path"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if await check_namespace_permission(identity, existing.namespace, "read"):
+                return await ThingService.export(thing_id)
+            raise HTTPException(403, "no read access")
+    """, id="raising-gate-wherever-the-test-reads"),
 ])
 def test_gated_shapes_pass(body: str) -> None:
     assert _permission_violations(body) == []
