@@ -166,7 +166,9 @@ async def test_a_terminated_import_reports_the_rows_it_had_written(client: Async
     job = await BackupJob.find_one(BackupJob.job_id == "imp-1326terminated")
     assert job is not None
     assert job.status == BackupJobStatus.FAILED
-    assert "12000 of 30000 row(s)" in job.error
+    # Counts are recorded after each batch, so the count is a lower bound.
+    assert "at least 12000 of 30000 row(s)" in job.error
+    assert "may have been written too" in job.error
     assert "not attempted" in job.error
 
 
