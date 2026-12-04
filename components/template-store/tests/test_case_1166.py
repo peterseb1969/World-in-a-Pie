@@ -101,14 +101,18 @@ async def test_a_lookup_outage_keeps_its_class_and_says_what_was_checked():
     client.lookup_entry_namespaces = AsyncMock(
         side_effect=RegistryUnavailableError("HTTP 503", "entry namespace lookup"),
     )
-    with patch("template_store.services.inbound_gate.get_registry_client", return_value=client):
-        with pytest.raises(RegistryUnavailableError) as gate:
-            await InboundGate("wip").refuses_entry("id-x")
-    with patch("template_store.services.template_service.get_registry_client", return_value=client):
-        with pytest.raises(RegistryUnavailableError) as isolation:
-            await TemplateService._check_reference_isolation(
-                "wip", template_ids=["id-x"], terminology_ids=[],
-            )
+    with (
+        patch("template_store.services.inbound_gate.get_registry_client", return_value=client),
+        pytest.raises(RegistryUnavailableError) as gate,
+    ):
+        await InboundGate("wip").refuses_entry("id-x")
+    with (
+        patch("template_store.services.template_service.get_registry_client", return_value=client),
+        pytest.raises(RegistryUnavailableError) as isolation,
+    ):
+        await TemplateService._check_reference_isolation(
+            "wip", template_ids=["id-x"], terminology_ids=[],
+        )
     for failed in (gate.value, isolation.value):
         assert "Cannot check the namespaces of the template's references: HTTP 503" in str(failed)
         assert failed.operation == "entry namespace lookup"
