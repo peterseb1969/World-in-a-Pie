@@ -14,10 +14,11 @@ user manager only when told; `show` reads back the drop-in written) and
 - The podman.service drop-ins are checked by asking systemd what the unit now
   reads: another level, or no unit that took it, fails the run.
 - The containers.conf drop-ins are checked by asking podman what it now reads:
-  a podman that cannot read them gets them removed again, and other values
-  fail the run.
+  a read that fails gets them removed again, a read of other values fails the
+  run and keeps them, and a warning on stderr changes neither.
 - --journal-max takes digits and one unit letter only, and the cap is checked
-  by asking journald's configuration what it now reads.
+  by asking journald's configuration what it now reads. The header that --help
+  prints recommends a cap only for a host short of disk.
 """
 
 from __future__ import annotations
@@ -57,6 +58,9 @@ esac
 """,
     "podman": r"""
 if [ "$1" = info ]; then
+    if [ "${STUB_INFO_WARN:-0}" = 1 ]; then
+        echo 'WARN[0000] running without a connection to the upstream socket' >&2
+    fi
     if [ "${STUB_INFO_FAIL:-0}" = 1 ]; then
         echo "Error: decoding containers.conf: unknown key" >&2
         exit 125
@@ -134,6 +138,11 @@ class TestMeasureReadsTheSystemJournal:
         proc, _, _ = _run(tmp_path, "--measure", STUB_SYSTEM_VISIBLE="0")
         assert proc.returncode == 3
         assert "cannot read the system journal" in proc.stderr
+        # what the probe saw; it cannot tell a missing group from a sudo that
+        # grants nothing
+        assert "sees no systemd (PID 1) entries" in proc.stderr
+        assert "sudo does not run without a password" in proc.stderr
+        assert "sudo needs a password" not in proc.stderr
         assert "journal lines in the last 10 minutes" not in proc.stdout
 
     def test_with_journal_max_it_is_refused_before_anything_runs(self, tmp_path):
@@ -157,12 +166,23 @@ class TestTheDropInsAreChecked:
         assert proc.returncode == 0, proc.stderr
         assert 'events_logger = "file"' in (conf_d / "wip-events.conf").read_text()
         assert 'log_driver = "k8s-file"' in (conf_d / "wip-log-driver.conf").read_text()
+        assert 'podman info reads: events_logger and log_driver = "file k8s-file"' in proc.stdout
         assert "container logs: to a capped file by default" in proc.stdout
+
+    def test_a_warning_on_stderr_does_not_become_the_value(self, tmp_path):
+        proc, conf_d, _ = _run(tmp_path, STUB_INFO_WARN="1")
+        assert proc.returncode == 0, proc.stderr
+        assert "upstream socket" in proc.stderr
+        assert 'podman info reads: events_logger and log_driver = "file k8s-file"' in proc.stdout
+        assert (conf_d / "wip-events.conf").is_file()
+        assert (conf_d / "wip-log-driver.conf").is_file()
 
     def test_a_podman_that_cannot_read_them_gets_them_removed_and_fails(self, tmp_path):
         proc, conf_d, _ = _run(tmp_path, STUB_INFO_FAIL="1")
         assert proc.returncode == 1
         assert "removed again" in proc.stderr and "unknown key" in proc.stderr
+        # the read failed, which is all the run knows: it does not name a cause
+        assert "does not take these settings" not in proc.stderr
         assert not (conf_d / "wip-events.conf").exists()
         assert not (conf_d / "wip-log-driver.conf").exists()
 
@@ -170,6 +190,7 @@ class TestTheDropInsAreChecked:
         proc, conf_d, _ = _run(tmp_path, STUB_INFO_OUT="journald journald")
         assert proc.returncode == 1
         assert '"journald journald"' in proc.stderr
+        assert "podman info reads" not in proc.stdout
         # podman read them, so they stay: something else outranks them
         assert (conf_d / "wip-log-driver.conf").is_file()
 
@@ -228,3 +249,24 @@ class TestTheJournalCap:
         assert "--journal-max takes a whole number" in proc.stderr
         assert not log.exists()  # refused before anything ran on the host
         assert not (tmp_path / "x").exists()  # the quoted value's command never ran
+
+
+class TestTheUsageText:
+    def _help(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30
+        )
+
+    def test_help_prints_the_whole_header_and_stops_before_the_code(self):
+        proc = self._help()
+        assert proc.returncode == 0, proc.stderr
+        assert "Keep a podman host" in proc.stdout
+        assert "on Linux, on this host." in proc.stdout  # the header's last line
+        assert "set -euo pipefail" not in proc.stdout
+
+    def test_the_header_recommends_no_cap(self):
+        # the journal keeps its default size once these sources are quiet, so
+        # the usage text sends an operator to a cap only for short disk
+        proc = self._help()
+        assert "Size it from --measure" not in proc.stdout
+        assert "Where disk is" in proc.stdout

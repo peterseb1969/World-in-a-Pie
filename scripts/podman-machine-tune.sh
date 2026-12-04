@@ -25,8 +25,9 @@
 #      container); `podman logs` still reads it. A running container keeps
 #      its driver until it is created again.
 #   4. With --journal-max SIZE, a journald drop-in caps the journal at SIZE
-#      (SystemMaxUse). Size it from --measure, taken once the noisy sources
-#      are fixed, for the days of history you want to keep.
+#      (SystemMaxUse). Not needed once the sources above are quiet: the default
+#      then holds enough history, and a cap only shortens it. Where disk is
+#      short, size it from the journal's growth per day for the days you need.
 #
 # Usage:
 #   scripts/podman-machine-tune.sh --measure [--machine NAME] [--dry-run]
@@ -56,7 +57,7 @@ while [ $# -gt 0 ]; do
         --journal-max) JOURNAL_MAX="${2:?--journal-max needs a size, e.g. 2G}"; shift ;;
         --machine) MACHINE="${2:?--machine needs a name}"; shift ;;
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -86,8 +87,10 @@ on_host() {
 # The counts are only worth something if they cover the system journal. A
 # user outside the systemd-journal and adm groups sees only their own
 # entries, and journalctl says so on stderr alone, so a count would read as a
-# quiet host. Systemd (PID 1) always has entries: when they are not visible,
-# the journal is read with sudo, or, without sudo, nothing is counted.
+# quiet host. Systemd (PID 1) always has entries, so seeing none is the proxy
+# for such a host: the journal is then read with sudo, or, without sudo,
+# nothing is counted. The refusal names those two observations rather than a
+# cause: sudo -n failing also covers no sudoers entry, or no sudo at all.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 MEASURE_SNIPPET='
 jc=journalctl
@@ -96,7 +99,7 @@ if [ -z "$(journalctl -q -n 1 _PID=1 2>/dev/null)" ]; then
         jc="sudo journalctl"
         echo "(this user cannot read the system journal; reading it with sudo)"
     else
-        echo "cannot read the system journal: this user is in neither the systemd-journal nor the adm group, and sudo needs a password. A count here would leave out every other process. Run as a user who can." >&2
+        echo "cannot read the system journal: this user sees no systemd (PID 1) entries, and sudo does not run without a password here. A count here would leave out every other process. Run as a user who can." >&2
         exit 3
     fi
 fi
@@ -176,10 +179,13 @@ fi
 exit "$failed"
 '
 
-# Both drop-ins are checked by asking podman what it now reads. A podman that
-# cannot parse them would fail every later podman command on the host, so then
-# they are removed again and the run fails; one that parses them but reads
-# other values (a file of higher precedence sets them) fails the run too.
+# Both drop-ins are checked by asking podman what it now reads, from stdout
+# alone: a warning beside a good answer reaches the operator as stderr rather
+# than reading as another setting. A failed read removes the drop-ins again and
+# fails the run, so an unparseable one is not left to break every later podman
+# command on the host; the read cannot tell that cause from an unreachable
+# service, so the message names only what failed. A read of other values (a file
+# of higher precedence sets them) fails the run but keeps them: podman read them.
 # Checked on podman 6.1.4.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 EVENTS_SNIPPET='
@@ -190,16 +196,16 @@ printf "[engine]\nevents_logger = \"file\"\nevents_logfile_max_size = \"10m\"\n"
     | sudo tee "$dir/wip-events.conf" >/dev/null
 printf "[containers]\nlog_driver = \"k8s-file\"\nlog_size_max = 10485760\n" \
     | sudo tee "$dir/wip-log-driver.conf" >/dev/null
-if ! now="$(podman info --format "{{.Host.EventLogger}} {{.Host.LogDriver}}" 2>&1)"; then
+if ! now="$(podman info --format "{{.Host.EventLogger}} {{.Host.LogDriver}}")"; then
     sudo rm -f "$dir/wip-events.conf" "$dir/wip-log-driver.conf"
-    echo "podman cannot read the new drop-ins, so they were removed again; this podman does not take these settings:" >&2
-    echo "$now" >&2
+    echo "podman info failed after the drop-ins were written, so they were removed again; podman reported the error above." >&2
     exit 1
 fi
 if [ "$now" != "file k8s-file" ]; then
     echo "podman reads events_logger and log_driver as \"$now\", not \"file k8s-file\": another containers.conf of higher precedence sets them." >&2
     exit 1
 fi
+echo "podman info reads: events_logger and log_driver = \"$now\""
 echo "podman events: to a file (events_logger = file, 10m)"
 echo "container logs: to a capped file by default (log_driver = k8s-file, 10 MB)"
 '
