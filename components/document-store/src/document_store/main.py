@@ -7,6 +7,7 @@ Validates documents against templates and manages document versioning.
 
 import asyncio
 import contextlib
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -67,6 +68,9 @@ from .services.template_store_client import configure_template_store_client, get
 # Before anything logs: uvicorn configures only its own loggers.
 configure_logging()
 
+# The startup and shutdown lines of this process.
+logger = logging.getLogger("document_store.startup")
+
 
 # Application configuration
 class Settings:
@@ -126,10 +130,10 @@ async def lifespan(app: FastAPI):
     check_production_security()
     require_service_keys(OUTBOUND_KEYS, service="document-store")
     registry_api_key = service_api_key(*REGISTRY_KEY)
-    print("Starting WIP Document Store Service...")
+    logger.info("Starting WIP Document Store Service...")
 
     # Initialize MongoDB connection
-    print(f"Connecting to MongoDB at {settings.MONGO_URI} as {mongo_identity()}...")
+    logger.info("Connecting to MongoDB at %s as %s...", settings.MONGO_URI, mongo_identity())
     client: AsyncIOMotorClient = AsyncIOMotorClient(settings.MONGO_URI, **mongo_client_options())
 
     # Initialize Beanie ODM with retry — tolerates MongoDB not being ready
@@ -139,7 +143,7 @@ async def lifespan(app: FastAPI):
         document_models=[Document, File, BackupJob, RestoreProvenance],
         description=f"MongoDB init ({settings.DATABASE_NAME})",
     )
-    print("MongoDB connection and Beanie initialization successful.")
+    logger.info("MongoDB connection and Beanie initialization successful.")
 
     # Retries while MongoDB does not answer, as the connection above does.
     await retry_mongo_step(
@@ -159,50 +163,50 @@ async def lifespan(app: FastAPI):
         base_url=settings.REGISTRY_URL,
         api_key=registry_api_key
     )
-    print(f"Registry client configured for {settings.REGISTRY_URL}")
+    logger.info("Registry client configured for %s", settings.REGISTRY_URL)
 
     # Configure Template Store client
     configure_template_store_client(
         base_url=settings.TEMPLATE_STORE_URL,
         api_key=service_api_key(*TEMPLATE_STORE_KEY)
     )
-    print(f"Template Store client configured for {settings.TEMPLATE_STORE_URL}")
+    logger.info("Template Store client configured for %s", settings.TEMPLATE_STORE_URL)
 
     # Configure Def-Store client
     configure_def_store_client(
         base_url=settings.DEF_STORE_URL,
         api_key=service_api_key(*DEF_STORE_KEY)
     )
-    print(f"Def-Store client configured for {settings.DEF_STORE_URL}")
+    logger.info("Def-Store client configured for %s", settings.DEF_STORE_URL)
 
     # Check Registry health
     registry_client = get_registry_client()
     if await registry_client.health_check():
-        print("Registry service is healthy.")
+        logger.info("Registry service is healthy.")
     else:
-        print("WARNING: Registry service is not reachable. Some features may not work.")
+        logger.warning("Registry service is not reachable. Some features may not work.")
 
     # Check Template Store health
     template_store_client = get_template_store_client()
     if await template_store_client.health_check():
-        print("Template Store service is healthy.")
+        logger.info("Template Store service is healthy.")
     else:
-        print("WARNING: Template Store service is not reachable. Document validation may not work.")
+        logger.warning("Template Store service is not reachable. Document validation may not work.")
 
     # Check Def-Store health
     def_store_client = get_def_store_client()
     if await def_store_client.health_check():
-        print("Def-Store service is healthy.")
+        logger.info("Def-Store service is healthy.")
     else:
-        print("WARNING: Def-Store service is not reachable. Terminology validation may not work.")
+        logger.warning("Def-Store service is not reachable. Terminology validation may not work.")
 
     # Configure NATS client (optional - for reporting sync). Connects in the
     # background and heals itself; events wait in a retry queue meanwhile.
     if await configure_nats_client(settings.NATS_URL):
-        print(f"NATS event bus started for {settings.NATS_URL} (connecting in background)")
+        logger.info("NATS event bus started for %s (connecting in background)", settings.NATS_URL)
         await start_backpressure_monitor()
     else:
-        print("NATS_URL not configured. Document event publishing disabled.")
+        logger.info("NATS_URL not configured. Document event publishing disabled.")
 
     # Configure file storage client (optional - for binary file storage)
     if settings.FILE_STORAGE_ENABLED:
@@ -212,18 +216,18 @@ async def lifespan(app: FastAPI):
             secret_key=settings.FILE_STORAGE_SECRET_KEY,
             bucket=settings.FILE_STORAGE_BUCKET,
         )
-        print(f"File storage client configured for {settings.FILE_STORAGE_ENDPOINT}")
+        logger.info("File storage client configured for %s", settings.FILE_STORAGE_ENDPOINT)
 
         # Check file storage health
         file_storage_client = get_file_storage_client()
         if await file_storage_client.health_check():
-            print("File storage (object store) is healthy.")
+            logger.info("File storage (object store) is healthy.")
             # Ensure bucket exists
             try:
                 await file_storage_client.ensure_bucket_exists()
-                print(f"File storage bucket '{settings.FILE_STORAGE_BUCKET}' is ready.")
+                logger.info("File storage bucket '%s' is ready.", settings.FILE_STORAGE_BUCKET)
             except Exception as e:
-                print(f"WARNING: Failed to ensure bucket exists: {e}")
+                logger.warning("Failed to ensure bucket exists: %s", e)
             # File rows a fresh restore wrote with the source's storage_key;
             # after the bucket, which the repair reads and copies into.
             from .services.file_storage_keys import repair_storage_keys
@@ -232,25 +236,25 @@ async def lifespan(app: FastAPI):
                     File.get_motor_collection(), file_storage_client
                 )
                 if repair.repaired or repair.failed:
-                    print(
-                        f"Re-pointed {repair.repaired} file row(s) at their own objects "
-                        f"({repair.copied} after copying the bytes they served there); "
-                        f"{len(repair.failed)} could not be repaired and are retried "
-                        "at the next start (see the log)."
+                    logger.info(
+                        "Re-pointed %s file row(s) at their own objects (%s after "
+                        "copying the bytes they served there); %s could not be "
+                        "repaired and are retried at the next start (see the log).",
+                        repair.repaired, repair.copied, len(repair.failed),
                     )
             except Exception as e:
-                print(f"WARNING: file storage-key repair failed: {e}")
+                logger.warning("file storage-key repair failed: %s", e)
         else:
-            print("WARNING: File storage (object store) is not reachable. File uploads will not work.")
+            logger.warning("File storage (object store) is not reachable. File uploads will not work.")
     else:
-        print("File storage not enabled. Set WIP_FILE_STORAGE_ENABLED=true to enable.")
+        logger.info("File storage not enabled. Set WIP_FILE_STORAGE_ENABLED=true to enable.")
 
     # Jobs a previous process left PENDING or RUNNING are marked failed; a
     # restore among them gets the follow-ups it owes (see the function).
     from .services.backup_service import reconcile_orphaned_jobs
     orphan_count = await reconcile_orphaned_jobs()
     if orphan_count:
-        print(f"Reconciled {orphan_count} orphaned backup/restore job(s) as failed.")
+        logger.info("Reconciled %s orphaned backup/restore job(s) as failed.", orphan_count)
 
     # The `archived` document status was removed; rows still carrying it are
     # soft-deleted documents and become `inactive`. Before any read: the
@@ -258,15 +262,12 @@ async def lifespan(app: FastAPI):
     from .services.archived_status import retire_archived_status
     retired = await retire_archived_status(Document.get_motor_collection())
     if retired:
-        print(f"Retired the 'archived' status on {retired} document row(s) (now 'inactive').")
+        logger.info("Retired the 'archived' status on %s document row(s) (now 'inactive').", retired)
 
     # Startup integrity check, in the background: it counts every active
     # document and checks up to 500, which on a large instance takes longer
     # than a startup probe allows, and nothing waits on its result (it only
     # logs). Startup goes on; shutdown stops it if it is still running.
-    import logging
-    logger = logging.getLogger("document_store.startup")
-
     async def _startup_integrity_check() -> None:
         try:
             logger.info("Running startup integrity check...")
@@ -332,8 +333,7 @@ async def lifespan(app: FastAPI):
     # connects after this point, so the sweep waits for the connection rather
     # than finding none and giving up. A slow or refusing NATS must not hold
     # up serving, and the sweep reports rather than failing. The outcome is
-    # logged: configure_logging sends INFO to stderr, while print() output
-    # sits in stdout's buffer when stdout is not a terminal.
+    # logged, as every other startup line of this process.
     async def _sweep_replay_streams() -> None:
         from .services.replay_service import get_replay_service
 
@@ -353,12 +353,12 @@ async def lifespan(app: FastAPI):
         api_key=registry_api_key,
     )
     if key_sync:
-        print("Key sync started (polling Registry for runtime API keys).")
+        logger.info("Key sync started (polling Registry for runtime API keys).")
 
     yield
 
     # Shutdown
-    print("Shutting down WIP Document Store Service...")
+    logger.info("Shutting down WIP Document Store Service...")
     for task in (integrity_task, allowed_templates_task, replay_sweep_task):
         if not task.done():
             task.cancel()
@@ -371,7 +371,7 @@ async def lifespan(app: FastAPI):
     await close_nats_client()
 
     app.state.mongodb_client.close()
-    print("MongoDB connection closed.")
+    logger.info("MongoDB connection closed.")
 
 
 # Create FastAPI application

@@ -55,6 +55,9 @@ from .services.term_names import drop_retired_terminology_fields, migrate_legacy
 # Before anything logs: uvicorn configures only its own loggers.
 configure_logging()
 
+# The startup, bootstrap and shutdown lines of this process.
+logger = logging.getLogger("def_store.startup")
+
 
 # Application configuration
 class Settings:
@@ -91,16 +94,16 @@ async def _bootstrap_system_terminologies() -> None:
 
     async def attempt() -> bool:
         if not await registry_client.health_check():
-            print("[bootstrap] Registry not healthy yet.")
+            logger.info("[bootstrap] Registry not healthy yet.")
             return False
         result = await ensure_system_terminologies()
         for err in result["errors"]:
-            print(f"[bootstrap]   WARNING: {err}")
-        print(
-            f"[bootstrap] System terminologies: {result['terminologies_created']} created, "
-            f"{result['terminologies_existed']} existed, "
-            f"{result['terms_created']} terms created, "
-            f"{result['terms_existed']} terms existed"
+            logger.warning("[bootstrap] %s", err)
+        logger.info(
+            "[bootstrap] System terminologies: %s created, %s existed, "
+            "%s terms created, %s terms existed",
+            result["terminologies_created"], result["terminologies_existed"],
+            result["terms_created"], result["terms_existed"],
         )
         return not result["errors"]
 
@@ -171,10 +174,10 @@ async def lifespan(app: FastAPI):
     check_production_security()
     require_service_keys(OUTBOUND_KEYS, service="def-store")
     registry_api_key = service_api_key(*REGISTRY_KEY)
-    print("Starting WIP Def-Store Service...")
+    logger.info("Starting WIP Def-Store Service...")
 
     # Initialize MongoDB connection
-    print(f"Connecting to MongoDB at {settings.MONGO_URI} as {mongo_identity()}...")
+    logger.info("Connecting to MongoDB at %s as %s...", settings.MONGO_URI, mongo_identity())
     client: AsyncIOMotorClient = AsyncIOMotorClient(settings.MONGO_URI, **mongo_client_options())
 
     # Initialize Beanie ODM with retry — tolerates MongoDB not being ready
@@ -184,7 +187,7 @@ async def lifespan(app: FastAPI):
         document_models=[Terminology, Term, TermAuditLog, TermRelation],
         description=f"MongoDB init ({settings.DATABASE_NAME})",
     )
-    print("MongoDB connection and Beanie initialization successful.")
+    logger.info("MongoDB connection and Beanie initialization successful.")
 
     # Convert legacy term aliases/translations to the unified names shape
     # BEFORE serving traffic — a term whose aliases live only in the legacy
@@ -199,9 +202,9 @@ async def lifespan(app: FastAPI):
         migrate_legacy_term_names, description="Term-name migration",
     )
     if migration["converted"] or migration["initialized"]:
-        print(
-            f"Term-name migration: {migration['converted']} converted, "
-            f"{migration['initialized']} initialized."
+        logger.info(
+            "Term-name migration: %s converted, %s initialized.",
+            migration["converted"], migration["initialized"],
         )
 
     await retry_mongo_step(
@@ -217,15 +220,15 @@ async def lifespan(app: FastAPI):
         base_url=settings.REGISTRY_URL,
         api_key=registry_api_key
     )
-    print(f"Registry client configured for {settings.REGISTRY_URL}")
+    logger.info("Registry client configured for %s", settings.REGISTRY_URL)
 
     # Configure NATS client (optional — for event publishing to reporting-sync).
     # Connects in the background and heals itself; events wait in a retry
     # queue meanwhile.
     if await configure_nats_client(settings.NATS_URL):
-        print(f"NATS event bus started for {settings.NATS_URL} (connecting in background)")
+        logger.info("NATS event bus started for %s (connecting in background)", settings.NATS_URL)
     else:
-        print("NATS URL not configured, event publishing disabled")
+        logger.info("NATS URL not configured, event publishing disabled")
 
     # Background bootstrap: wait for Registry to be healthy, then run
     # ensure_system_terminologies. Off the critical path so the HTTP
@@ -236,7 +239,7 @@ async def lifespan(app: FastAPI):
     app.state.bootstrap_task = asyncio.create_task(
         _bootstrap_system_terminologies()
     )
-    print("System-terminology bootstrap scheduled (background).")
+    logger.info("System-terminology bootstrap scheduled (background).")
 
     # Start key sync (picks up runtime API keys from Registry)
     key_sync = await setup_key_sync(
@@ -245,12 +248,12 @@ async def lifespan(app: FastAPI):
         api_key=registry_api_key,
     )
     if key_sync:
-        print("Key sync started (polling Registry for runtime API keys).")
+        logger.info("Key sync started (polling Registry for runtime API keys).")
 
     yield
 
     # Shutdown
-    print("Shutting down WIP Def-Store Service...")
+    logger.info("Shutting down WIP Def-Store Service...")
 
     # Cancel the background bootstrap task if it's still running
     bootstrap_task = getattr(app.state, "bootstrap_task", None)
@@ -263,7 +266,7 @@ async def lifespan(app: FastAPI):
         await key_sync.stop()
     await close_nats_client()
     app.state.mongodb_client.close()
-    print("MongoDB connection closed.")
+    logger.info("MongoDB connection closed.")
 
 
 # Create FastAPI application
