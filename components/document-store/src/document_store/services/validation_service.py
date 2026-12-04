@@ -257,7 +257,9 @@ def _ambiguous_terminology_message(
 
     An empty list is judged before the counts line up: 0 == 0 would hand back
     def-store's own message, which was produced with the service key and can
-    name candidates the writer may not see.
+    name candidates the writer may not see. The narrowed one names those ids
+    and claims no count: ``len(visible)`` is what the writer may see, not what
+    the value is borne by, so a number there would read as a total.
     """
     if not visible:
         return None
@@ -266,8 +268,8 @@ def _ambiguous_terminology_message(
     ids = ", ".join(str(c.get("entry_id")) for c in visible[:5])
     more = ", …" if len(visible) > 5 else ""
     return (
-        f"Terminology '{value}' is ambiguous: it resolves to {len(visible)} "
-        f"terminologies ({ids}{more}); use a canonical ID or a qualified value"
+        f"Terminology '{value}' is ambiguous ({ids}{more}); "
+        "use a canonical ID or a qualified value"
     )
 
 

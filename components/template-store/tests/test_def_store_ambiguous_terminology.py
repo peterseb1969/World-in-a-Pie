@@ -133,6 +133,12 @@ async def test_an_ambiguity_names_only_the_terminologies_the_writer_may_see(clie
     [error] = body["errors"]
     assert error["code"] == "ambiguous_reference"
     assert "T-SEEN" in error["message"] and "T-HIDDEN" not in error["message"]
+    # One visible candidate out of three: the message names what the writer may
+    # see and states no count, which would read as the number of bearers. (The
+    # ref is the terminology's canonical id, resolved before this check.)
+    assert error["message"].endswith(
+        "is ambiguous (T-SEEN); use a canonical ID or a qualified value"
+    )
 
 
 @pytest.mark.asyncio

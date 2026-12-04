@@ -3712,7 +3712,9 @@ class TemplateService:
                 # writer's to see, and none left reads as a terminology that
                 # does not exist. Nothing listed is judged the same way — with
                 # no candidates to check, def-store's own message, written for
-                # the service key, cannot be shown to the writer.
+                # the service key, cannot be shown to the writer. A partial list
+                # names its ids and no count: the number behind them is not what
+                # the writer was shown.
                 visible = [
                     c for c in e.candidates
                     if not await gate.refuses(c.get("namespace"), c.get("entry_id"))
@@ -3725,8 +3727,8 @@ class TemplateService:
                     ids = ", ".join(str(c.get("entry_id")) for c in visible[:5])
                     _error(
                         field, "ambiguous_reference",
-                        f"Terminology '{ref}' is ambiguous: it resolves to {len(visible)} "
-                        f"terminologies ({ids}{', …' if len(visible) > 5 else ''}); "
+                        f"Terminology '{ref}' is ambiguous ({ids}"
+                        f"{', …' if len(visible) > 5 else ''}); "
                         "use a canonical ID or a qualified value",
                     )
             except DefStoreError as e:
