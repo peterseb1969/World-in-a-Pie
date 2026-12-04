@@ -28,7 +28,7 @@ hook strips it before re-anchoring a slim session. The four budgets are the same
 numbers as before; because the comment no longer counts, each card's body may use
 the room its comment used to take. An app that reads a card whole pays for the
 comment instead: the four files grow from 3,926 to 4,448, 9,989 to 12,078, 10,298
-to 13,375 and 5,993 to 6,237 characters, and their rule text is byte-for-byte what
+to 13,463 and 5,993 to 6,237 characters, and their rule text is byte-for-byte what
 it was.
 
 **Action:** when the drift test names a card, re-stamp only the line it names,

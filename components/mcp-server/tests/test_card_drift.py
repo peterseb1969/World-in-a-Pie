@@ -403,3 +403,31 @@ def test_the_card_budget_counts_the_body_after_the_header(tmp_path, monkeypatch)
     lines, body = _card_parts("core.md")
     assert lines == ["docs/Vision.md § Philosophy sha256:aa reviewed:bb"]
     assert body == "# WIP core card\n\nRule one.\n"
+
+
+APP_TEMPLATE = "scaffold/templates/claude-md/app.md"
+
+
+def _app_template_key_line():
+    """build.md's card-sources line for the app template's ``## API Key`` section."""
+    return next(((source, section, recorded, reviewed)
+                 for source, section, recorded, reviewed in _sources("build.md")
+                 if source == APP_TEMPLATE and section == "API Key"), None)
+
+
+def test_an_edit_to_the_app_template_key_section_fails_the_build_card(monkeypatch):
+    """The build card's rule to repoint `.env` at `app-<name>-api-key` once the app is
+    installed comes from the app template's key section, so that section is hashed: an edit
+    to it must fail the drift check rather than leave the card teaching the old step."""
+    line = _app_template_key_line()
+    assert line, f"docs/cards/build.md must hash {APP_TEMPLATE} § API Key"
+    # Read as it stands, the line is current: the failure below comes from the edit alone.
+    test_card_reviewed_against_current_source("build.md", *line)
+
+    app = _source_text(APP_TEMPLATE)
+    section = _span_text(app, *_named_spans(app, "API Key")[0])
+    edited = app.replace(section, section + "A step re-worded there.\n", 1)
+    assert edited != app
+    monkeypatch.setattr(sys.modules[__name__], "_source_text", lambda source: edited)
+    with pytest.raises(pytest.fail.Exception, match="API Key"):
+        test_card_reviewed_against_current_source("build.md", *line)

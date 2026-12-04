@@ -36,6 +36,7 @@ docs/playbooks/app-builder/build-app.md § Steps sha256:f1350f43c1409a9b reviewe
 docs/playbooks/app-builder/build-app.md § Reminders sha256:ec1b7843a250fcb3 reviewed:ad15744b
 docs/playbooks/app-builder/bootstrap.md § Seed file structure sha256:be3f284d4597a937 reviewed:ad15744b
 docs/playbooks/app-builder/bootstrap.md § Steps sha256:d569ffabb7d1e77c reviewed:ad15744b
+scaffold/templates/claude-md/app.md § API Key sha256:1dbcbbf2b3300870 reviewed:d24bf7a6
 scaffold/templates/claude-md/app.md § Client Libraries sha256:7e4f3149e5236809 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § Key Identity Concepts sha256:b0801e3a8a856a69 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § Namespace Bootstrap on Launch sha256:a6f77f27ed1693ed reviewed:ad15744b
