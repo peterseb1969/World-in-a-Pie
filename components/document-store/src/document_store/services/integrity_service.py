@@ -1,9 +1,10 @@
 """
-Referential Integrity Service for Document Store.
+Document Integrity Service for Document Store.
 
-Answers "is this namespace's data internally consistent?" — every reference
-resolves, and every document's stored identity hash still matches its own
-data. It is the referential twin of reporting-sync's parity check: that one
+Answers "is this namespace's data internally consistent?" — references resolve,
+stored identity hashes match their documents' data, and the head row of each
+live document has a value for every field its pinned template version declares
+mandatory. It is the referential twin of reporting-sync's parity check: that one
 compares MongoDB against PostgreSQL, this one compares MongoDB against itself.
 
 It carries more weight than a health endpoint because **restore performs no
@@ -72,7 +73,8 @@ BATCH_SIZE = 500
 
 
 class IntegrityIssue(BaseModel):
-    """A single referential integrity issue."""
+    """One finding of the integrity scan: a reference, an identity, a template
+    version, a mandatory field, or a document id held by two namespaces."""
 
     type: str = Field(
         ...,
@@ -1017,7 +1019,8 @@ async def check_all_documents(
     check_identity: bool = True,
     progress: Any = None,
 ) -> IntegrityCheckResult:
-    """Check referential and identity integrity across a document set.
+    """Check referential, identity and mandatory-field integrity across a
+    document set.
 
     Args:
         status_filter: Only documents with this status.
@@ -1124,13 +1127,11 @@ async def _head_versions(batch: list[Document]) -> dict[tuple[str, str], int]:
     """Each batch document's head version: {(namespace, document_id): highest
     version stored for it}.
 
-    The read covers the whole collection, keyed only on the batch's ids, as
-    `find_duplicate_document_ids` does. Maxing over the scan's own rows would
-    name an older row the head whenever `status_filter`, `template_id_filter`
-    or `limit` leaves the true head out of what was scanned.
-
-    One aggregate per batch, keyed on ids alone: every row's mandatory-field
-    decision needs the head, so the batch answers it once for all of them.
+    One aggregate per batch, matched on the batch's ids alone and nothing else
+    — no status, template or namespace filter — as `find_duplicate_document_ids`
+    does. Maxing over the scan's own rows would name an older row the head
+    whenever `status_filter`, `template_id_filter` or `limit` leaves the true
+    head out of what was scanned.
     """
     ids = {document.document_id for document in batch}
     if not ids:

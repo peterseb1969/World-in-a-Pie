@@ -537,13 +537,15 @@ export class DocumentStoreService extends BaseService {
   }
 
   /**
-   * Verify a namespace's referential and identity integrity. Returns a job.
+   * Verify a namespace's referential, identity and mandatory-field integrity.
+   * Returns a job.
    *
    * Checks that every reference resolves — template, term, document, file —
-   * and that every document's stored identity hash still matches its own
-   * data. It is the referential twin of the reporting parity check: that one
-   * compares PostgreSQL against MongoDB, this compares MongoDB against
-   * itself.
+   * that every document's stored identity hash still matches its own data,
+   * and that each document's head row has a value for every field its pinned
+   * template version declares mandatory. It is the referential twin of the
+   * reporting parity check: that one compares PostgreSQL against MongoDB,
+   * this compares MongoDB against itself.
    *
    * It matters most after a restore, which writes documents straight to
    * MongoDB and validates nothing while writing. Every restore starts one of

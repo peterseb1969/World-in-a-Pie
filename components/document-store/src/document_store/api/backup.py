@@ -27,8 +27,8 @@ Endpoints
     a ``fresh`` restore may change. A target the mode cannot honour is refused,
     never silently replaced.
 * ``POST /backup/namespaces/{namespace}/validate``
-    Verify a namespace's referential and identity integrity as a job. Started
-    automatically after every restore, and available on demand.
+    Verify a namespace's referential, identity and mandatory-field integrity as
+    a job. Started automatically after every restore, and available on demand.
 * ``GET  /backup/jobs/{job_id}``
     Latest persisted snapshot for a job: read on every namespace whose data
     the job holds (see ``_check_job_permission``).
