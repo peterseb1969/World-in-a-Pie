@@ -86,8 +86,8 @@ class BackupJob(BeanieDocument):
                     "first of `namespaces`, nor one of them; for a "
                     "single-namespace restore it is the target, but a "
                     "multi-namespace restore writes several — each archived "
-                    "namespace into itself on a plain restore, or its "
-                    "`namespace_map` target on a merge or fresh restore — so "
+                    "namespace into itself, or into its `namespace_map` "
+                    "target when a merge or fresh restore carries one — so "
                     "use `namespaces` for the actual restored set."
     )
     namespaces: list[str] = Field(
