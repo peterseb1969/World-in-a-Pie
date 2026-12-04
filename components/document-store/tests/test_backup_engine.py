@@ -80,7 +80,8 @@ def _make_mongo_mock(*, docs_per_collection=None, counts_per_collection=None,
         that only answers .sort() would make a unit run of run_backup look like
         it exercised those reads while it saw nothing, so find() is iterable on
         its own and aggregate() answers rows configured per collection (empty
-        when a collection configures none).
+        when a collection configures none. Every read hands out a fresh
+        iterator: one built when the mock is made is empty by the next read.
     """
     docs_per_collection = docs_per_collection or {}
     counts_per_collection = counts_per_collection or {}
@@ -98,11 +99,14 @@ def _make_mongo_mock(*, docs_per_collection=None, counts_per_collection=None,
         # reads (find(...).sort(natural_key) for a dump, a bare projected find
         # for the leave-out scan); the sort spec lands in cursor_mock.sort.call_args
         # for assertions. Each pass gets its own iterator, so one collection can
-        # be read twice in one run.
+        # be read twice in one run — aggregate() too: the pins scan is one
+        # read, and a cursor built once would answer empty the next time.
         cursor = MagicMock(__aiter__=lambda _self: _AsyncIter(rows))
         cursor.sort = MagicMock(side_effect=lambda *_a, **_k: _AsyncIter(rows))
         coll.find = MagicMock(return_value=cursor)
-        coll.aggregate = MagicMock(return_value=_AsyncIter(aggregate_rows.get(coll_name, [])))
+        coll.aggregate = MagicMock(
+            side_effect=lambda *_a, **_k: _AsyncIter(aggregate_rows.get(coll_name, []))
+        )
         # count_documents is async, returns int
         coll.count_documents = AsyncMock(
             return_value=counts_per_collection.get(coll_name, 0)
