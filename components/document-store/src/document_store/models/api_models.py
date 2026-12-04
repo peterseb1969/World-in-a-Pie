@@ -694,7 +694,7 @@ class DocumentMigrateResponse(BulkResponse):
     no ``results``: 400 ``invalid_migration``, 404 ``template_not_found``,
     409 ``target_inactive`` or ``identity_fields_changed``, 422 when no namespace
     can be derived from the key, 403 without write permission on the cohort's
-    namespace.
+    namespace, or 503 when the Registry cannot answer the ``template_id`` resolve.
 
     When ``dry_run`` is true the statuses are PROJECTED — nothing was written.
     """
