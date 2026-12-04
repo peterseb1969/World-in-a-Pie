@@ -574,7 +574,9 @@ class ValidationService:
         # Stage 2: Template resolution (skipped for an inline candidate)
         start = time.perf_counter()
         template: dict[str, Any] | None
-        check_file_restriction = True
+        # None for a candidate: whether its declared id names a stored
+        # template is asked only once a file value is actually validated.
+        check_file_restriction: bool | None = True
         if template_override is not None:
             # The candidate exists nowhere, so nothing worked out which of its
             # identity paths name a referent; a stored version carries that
@@ -585,14 +587,7 @@ class ValidationService:
                 template["referent_identity_paths"] = await self._candidate_referent_paths(
                     template
                 )
-                check_file_restriction = await self._names_stored_template(
-                    template.get("template_id")
-                )
-                if not check_file_restriction:
-                    result.warnings.append(
-                        "the candidate names no stored template, so each file's "
-                        "allowed_templates restriction was not checked"
-                    )
+                check_file_restriction = None
         else:
             template = await self._resolve_template(template_id, result, version=template_version)
         result.timing["2_template_resolution"] = (time.perf_counter() - start) * 1000
@@ -1810,28 +1805,22 @@ class ValidationService:
 
         return leaves
 
-    @staticmethod
-    async def _names_stored_template(declared: Any) -> bool:
-        """Whether a candidate's declared template_id names a stored template.
+    async def _names_stored_template(self, declared: Any) -> bool:
+        """Whether a candidate's declared template_id names a stored template
+        the caller may reference.
 
         A what-if dry run of a new version declares the id that version keeps,
         so a file's allowed_templates has its subject here and the door predicts
         the live write. A definition of a brand-new template declares a
         placeholder, and nothing holds a canonical id for it yet; comparing that
         would refuse files the template may well be allowed to use once it
-        exists, so the comparison is not made. A store that cannot answer is an
-        outage, not a placeholder."""
+        exists, so the comparison is not made. A template in a namespace the
+        inbound gate refuses answers as a placeholder does (_gated_template), so
+        the answer does not say whether it exists. A store that cannot answer
+        is an outage, not a placeholder."""
         if not isinstance(declared, str) or not declared:
             return False
-        try:
-            template = await get_template_store_client().get_template_resolved(declared)
-        except TemplateStoreError as e:
-            if e.unavailable:
-                raise dependency_unavailable(
-                    "template-store", f"the candidate's template_id {declared!r}", e,
-                ) from e
-            return False
-        return template is not None
+        return await self._gated_template(declared, None) is not None
 
     async def _composed_candidate(
         self, candidate: dict[str, Any], result: ValidationResult,
@@ -2214,7 +2203,7 @@ class ValidationService:
         result: ValidationResult,
         *,
         template_id: str | None,
-        check_template_restriction: bool = True,
+        check_template_restriction: bool | None = True,
     ):
         """
         Stage 5b: File validation.
@@ -2226,8 +2215,11 @@ class ValidationService:
           Every file the data names is checked, including one the document
           already carried: a restriction added since is meant to bind the
           document, so the write stays refused until it is resolved (the safe
-          default, accepted). Skipped only for an inline candidate, which has
-          no canonical template id to compare against.
+          default, accepted). For an inline candidate (check_template_restriction
+          None) it is checked only when the candidate's declared template_id
+          names a stored template the caller may reference; otherwise it is
+          skipped with a warning, as there is no canonical id to compare.
+          The template store is asked only when the data holds a file value.
         - Builds file_references array for storage
         """
         from .file_service import FileServiceError, get_file_service
@@ -2243,6 +2235,16 @@ class ValidationService:
         if not is_file_storage_enabled():
             result.add_warning("File storage not enabled. File references not validated.")
             return
+
+        if check_template_restriction is None:
+            check_template_restriction = await self._names_stored_template(
+                template.get("template_id")
+            )
+            if not check_template_restriction:
+                result.add_warning(
+                    "the candidate names no stored template, so each file's "
+                    "allowed_templates restriction was not checked"
+                )
 
         # Validate each file
         file_service = get_file_service()

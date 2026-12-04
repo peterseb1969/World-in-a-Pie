@@ -16,9 +16,9 @@ and harmless to interrupt.
 The task runs once, and a file can still be stored with values afterwards (a
 restore from an older archive, a start where the Registry was not up yet).
 Enforcement therefore does not depend on it: reading a file's restriction
-resolves what is stored (`file_service.stored_allowed_templates`) and writes
-the repaired list back, so a row enforces what it names the first time it is
-used.
+resolves what is stored (`file_service.stored_allowed_templates`) on every
+use, so a row enforces what it names whether or not it was converted. That
+read writes nothing back; converting a stored row is this task's job.
 """
 
 from __future__ import annotations

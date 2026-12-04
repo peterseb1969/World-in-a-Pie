@@ -11,9 +11,10 @@ an older archive. The startup conversion is a single background task, and a row 
 missed — because it arrived later, or the task ran while the Registry was down —
 matched no template at all, so the file was refused by the very template its
 entry named. Reading a file's restriction now resolves what it holds through the
-Registry and writes the repaired list back, so a row enforces what it means the
-first time it is used. An entry that resolves to nothing keeps its spelling and
-therefore matches nothing: the file stays restricted rather than opening up.
+Registry on every use, so a row enforces what it means whether or not it was
+converted; the read writes nothing back. An entry that resolves to nothing keeps
+its spelling and therefore matches nothing: the file stays restricted rather
+than opening up.
 
 An entry that names several templates is no longer reported as naming none — it
 is refused as ambiguous, with the candidates, because that is a different fix.
