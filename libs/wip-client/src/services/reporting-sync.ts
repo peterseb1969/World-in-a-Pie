@@ -33,13 +33,14 @@ import type {
 } from '../types/reporting.js'
 
 /**
- * Errors a sync wait outlives: the table is created by the first synced
- * document, and a 5xx or a dropped connection may pass. An SQL mistake or a
- * refused request will not, so it is thrown at once.
+ * Errors a sync wait outlives: the table (or its schema) is created by the
+ * first synced document, and a 5xx or a dropped connection may pass. An SQL
+ * mistake (a column or function that does not exist included) or a refused
+ * request will not, so it is thrown at once.
  */
 function isTransientSyncError(err: unknown): err is WipError {
   if (err instanceof WipNetworkError || err instanceof WipServerError) return true
-  return err instanceof WipValidationError && /does not exist/.test(err.message)
+  return err instanceof WipValidationError && /(relation|schema) "[^"]+" does not exist/.test(err.message)
 }
 
 // The server's own timeout_seconds defaults (reporting-sync main.py): a
@@ -54,13 +55,21 @@ const RESPONSE_GRACE_S = 10
 /**
  * The client timeout (ms) for a call the server may run for `seconds`, or
  * for its default: the client must not give up before the server does.
+ * `seconds` is read as a number (a string from a form or a query string
+ * included) and capped at the route's own maximum; a value that is not a
+ * positive number gets the default.
  */
-function serverBound(seconds: number | undefined, serverDefault: number): number {
-  return ((seconds ?? serverDefault) + RESPONSE_GRACE_S) * 1000
+function serverBound(seconds: number | undefined, serverDefault: number, max: number): number {
+  const n = Number(seconds ?? serverDefault)
+  const bounded = Number.isFinite(n) && n > 0 ? Math.min(n, max) : serverDefault
+  return (bounded + RESPONSE_GRACE_S) * 1000
 }
 
-// Every route here that lets its work run past the client's default
-// timeout, and the client floor that matches it:
+// The routes here whose server-side limit the client can match, and the
+// client floor that matches it. Other routes may also run past the client's
+// default timeout — the synchronous term, terminology and relation syncs
+// (triggerTerminologySync, triggerTermSync, triggerTermRelationSync) have
+// no server-side limit — and keep the configured `timeout`:
 //   POST /query                           runQuery           timeout_seconds (default 30, max 300)
 //   POST /namespace/{ns}/views/{name}/rows readViewRows       timeout_seconds (default 30, max 300)
 //   GET  /export/csv                      exportTableCsv     timeout_seconds (default 120, max 600)
@@ -75,12 +84,16 @@ function serverBound(seconds: number | undefined, serverDefault: number): number
  * asks both stores at once and waits for each up to its own budget
  * (main.py `_TEMPLATE_STORE_TIMEOUT` 30 s, `_document_store_timeout`): a
  * full document scan (`document_limit` 0, the route's default) 1800 s,
- * otherwise 0.012 s per document but at least 120 s.
+ * otherwise 0.012 s per document but at least 120 s. `document_limit` is read
+ * as a number; one that is not a finite number counts as 0 (the server refuses
+ * it at once anyway), and the result is capped at the full scan's 1800 s: a
+ * limited scan never does more work than a full one.
  */
 function integrityBound(documentLimit: number | undefined): number {
-  const limit = documentLimit ?? 0
-  const documentStore = limit === 0 ? 1800 : Math.max(120, limit * 0.012)
-  return serverBound(Math.max(30, documentStore), 0)
+  const n = Number(documentLimit ?? 0)
+  const limit = Number.isFinite(n) ? n : 0
+  const documentStore = limit === 0 ? 1800 : Math.min(1800, Math.max(120, limit * 0.012))
+  return serverBound(Math.max(30, documentStore), 0, 1800)
 }
 
 export class ReportingSyncService extends BaseService {
@@ -137,7 +150,7 @@ export class ReportingSyncService extends BaseService {
       params: params || [],
       ...options,
     }
-    return this.post('/query', body, undefined, serverBound(options?.timeout_seconds, QUERY_TIMEOUT_S))
+    return this.post('/query', body, undefined, serverBound(options?.timeout_seconds, QUERY_TIMEOUT_S, 300))
   }
 
   // ── Registered Views ──
@@ -201,7 +214,7 @@ export class ReportingSyncService extends BaseService {
       `/namespace/${seg(namespace)}/views/${seg(name)}/rows`,
       params ?? {},
       undefined,
-      serverBound(params?.timeout_seconds, VIEW_ROWS_TIMEOUT_S),
+      serverBound(params?.timeout_seconds, VIEW_ROWS_TIMEOUT_S, 300),
     )
   }
 
@@ -345,8 +358,10 @@ export class ReportingSyncService extends BaseService {
    *
    * Polls until the deadline. A table not created yet, a 5xx and a network
    * failure are retried; any other error (an SQL mistake, a refused
-   * namespace) is thrown at once. On timeout the last retried error, if any,
-   * is in the thrown error's `detail`.
+   * namespace) is thrown at once. Each poll asks the server to stop at the
+   * time left (at least 1 s), so the wait can end up to that second plus the
+   * 10 s response grace after the deadline. On timeout the error of the last
+   * poll, if it failed, is in the thrown error's `detail`.
    *
    * There is no form without a query: reporting-sync counts processed events
    * across every namespace, so no counter can say that one write has synced.
@@ -368,13 +383,21 @@ export class ReportingSyncService extends BaseService {
     const deadline = Date.now() + timeout
     let lastError: WipError | undefined
     while (Date.now() < deadline) {
+      const left = Math.min(300, Math.max(1, Math.ceil((deadline - Date.now()) / 1000)))
       try {
         const result = await this.runQuery(options.query, options.params, {
           max_rows: 1,
+          timeout_seconds: left,
           ...(options.namespace ? { namespace: options.namespace } : {}),
         })
+        lastError = undefined
         if (result.row_count > 0) return
       } catch (err) {
+        // 408: the server stopped the query at the time left, so the deadline is reached.
+        if (err instanceof WipError && err.statusCode === 408) {
+          lastError = err
+          break
+        }
         if (!isTransientSyncError(err)) throw err
         lastError = err
       }
@@ -382,7 +405,7 @@ export class ReportingSyncService extends BaseService {
     }
     throw new WipError(
       lastError
-        ? `Sync timeout: the query never succeeded (last error: ${lastError.message})`
+        ? `Sync timeout: the last query failed (last error: ${lastError.message})`
         : 'Sync timeout: expected data not found in PostgreSQL',
       undefined,
       lastError,
@@ -470,7 +493,7 @@ export class ReportingSyncService extends BaseService {
     const params: Record<string, string> = { table, namespace }
     if (options?.filename) params.filename = options.filename
     if (options?.timeoutSeconds !== undefined) params.timeout_seconds = String(options.timeoutSeconds)
-    return this.getBlob('/export/csv', params, serverBound(options?.timeoutSeconds, EXPORT_TIMEOUT_S))
+    return this.getBlob('/export/csv', params, serverBound(options?.timeoutSeconds, EXPORT_TIMEOUT_S, 600))
   }
 
   /**
@@ -494,7 +517,7 @@ export class ReportingSyncService extends BaseService {
     if (options?.namespace) body.namespace = options.namespace
     if (options?.timeoutSeconds !== undefined) body.timeout_seconds = options.timeoutSeconds
     if (options?.filename) body.filename = options.filename
-    return this.postBlob('/export/csv', body, undefined, serverBound(options?.timeoutSeconds, EXPORT_TIMEOUT_S))
+    return this.postBlob('/export/csv', body, undefined, serverBound(options?.timeoutSeconds, EXPORT_TIMEOUT_S, 600))
   }
 
   // ── Search & Activity ──

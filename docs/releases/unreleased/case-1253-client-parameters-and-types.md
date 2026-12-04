@@ -57,4 +57,8 @@ or the server's default. A larger configured client timeout is kept.
 `reporting.getIntegrityCheck` gets the budget reporting-sync gives
 document-store's scan, plus 10 s: 1800 s for a full scan (`document_limit` 0,
 the default), otherwise 0.012 s per document and at least 120 s. These five
-are every client call whose route lets its work run past 30 s.
+are the calls whose route has a server-side limit the client can match. Other
+calls may also run past 30 s — the synchronous term, terminology and relation
+syncs (`triggerTermSync`, `triggerTerminologySync`, `triggerTermRelationSync`)
+have no server-side limit — and keep the configured `timeout`: raise it for
+them.

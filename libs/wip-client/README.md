@@ -865,7 +865,7 @@ All errors extend `WipError`:
 | `WipValidationError` | 400, 422 | Invalid request data; `err.statusCode` is the status the server answered, 400 or 422 |
 | `WipConflictError` | 409 | Conflict (rare — most conflicts are per-item in BulkResponse) |
 | `WipAuthError` | 401, 403 | Bad/missing credentials or insufficient permissions |
-| `WipServerError` | 5xx | Server-side error |
+| `WipServerError` | 5xx, or a 2xx whose body is not JSON (`statusCode` is the response's) | Server-side error |
 | `WipNetworkError` | — | Network timeout or connection failure |
 | `WipBulkItemError` | — | Single-item convenience method when the item's `status === "error"` |
 

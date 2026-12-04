@@ -153,3 +153,42 @@ describe('every reporting call the server may run long outlives the client defau
     expect(settled).toBeInstanceOf(WipNetworkError)
   })
 })
+
+// A timeout or document_limit that arrives untyped (a string from a form or a
+// query string) or out of range still gives the bounded wait: never a
+// concatenated "30010" s, a NaN timer that fires at once, or one past the
+// route's maximum.
+describe('the reporting timeouts read their inputs as bounded numbers', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+    })))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const reporting = () => createWipClient({
+    baseUrl: 'http://localhost', auth: { type: 'api-key', key: 'k' }, retry: { maxRetries: 0 },
+  }).reporting
+  const untyped = <T>(v: unknown) => v as T
+
+  it.each<[string, () => Promise<unknown>, number]>([
+    ['runQuery with timeout_seconds "300"', () => reporting().runQuery('SELECT 1', [], { timeout_seconds: untyped<number>('300') }), 310_000],
+    ['runQuery past the 300 s maximum is capped', () => reporting().runQuery('SELECT 1', [], { timeout_seconds: 10_000 }), 310_000],
+    ['runQuery with a NaN timeout gets the default', () => reporting().runQuery('SELECT 1', [], { timeout_seconds: Number.NaN }), 40_000],
+    ['exportTableCsv with timeoutSeconds "600"', () => reporting().exportTableCsv('doc_t', 'ns', { timeoutSeconds: untyped<number>('600') }), 610_000],
+    ['getIntegrityCheck with document_limit "0" is a full scan', () => reporting().getIntegrityCheck({ document_limit: untyped<number>('0') }), 1_810_000],
+    ['getIntegrityCheck with a NaN document_limit', () => reporting().getIntegrityCheck({ document_limit: Number.NaN }), 1_810_000],
+    ['getIntegrityCheck with a huge document_limit is capped', () => reporting().getIntegrityCheck({ document_limit: 1e15 }), 1_810_000],
+  ])('%s', async (_name, call, clientMs) => {
+    let settled: unknown = 'pending'
+    call().then((v) => { settled = v }, (e) => { settled = e })
+    await vi.advanceTimersByTimeAsync(clientMs - 1_000)
+    expect(settled).toBe('pending')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(settled).toBeInstanceOf(WipNetworkError)
+  })
+})

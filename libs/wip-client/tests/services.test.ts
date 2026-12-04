@@ -2682,7 +2682,43 @@ describe('Service classes via createWipClient', () => {
 
       await expect(
         client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 100, interval: 20 }),
-      ).rejects.toThrow('the query never succeeded (last error: Query error: relation "doc_monster" does not exist)')
+      ).rejects.toThrow('the last query failed (last error: Query error: relation "doc_monster" does not exist)')
+    })
+
+    it('awaitSync throws a missing column at once: only a missing table or schema is waited out', async () => {
+      fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+        detail: 'Query error: column "nme" does not exist',
+      }), { status: 400, headers: { 'Content-Type': 'application/json' } })))
+
+      await expect(
+        client.reporting.awaitSync({ query: 'SELECT nme FROM doc_monster', timeout: 2000, interval: 10 }),
+      ).rejects.toThrow('column "nme" does not exist')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('awaitSync does not blame an error a later poll got past', async () => {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'PostgreSQL unavailable' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }))
+      fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+        columns: ['id'], rows: [], row_count: 0, truncated: false,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+      await expect(
+        client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 150, interval: 20 }),
+      ).rejects.toThrow('Sync timeout: expected data not found')
+    })
+
+    it('awaitSync asks the server to stop at the time left, and a 408 ends the wait', async () => {
+      fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+        detail: 'Query timed out after 3 seconds',
+      }), { status: 408, headers: { 'Content-Type': 'application/json' } })))
+
+      await expect(
+        client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 2500, interval: 10 }),
+      ).rejects.toThrow('the last query failed (last error: Query timed out after 3 seconds)')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [, init] = fetchMock.mock.calls[0]
+      expect(JSON.parse(init.body).timeout_seconds).toBe(3)
     })
 
     it('awaitSync query mode resolves when row found', async () => {
