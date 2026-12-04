@@ -5,7 +5,7 @@ cases: [1275]
 
 ### A pinned template lookup that finds nothing leaves no phantom cache entry
 
-`GET /api/document-store/debug/cache` counted every key in the pinned-version
+Document-store's `GET /debug/cache` counted every key in the pinned-version
 template cache, and the pinned path stored the result of every read — including
 "no such version". Those null entries can never answer a lookup (a null is read as
 a miss), carry no namespace for the freshness stamp to evict them by, so they

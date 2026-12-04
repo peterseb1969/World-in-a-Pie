@@ -75,7 +75,11 @@ CLOSED_SCHEMA_COMMENT = "wip:closed — namespace deletion in progress"
 # batch sync and HTTP handlers each build their own SchemaManager, and an
 # eviction by one (a namespace deletion, a force rebuild) must reach the
 # others. Each entry holds its pool, so a recycled id() cannot alias it.
-_ENSURED_TABLES: dict[int, tuple[asyncpg.Pool, dict[tuple[str, str, int], str]]] = {}
+# Beside the tables, each entry counts the evictions of each namespace: an
+# ensure that saw an eviction while it ran does not cache its answer.
+_ENSURED_TABLES: dict[
+    int, tuple[asyncpg.Pool, dict[tuple[str, str, int], str], dict[str, int]]
+] = {}
 
 
 # Map WIP field types to PostgreSQL types
@@ -886,9 +890,10 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
         (CLOSED_SCHEMA_COMMENT), so ensure_schema refuses it from here on and
         the startup grant loop leaves it out, and drops the namespace's
         entries from the ensured-table cache, so a document event's next
-        ensure goes through ensure_schema and is refused too. A write already
-        past its ensure when this commits can still land; the deletion's
-        drop step removes it with the schema. Then revokes USAGE on
+        ensure goes through ensure_schema and is refused too. An ensure
+        already running does not put its entry back. A write already past
+        its ensure when this commits can still land; the deletion's drop
+        step removes it with the schema. Then revokes USAGE on
         the schema from every role holding it directly: the reader the
         privileged SQL runs as, and the per-namespace roles scoped reads
         inherit. Without USAGE nothing in the schema can be read — not by a
@@ -1748,6 +1753,11 @@ CREATE INDEX IF NOT EXISTS "{table_name}_ns_target_terminology_idx"
         ensured = self._ensured_tables()
         if cached and key in ensured:
             return ensured[key]
+        # Read before the first await: an eviction of the namespace while this
+        # ensure runs (a close, a drop, a force rebuild) moves the count, and
+        # the answer is then returned without being cached.
+        evictions = self._evictions()
+        evictions_at_start = evictions.get(namespace, 0)
         fields_data = template.get("fields", [])
 
         # Parse fields
@@ -1806,7 +1816,8 @@ CREATE INDEX IF NOT EXISTS "{table_name}_ns_target_terminology_idx"
         # ("<ns>"."doc_<value>__v<N>") so callers build SQL against it
         # directly, without re-deriving the schema.
         qualified = self.qualified_name(namespace, template_value, config, template_version)
-        ensured[key] = qualified
+        if evictions.get(namespace, 0) == evictions_at_start:
+            ensured[key] = qualified
         return qualified
 
     @staticmethod
@@ -1819,12 +1830,21 @@ CREATE INDEX IF NOT EXISTS "{table_name}_ns_target_terminology_idx"
             int(template.get("version", 1)),
         )
 
-    def _ensured_tables(self) -> dict[tuple[str, str, int], str]:
+    def _ensured_entry(
+        self,
+    ) -> tuple[asyncpg.Pool, dict[tuple[str, str, int], str], dict[str, int]]:
         entry = _ENSURED_TABLES.get(id(self.pool))
         if entry is None or entry[0] is not self.pool:
-            entry = (self.pool, {})
+            entry = (self.pool, {}, {})
             _ENSURED_TABLES[id(self.pool)] = entry
-        return entry[1]
+        return entry
+
+    def _ensured_tables(self) -> dict[tuple[str, str, int], str]:
+        return self._ensured_entry()[1]
+
+    def _evictions(self) -> dict[str, int]:
+        """How often each namespace's entries were evicted (_forget_ensured)."""
+        return self._ensured_entry()[2]
 
     def forget_ensured_table(self, namespace: str, template: dict[str, Any]) -> None:
         """Drop one template version's cache entry, so its next ensure checks
@@ -1833,7 +1853,11 @@ CREATE INDEX IF NOT EXISTS "{table_name}_ns_target_terminology_idx"
 
     def _forget_ensured(self, namespace: str, base_table: str | None = None) -> None:
         """Drop the namespace's cache entries — all, or only one template's
-        (its bare table name and its <base>__v<N> version tables)."""
+        (its bare table name and its <base>__v<N> version tables). Counts the
+        eviction, so an ensure of the namespace already running does not
+        store its answer afterwards."""
+        evictions = self._evictions()
+        evictions[namespace] = evictions.get(namespace, 0) + 1
         ensured = self._ensured_tables()
         schema_prefix = f'"{self.schema_for(namespace)}".'
         for key, qualified in list(ensured.items()):

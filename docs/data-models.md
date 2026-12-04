@@ -1140,7 +1140,9 @@ class DocumentEvent(BaseModel):
 ```
 
 The subject is `wip.documents.<template_id>.<action>`. Events carry no id of
-their own; consumers deduplicate by the stream's message id. A file event has
+their own. A retried publish is deduplicated by JetStream: the producer sends
+the same `Nats-Msg-Id` on every retry, and the stream drops a repeat within its
+duplicate window; consumers do not deduplicate. A file event has
 the same envelope with `file` in place of `document`, on
 `wip.files.<file_id>.<action>`.
 

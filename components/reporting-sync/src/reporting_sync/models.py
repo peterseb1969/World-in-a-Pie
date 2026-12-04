@@ -62,8 +62,10 @@ class DocumentEvent(BaseModel):
     """A document change as published: the standard envelope.
 
     The envelope has no id of its own — every producer publishes
-    `event_type`, `timestamp`, `changed_by` and the entity — so consumers
-    deduplicate by the stream's message id.
+    `event_type`, `timestamp`, `changed_by` and the entity. A retried
+    publish is deduplicated by JetStream: the producer sends the same
+    `Nats-Msg-Id` on every retry, and the stream drops a repeat within its
+    duplicate window. Consumers do not deduplicate.
     """
 
     event_type: EventType

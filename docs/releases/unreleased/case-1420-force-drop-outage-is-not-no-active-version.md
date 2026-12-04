@@ -25,7 +25,7 @@ run with no documents, the drop are still skipped with that note.
 This is not only the force path. The lookup runs for **every** job of a
 template whose newest version is deactivated — a normal state, and the
 instance-wide listing that starts those jobs is deliberately status-free — so
-such a job scoped to the template's own namespace now fails while Template
+an instance-wide job, or one scoped to the template's own namespace, now fails while Template
 Store cannot answer, where before it completed and synced its documents without
 creating its table up front.
 

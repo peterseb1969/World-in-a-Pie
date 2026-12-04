@@ -16,7 +16,11 @@ from document_store.services.template_store_client import TemplateStoreClient
 
 
 def _client() -> TemplateStoreClient:
-    return TemplateStoreClient(base_url="http://unused", api_key="k")
+    c = TemplateStoreClient(base_url="http://unused", api_key="k")
+    # A cache hit checks the namespace's stamp first; stubbed, so no test here
+    # makes a request.
+    c._fetch_namespace_stamp = AsyncMock(return_value="1:t0")  # type: ignore[method-assign]
+    return c
 
 
 def _tpl(tid: str, version: int) -> dict:
@@ -51,3 +55,18 @@ async def test_a_version_that_appears_after_a_miss_is_found_at_once(monkeypatch)
     monkeypatch.setattr(c, "get_template", third)
     assert await c.get_template_resolved("A", version=1) is found
     assert third.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_miss_is_counted_once(monkeypatch):
+    """A lookup the cache cannot answer is one miss: get_template_resolved hands
+    it to get_template, which counts it, rather than both counting it."""
+    c = _client()
+    monkeypatch.setattr(c, "_fetch_template", AsyncMock(return_value=_tpl("A", 1)))
+
+    await c.get_template_resolved("A", version=1)
+    assert c.get_cache_stats()["template_cache_misses"] == 1
+
+    await c.get_template_resolved("A", version=1)
+    stats = c.get_cache_stats()
+    assert (stats["template_cache_misses"], stats["template_cache_hits"]) == (1, 1)

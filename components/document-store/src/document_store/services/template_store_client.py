@@ -317,8 +317,8 @@ class TemplateStoreClient:
                     self._cache_hits = getattr(self, '_cache_hits', 0) + 1
                     return cached[0]
 
-        # Fetch from service
-        self._cache_misses = getattr(self, '_cache_misses', 0) + 1
+        # Fetch from service: get_template counts the miss (or the hit, when a
+        # concurrent fetch has filled the cache since the check above).
         template = await self.get_template(
             template_id=template_id,
             resolve_inheritance=True,
