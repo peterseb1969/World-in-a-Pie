@@ -71,8 +71,8 @@ class NamespaceGrant(Document):
             "grant orphaned already, or when the namespace it was made for is "
             "not here (no active or archived namespace, or reservation, on this "
             "install has its identity, namespace_id); the full rules are the "
-            "system restore's. A grant archived without a namespace id is never "
-            "written orphaned: it is written effective for the namespace that takes the "
+            "system restore's. A grant archived effective without a namespace id is "
+            "never written orphaned: it is written effective for the namespace that takes the "
             "name later, or skipped (unrelated_namespace_here) where a namespace "
             "of the name is here already. An orphaned grant counts as no grant "
             "until it becomes effective: when a namespace with its namespace_id "
@@ -208,7 +208,7 @@ class GrantResponse(BaseModel):
         default=False,
         description="True for a grant a system restore wrote orphaned (held orphaned "
         "in the archive, or made for a namespace not on this install); it counts "
-        "as no grant until it becomes effective. A grant archived with no "
+        "as no grant until it becomes effective. A grant archived effective with no "
         "namespace id is never orphaned: it is written effective for the "
         "namespace that takes the name later, or skipped "
         "(unrelated_namespace_here) where a namespace of the name is here already",

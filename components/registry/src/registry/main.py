@@ -100,8 +100,9 @@ async def lifespan(app: FastAPI):
     # One open deletion journal per prefix, enforced by the store. Built here,
     # not by Beanie, so an install already holding two still starts (and
     # logs them at CRITICAL).
-    # Each startup step retries while MongoDB does not answer, as the
-    # connection above does; each is safe to run again.
+    # These two startup steps retry while MongoDB does not answer, as the
+    # connection above does; each is safe to run again. The steps after them
+    # are not wrapped in retry_mongo_step.
     from .models.deletion_journal import ensure_one_open_journal_index
     await retry_mongo_step(ensure_one_open_journal_index, description="Open-journal index")
 
