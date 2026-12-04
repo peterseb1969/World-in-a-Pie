@@ -5,8 +5,9 @@
 - A failed session says why (`error`), where it used to say only "failed".
 - The count runs without a sort, so a large namespace does not meet the
   in-memory sort limit; the publish scan may spill to disk.
-- Each replay stream has a max_age, so unconsumed events expire even when
-  nothing ever drains or deletes the stream.
+- Each replay stream has a max_age: the backstop for a stream whose delete
+  never went through, so its events do not sit in NATS memory for the life of
+  the install.
 - Finished sessions beyond the newest few are forgotten.
 - A MongoDB failure counting the documents is a 503, not a bare 500.
 - Timing statistics are kept in bounded memory.

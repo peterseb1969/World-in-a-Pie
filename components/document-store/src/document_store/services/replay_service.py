@@ -1,4 +1,22 @@
-"""Event replay service — replays stored documents as NATS events."""
+"""Event replay service — replays stored documents as NATS events.
+
+A replay stream (``WIP_REPLAY_<session>``, in NATS memory) has one owner per
+delete, and the owners do not overlap:
+
+* ``start_replay`` creates it;
+* the replay task frees it when the run ends — completed, failed or cancelled.
+  A subscriber takes replay events live on ``wip.replay.<session>.>`` and has
+  no JetStream access to the stream, so past the end of a run the stream has no
+  reader left, and keeping it would hold bytes for nobody;
+* ``cancel`` frees it as well, for a run whose task never started and to retry a
+  release NATS could not make; ``session.stream_released`` records that the
+  stream is gone, so those two paths ask for one delete;
+* the startup sweep frees every replay stream that no session in this process's
+  memory owns — what an earlier run left, including a release that failed there.
+
+The service's own shutdown deletes no stream. A delete NATS refused or could not
+attempt while this process ran waits for the next run's sweep, and the failed
+release says so."""
 
 import asyncio
 import contextlib
@@ -132,7 +150,6 @@ class ReplayService:
         self._sessions: dict[str, Any] = {}  # session_id -> ReplaySession
         self._tasks: dict[str, asyncio.Task] = {}
         self._pause_flags: dict[str, asyncio.Event] = {}  # cleared = paused
-        self._stream_deletes: set[asyncio.Task] = set()
 
     @staticmethod
     def _latest_docs_pipeline(
@@ -239,9 +256,10 @@ class ReplayService:
                     retention=RetentionPolicy.WORK_QUEUE,
                     storage=StorageType.MEMORY,
                     max_msgs=total_count + 10,
-                    # Unconsumed replay events expire on their own, so a stream
-                    # nobody drains (or one a pod restart orphaned, out of reach
-                    # of cancel) does not hold its documents in NATS memory.
+                    # Unconsumed replay events expire on their own: the backstop
+                    # for a stream whose delete never went through (NATS was gone
+                    # when its run ended), so its documents do not stay in NATS
+                    # memory for the life of the install.
                     max_age=REPLAY_STREAM_MAX_AGE_SECONDS,
                 )
             )
@@ -282,42 +300,43 @@ class ReplayService:
         state kept for every session ever started grew without bound. A
         session that just finished stays readable for a while.
 
-        Forgetting a session also frees its NATS stream: once the session is
-        gone from the API's reach no one can list or cancel it, so
-        leaving the stream behind would hold its name and any undelivered
-        events until the age-out. A cancelled session's stream was deleted
-        by the cancel, so it is not deleted again. Completion does not delete
-        the stream: it stays until its session is forgotten here or its
-        messages age out. Subscribers receive replay events live on
-        ``wip.replay.<session>.>``; none of them can read the stream itself."""
+        Forgetting a session deletes nothing in NATS: the replay task released
+        its stream when the run ended and cancel releases one it cancels, so
+        what eviction can reach is only the session state, which is what it
+        forgets. A stream whose delete NATS could not make during this run
+        stays for the next run's startup sweep, logged by the release that
+        failed."""
         from ..models.replay import ReplayStatus
         finished = [
             sid for sid, s in self._sessions.items()
             if s.status in (ReplayStatus.COMPLETED, ReplayStatus.CANCELLED, ReplayStatus.FAILED)
         ]
         for sid in finished[: max(0, len(finished) - KEEP_FINISHED_SESSIONS)]:
-            session = self._sessions.pop(sid, None)
+            self._sessions.pop(sid, None)
             self._tasks.pop(sid, None)
             self._pause_flags.pop(sid, None)
-            if session is not None and session.status != ReplayStatus.CANCELLED:
-                self._schedule_stream_delete(session.stream_name)
 
-    def _schedule_stream_delete(self, stream_name: str) -> None:
-        """Delete a stream from this synchronous path; the delete itself logs
-        and swallows its own failure, so eviction never breaks a start. With
-        no running loop (a synchronous caller) there is nothing to schedule
-        into, and the coroutine is closed rather than left dangling."""
-        pending = self._delete_stream(stream_name)
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            pending.close()
+    async def _release_stream(self, session: Any) -> None:
+        """Free a session's NATS stream, once.
+
+        The replay task calls this when its run ends, and ``cancel`` calls it
+        for a run whose task never started; whichever reaches NATS first makes
+        the delete, and ``session.stream_released`` keeps the other from asking
+        again. A delete NATS refused or could not attempt leaves the flag unset,
+        so a later cancel tries again and, failing that, the next run's startup
+        sweep finds the stream."""
+        if session.stream_released:
             return
-        task = loop.create_task(pending)
-        # Held so the task is not garbage-collected mid-flight (RUF006); the
-        # done-callback keeps the set from growing with finished deletes.
-        self._stream_deletes.add(task)
-        task.add_done_callback(self._stream_deletes.discard)
+        result = await self._delete_stream(session.stream_name)
+        if result.gone:
+            session.stream_released = True
+        elif result is StreamDeletion.UNREACHABLE:
+            logger.warning(
+                f"Replay stream {session.stream_name} is still in NATS: no connection to delete "
+                f"it. It is retried by the next cancel of this session, and by the startup sweep "
+                f"after a restart."
+            )
+        # A refusal is logged by _delete_stream, with NATS's reason.
 
     async def sweep_orphan_streams(self) -> SweepOutcome | None:
         """Delete replay streams left behind by an earlier run of this process.
@@ -325,9 +344,10 @@ class ReplayService:
         Session state lives only in memory: after a restart no session can be
         listed, resumed or cancelled, so every WIP_REPLAY_* stream NATS still
         holds belongs to nothing anyone can address. While this process runs, a
-        stream whose session it still knows is one its own paths can still
-        reach, so those are left alone, including a session started while the
-        listing ran. That is why the live set is read after the listing.
+        stream whose session it still knows has an owner — the replay task frees
+        it at the end of the run, or cancel does — so those are left alone,
+        including a session started while the listing ran. That is why the live
+        set is read after the listing.
 
         The return says what NATS did: how many streams it deleted, and what it
         refused or did not reach before it went away (``SweepOutcome``). None
@@ -481,22 +501,24 @@ class ReplayService:
         if not session:
             return False
 
-        if session.status in (ReplayStatus.RUNNING, ReplayStatus.PAUSED):
-            # Unblock if paused
-            if session_id in self._pause_flags:
-                self._pause_flags[session_id].set()
+        # Unblock if paused.
+        if session_id in self._pause_flags:
+            self._pause_flags[session_id].set()
 
-            # Cancel the task
-            task = self._tasks.get(session_id)
-            if task and not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+        # Stop the run wherever it has got to, a task that has not started
+        # included: one left running would keep publishing events for a session
+        # its caller has cancelled.
+        task = self._tasks.get(session_id)
+        if task and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
         session.status = ReplayStatus.CANCELLED
 
-        # Delete NATS stream
-        await self._delete_stream(session.stream_name)
+        # The task, if it ran, released the stream as its run ended. This covers
+        # a task that never started, and retries a release NATS could not make.
+        await self._release_stream(session)
 
         return True
 
@@ -626,6 +648,11 @@ class ReplayService:
             session.status = ReplayStatus.FAILED
             session.error = str(e)
             logger.error(f"Replay {session_id} failed: {e}")
+        finally:
+            # Whatever ended the run, its stream ends with it: every event it
+            # would carry was either published or given up on, and a subscriber
+            # could never read the stream itself.
+            await self._release_stream(session)
 
 
 # Global instance

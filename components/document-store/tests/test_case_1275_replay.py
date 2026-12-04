@@ -1,15 +1,17 @@
-"""Replay streams are freed when nothing can address them any more.
+"""Replay streams: one owner per delete, and a sweep that reports what it missed.
 
-Provenance: CASE-1275 (8632edde R1, and the R4 low).
+Provenance: CASE-1275 (8632edde R1, and the R4 low), and CASE-1559 over the
+forward review of CASE-1520's fix (f7a89341 R1, R2, R3).
 
-Cancel was the only path that deleted a replay stream. A session that completed
-or failed kept its stream until its message age expired 24 hours later, and a
-restart lost the session state entirely — so the streams of an earlier run
-belonged to nothing anyone could list or cancel, and piled up by name.
-Streams are now deleted when the session that owned them goes out of the API's
-reach, and every replay stream left by a previous run is swept at startup.
-Completion still keeps the stream, until its session is forgotten or its
-messages age out; subscribers receive replay events live and cannot read it.
+Cancel was once the only path that deleted a replay stream, and a restart lost
+the session state, so the streams of an earlier run belonged to nothing anyone
+could list or cancel and piled up by name. The run owns its stream now: the
+replay task releases it when the run ends — completed, failed or cancelled —
+cancel releases one whose task never started, and the flag on the session makes
+those two asks one delete. Eviction forgets session state and touches no stream.
+Every replay stream no live session owns is deleted by the startup sweep, which
+reports the deletes NATS refused or did not reach instead of leaving a low count
+standing alone, and runs again after a reconnect that cut a pass short.
 
 A NATS that cannot create the stream is reported as an outage (503 at the route),
 not a bare 500.
@@ -22,6 +24,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
+from nats.js.errors import NotFoundError
 
 from document_store.models.document import Document
 from document_store.models.replay import ReplayFilter, ReplaySession, ReplayStatus
@@ -137,7 +140,10 @@ async def test_a_listing_that_fails_at_once_reports_itself_unfinished():
 
 
 @pytest.mark.asyncio
-async def test_a_forgetting_eviction_frees_the_streams_it_orphans(monkeypatch):
+async def test_forgetting_a_session_touches_no_stream(monkeypatch):
+    """CASE-1559: eviction read the status to guess whether a stream still
+    needed deleting, making it a second owner of streams the run owns. It
+    forgets session state only now."""
     import document_store.services.replay_service as mod
 
     monkeypatch.setattr(mod, "KEEP_FINISHED_SESSIONS", 1)
@@ -148,11 +154,10 @@ async def test_a_forgetting_eviction_frees_the_streams_it_orphans(monkeypatch):
 
     with _nats(js):
         service._evict_finished()
-        await asyncio.sleep(0)  # let the scheduled delete run
 
-    # s0 and s1 finished; only the newest stays readable, so s0's stream —
-    # unreachable now that its session is gone — is freed with it.
-    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}S0"]
+    # s0 and s1 finished; only the newest stays readable, and neither stream is
+    # deleted on the way out.
+    assert js.deleted == []
     assert "s0" not in service._sessions and "s1" in service._sessions
 
 
@@ -387,22 +392,145 @@ async def test_without_nats_configured_the_sweep_logs_nothing(caplog):
     assert "Replay stream sweep" not in caplog.text
 
 
-@pytest.mark.asyncio
-async def test_evicting_a_cancelled_session_does_not_delete_its_stream_again(monkeypatch):
-    """6cf5ffb4 R2: cancel deletes the stream; eviction deleted it a second
-    time, and NATS's not-found answer was logged as a failed delete."""
-    import document_store.services.replay_service as mod
+async def _seed(n: int = 1) -> None:
+    """Active documents in NS, enough for a replay run to publish."""
+    for i in range(n):
+        await Document(
+            namespace=NS, document_id=f"c1559-{i}", template_id="T-1559",
+            template_version=1, template_value="PROBE", identity_hash=f"h1559-{i}",
+            version=1, data={"i": i}, status="active",
+        ).insert()
 
-    monkeypatch.setattr(mod, "KEEP_FINISHED_SESSIONS", 0)
+
+@pytest.mark.asyncio
+async def test_a_completed_replay_releases_its_own_stream():
+    """CASE-1559: the run frees its stream, rather than holding published
+    documents in NATS memory for a subscriber that cannot read it."""
+    js = _FakeJetStream()
+    await _seed()
     service = ReplayService()
-    service._sessions["c"] = _session("c", ReplayStatus.CANCELLED)
-    service._sessions["f"] = _session("f", ReplayStatus.FAILED)
+
+    with _nats(js):
+        session = await service.start_replay({"namespace": NS}, throttle_ms=0)
+        sid = session["session_id"]
+        await asyncio.wait_for(service._tasks[sid], 10)
+
+    assert service.get_session(sid)["status"] == "completed"
+    assert js.deleted == [session["stream_name"]]
+    assert service._sessions[sid].stream_released is True
+
+
+@pytest.mark.asyncio
+async def test_a_failed_replay_releases_its_own_stream():
+    """A run that died midway is the one still holding its stream: no later
+    path of this process would free it."""
+    class PublishFails(_FakeJetStream):
+        async def publish(self, subject, payload):
+            raise RuntimeError("nats: no route to stream")
+
+    js = PublishFails()
+    await _seed()
+    service = ReplayService()
+
+    with _nats(js):
+        session = await service.start_replay({"namespace": NS}, throttle_ms=0)
+        sid = session["session_id"]
+        await asyncio.wait_for(service._tasks[sid], 10)
+
+    assert service.get_session(sid)["status"] == "failed"
+    assert js.deleted == [session["stream_name"]]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_of_a_running_replay_deletes_its_stream_once():
+    """The task frees the stream as it is cancelled and cancel frees it too:
+    the flag makes that one ask, with no second one to come back not-found."""
+    js = _FakeJetStream()
+    await _seed(3)
+    service = ReplayService()
+
+    with _nats(js):
+        session = await service.start_replay({"namespace": NS}, throttle_ms=50)
+        sid = session["session_id"]
+        await asyncio.sleep(0.06)  # midway through the publish
+        assert await service.cancel(sid) is True
+
+    assert service._sessions[sid].stream_released is True
+    assert js.deleted == [session["stream_name"]]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_of_a_run_that_never_started_releases_the_stream():
+    """A task cancelled before it ran has no ending to release from, so cancel
+    is the owner for that run."""
+    service = ReplayService()
+    service._sessions["p"] = _session("p", ReplayStatus.PENDING)
+    task = asyncio.create_task(asyncio.sleep(999))
+    service._tasks["p"] = task
     js = _FakeJetStream()
 
     with _nats(js):
-        service._evict_finished()
-        await asyncio.sleep(0)
+        assert await service.cancel("p") is True
 
-    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}F"]
-    assert not service._sessions
+    assert task.cancelled()
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}P"]
+
+
+@pytest.mark.asyncio
+async def test_cancelling_twice_deletes_the_stream_once():
+    service = ReplayService()
+    service._sessions["c"] = _session("c", ReplayStatus.RUNNING)
+    pause = asyncio.Event()
+    pause.set()
+    service._pause_flags["c"] = pause
+    js = _FakeJetStream()
+
+    with _nats(js):
+        assert await service.cancel("c") is True
+        assert await service.cancel("c") is True
+
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}C"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_whose_delete_failed_is_retried_by_the_next():
+    """f7a89341 R1: eviction skipped a CANCELLED session's stream on the
+    assumption that the cancel had deleted it, so a delete NATS could not make
+    left the stream in place for good."""
+    service = ReplayService()
+    session = _session("c", ReplayStatus.RUNNING)
+    service._sessions["c"] = session
+    pause = asyncio.Event()
+    pause.set()
+    service._pause_flags["c"] = pause
+    js = _FakeJetStream()
+
+    with patch.object(nats_client, "get_jetstream", lambda: None):
+        assert await service.cancel("c") is True
+    assert js.deleted == [] and session.stream_released is False
+
+    with _nats(js):
+        assert await service.cancel("c") is True
+
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}C"]
+    assert session.stream_released is True
+
+
+@pytest.mark.asyncio
+async def test_a_stream_nats_says_is_already_gone_is_not_a_failed_delete(caplog):
+    """A delete that comes back not-found used to leave a warning that read as
+    a broken delete; it now counts as released, so no later path asks again."""
+    class AnswersGone(_FakeJetStream):
+        async def delete_stream(self, name):
+            raise NotFoundError(err_code=10059, description="stream not found")
+
+    service = ReplayService()
+    session = _session("g", ReplayStatus.RUNNING)
+    service._sessions["g"] = session
+
+    with _nats(AnswersGone()):
+        await service._release_stream(session)
+
+    assert session.stream_released is True
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
