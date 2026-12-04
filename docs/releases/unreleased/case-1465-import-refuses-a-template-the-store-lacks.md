@@ -13,7 +13,8 @@ then failed validation as `template_not_found`.
 
 The refusal now happens on the request, with **422** and
 `error_code: template_not_found`, like the route's other refusals of an
-unusable file: no job is started. A template the store does serve, with no
+unusable file: no job is started. The code is named in the published
+`error_code` list. A template the store does serve, with no
 fields, still answers with no types, so its cells are read as text.
 
 **Action:** code that imported against an id the Registry resolves but the
