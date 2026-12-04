@@ -1665,93 +1665,26 @@ class SearchService:
                         error="Parent template not found"
                     ))
 
-            # Check terminology references in fields
+            # Each field's references, in every slot a field holds one: a term
+            # or object field's terminology_ref / template_ref, an array
+            # field's array_terminology_ref / array_template_ref (the slots the
+            # referenced-by side reads too).
             fields = tpl.get("fields", [])
             for field in fields:
-                field_name = field.get("name")
-                field_type = field.get("type")
-
-                if field_type == "term":
-                    term_ref = field.get("terminology_ref")
-                    if term_ref:
-                        # Try to fetch terminology
-                        term_response = await client.get(
-                            f"{settings.def_store_url}/api/def-store/terminologies/{_seg(term_ref)}",
-                            headers={"X-API-Key": settings.api_key}
-                        )
-                        _raise_unless_answered(term_response)
-
-                        if term_response.status_code == 200:
-                            terminology = term_response.json()
-                            term_status = terminology.get("status", "active")
-                            if term_status == "active":
-                                ref_status = "valid"
-                                valid_count += 1
-                            else:
-                                ref_status = "inactive"
-                                inactive_count += 1
-
-                            references.append(EntityReference(
-                                ref_type="terminology",
-                                ref_id=_resolved_id(terminology, "terminology_id", term_ref),
-                                ref_value=terminology.get("value"),
-                                ref_label=terminology.get("label"),
-                                field_path=f"fields.{field_name}.terminology_ref",
-                                status=ref_status,
-                                error=f"Terminology is {term_status}" if term_status != "active" else None
-                            ))
-                        else:
-                            broken_count += 1
-                            references.append(EntityReference(
-                                ref_type="terminology",
-                                ref_id=term_ref,
-                                ref_value=None,
-                                ref_label=None,
-                                field_path=f"fields.{field_name}.terminology_ref",
-                                status="broken",
-                                error="Terminology not found"
-                            ))
-
-                # Check nested template references (template_ref stores canonical template_id)
-                if field_type == "object":
-                    nested_ref = field.get("template_ref")
-                    if nested_ref:
-                        nested_response = await client.get(
-                            f"{settings.template_store_url}/api/template-store/templates/{_seg(nested_ref)}",
-                            headers={"X-API-Key": settings.api_key}
-                        )
-                        _raise_unless_answered(nested_response)
-
-                        if nested_response.status_code == 200:
-                            nested = nested_response.json()
-                            nested_status = nested.get("status", "active")
-                            if nested_status == "active":
-                                ref_status = "valid"
-                                valid_count += 1
-                            else:
-                                ref_status = "inactive"
-                                inactive_count += 1
-
-                            references.append(EntityReference(
-                                ref_type="template",
-                                ref_id=nested.get("template_id"),
-                                ref_value=nested_ref,
-                                ref_label=nested.get("label"),
-                                field_path=f"fields.{field_name}.template_ref",
-                                status=ref_status,
-                                error=f"Referenced template is {nested_status}" if nested_status != "active" else None
-                            ))
-                        else:
-                            broken_count += 1
-                            references.append(EntityReference(
-                                ref_type="template",
-                                ref_id=nested_ref,
-                                ref_value=nested_ref,
-                                ref_label=None,
-                                field_path=f"fields.{field_name}.template_ref",
-                                status="broken",
-                                error="Referenced template not found"
-                            ))
+                for attr, kind in _FIELD_REFERENCE_SLOTS:
+                    ref = field.get(attr)
+                    if not ref:
+                        continue
+                    reference = await self._field_reference(
+                        client, kind, ref, f"fields.{field.get('name')}.{attr}",
+                    )
+                    references.append(reference)
+                    if reference.status == "valid":
+                        valid_count += 1
+                    elif reference.status == "inactive":
+                        inactive_count += 1
+                    else:
+                        broken_count += 1
 
             return EntityReferencesResponse(
                 entity=EntityDetails(
@@ -1771,6 +1704,56 @@ class SearchService:
                     inactive_refs=inactive_count
                 )
             )
+
+    async def _field_reference(
+        self, client: httpx.AsyncClient, kind: str, ref: str, field_path: str,
+    ) -> EntityReference:
+        """One field reference of a template, checked: a terminology (kind
+        "terminology") or a nested template (kind "template"), valid,
+        inactive or broken."""
+        if kind == "terminology":
+            response = await client.get(
+                f"{settings.def_store_url}/api/def-store/terminologies/{_seg(ref)}",
+                headers={"X-API-Key": settings.api_key}
+            )
+            _raise_unless_answered(response)
+            if response.status_code != 200:
+                return EntityReference(
+                    ref_type="terminology", ref_id=ref, ref_value=None, ref_label=None,
+                    field_path=field_path, status="broken", error="Terminology not found",
+                )
+            terminology = response.json()
+            status = terminology.get("status", "active")
+            return EntityReference(
+                ref_type="terminology",
+                ref_id=_resolved_id(terminology, "terminology_id", ref),
+                ref_value=terminology.get("value"),
+                ref_label=terminology.get("label"),
+                field_path=field_path,
+                status="valid" if status == "active" else "inactive",
+                error=f"Terminology is {status}" if status != "active" else None,
+            )
+        response = await client.get(
+            f"{settings.template_store_url}/api/template-store/templates/{_seg(ref)}",
+            headers={"X-API-Key": settings.api_key}
+        )
+        _raise_unless_answered(response)
+        if response.status_code != 200:
+            return EntityReference(
+                ref_type="template", ref_id=ref, ref_value=ref, ref_label=None,
+                field_path=field_path, status="broken", error="Referenced template not found",
+            )
+        nested = response.json()
+        status = nested.get("status", "active")
+        return EntityReference(
+            ref_type="template",
+            ref_id=nested.get("template_id"),
+            ref_value=ref,
+            ref_label=nested.get("label"),
+            field_path=field_path,
+            status="valid" if status == "active" else "inactive",
+            error=f"Referenced template is {status}" if status != "active" else None,
+        )
 
     async def _get_terminology_references(self, terminology_id: str) -> EntityReferencesResponse:
         """Get terminology details (terminologies don't have outgoing references)."""
@@ -2615,6 +2598,15 @@ async def _all_templates(
         if len(items) < _TEMPLATE_PAGE:
             return templates
         page += 1
+
+
+# A template field's reference slots, each with the kind of entity it names.
+_FIELD_REFERENCE_SLOTS = (
+    ("terminology_ref", "terminology"),
+    ("array_terminology_ref", "terminology"),
+    ("template_ref", "template"),
+    ("array_template_ref", "template"),
+)
 
 
 def _template_referrers(

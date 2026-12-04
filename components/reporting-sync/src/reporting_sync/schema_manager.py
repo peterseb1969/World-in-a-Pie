@@ -8,6 +8,7 @@ Responsibilities:
 """
 
 import contextlib
+import hashlib
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -80,6 +81,20 @@ CLOSED_SCHEMA_COMMENT = "wip:closed — namespace deletion in progress"
 _ENSURED_TABLES: dict[
     int, tuple[asyncpg.Pool, dict[tuple[str, str, int], str], dict[str, int]]
 ] = {}
+
+
+def index_name(table_name: str, suffix: str) -> str:
+    """The name of a table's index: ``<table>_<suffix>``, or, when that
+    passes PostgreSQL's 63-byte limit, its first 54 bytes, ``_`` and 8 hex
+    characters of a hash of the whole name. PostgreSQL would cut a longer
+    name, two of a long table's index names would cut to the same name, and
+    ``CREATE INDEX IF NOT EXISTS`` would then skip the second index."""
+    name = f"{table_name}_{suffix}"
+    raw = name.encode()
+    if len(raw) <= 63:
+        return name
+    digest = hashlib.sha1(raw, usedforsecurity=False).hexdigest()[:8]
+    return f"{raw[:54].decode(errors='ignore')}_{digest}"
 
 
 # Map WIP field types to PostgreSQL types
@@ -387,11 +402,12 @@ class SchemaManager:
         """The name of a base's identity-core view as PostgreSQL stores it.
 
         ``<base>__entities`` passes 63 bytes once the base passes 53 (a
-        template value of 50-59 bytes, or a long table_name override).
+        template value of 50-55 bytes, or a table_name override of 54-59).
         PostgreSQL then truncates the name it creates the view under, so the
-        view is created, found and reported under that truncated name. A base
-        that is itself longer than 63 bytes is refused before this, by
-        ``get_table_name``."""
+        view is created, found and reported under that truncated name.
+        Template-store refuses a longer base, which leaves no room for the
+        version tables' ``__v<N>``; a base over 63 bytes is also refused here,
+        by ``get_table_name``."""
         return cls._stored_identifier(f"{base}__entities")
 
     def qualified_name(
@@ -668,7 +684,7 @@ class SchemaManager:
             column_defs += ",\n    PRIMARY KEY (document_id, version)"
 
         # Table references are schema-qualified ({qualified}, e.g.
-        # "clinicA"."doc_patient"); index NAMES stay bare ("{table_name}_...")
+        # "clinicA"."doc_patient"); index NAMES stay bare (index_name: "<table>_...")
         # — Postgres places an index in its table's schema automatically, and
         # two namespace schemas may each hold an index of the same name.
         ddl = f"""
@@ -677,19 +693,19 @@ CREATE TABLE IF NOT EXISTS {qualified} (
 );
 
 -- Indexes
-CREATE INDEX IF NOT EXISTS "{table_name}_namespace_idx" ON {qualified}(namespace);
-CREATE INDEX IF NOT EXISTS "{table_name}_ns_template_id_idx" ON {qualified}(namespace, template_id);
-CREATE INDEX IF NOT EXISTS "{table_name}_ns_status_idx" ON {qualified}(namespace, status);
-CREATE INDEX IF NOT EXISTS "{table_name}_ns_identity_hash_idx" ON {qualified}(namespace, identity_hash);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'namespace_idx')}" ON {qualified}(namespace);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_template_id_idx')}" ON {qualified}(namespace, template_id);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_status_idx')}" ON {qualified}(namespace, status);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_identity_hash_idx')}" ON {qualified}(namespace, identity_hash);
 -- Containment lookups of the documents holding a term (referenced-by, term documents)
-CREATE INDEX IF NOT EXISTS "{table_name}_term_refs_idx" ON {qualified} USING GIN (term_references_json jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'term_refs_idx')}" ON {qualified} USING GIN (term_references_json jsonb_path_ops);
 """
 
         # The created_at index only exists when metadata columns do — otherwise
         # it references a column that was excluded (include_metadata=False).
         if include_metadata:
             ddl += (
-                f'CREATE INDEX IF NOT EXISTS "{table_name}_ns_created_at_idx" '
+                f'CREATE INDEX IF NOT EXISTS "{index_name(table_name, "ns_created_at_idx")}" '
                 f"ON {qualified}(namespace, created_at);\n"
             )
 
@@ -703,15 +719,15 @@ CREATE INDEX IF NOT EXISTS "{table_name}_term_refs_idx" ON {qualified} USING GIN
         if strategy != SyncStrategy.ALL_VERSIONS and identity_fields:
             ddl += f"""
 -- Partial unique index for active documents by identity within namespace
-CREATE UNIQUE INDEX IF NOT EXISTS "{table_name}_ns_active_identity_idx"
+CREATE UNIQUE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_active_identity_idx')}"
 ON {qualified}(namespace, identity_hash) WHERE status = 'active';
 """
 
         if usage == "relationship":
             ddl += f"""
 -- Relationship endpoint indexes (Phase 7) for SQL JOINs against doc_<endpoint>
-CREATE INDEX IF NOT EXISTS "{table_name}_source_ref_id_idx" ON {qualified}(source_ref_id);
-CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(target_ref_id);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'source_ref_id_idx')}" ON {qualified}(source_ref_id);
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'target_ref_id_idx')}" ON {qualified}(target_ref_id);
 """
 
         # Full-text-search GIN indexes — one per indexed field. The
@@ -719,7 +735,7 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
         # automatically as documents are written.
         for base_col in full_text_base_cols:
             ddl += (
-                f'\nCREATE INDEX IF NOT EXISTS "{table_name}_{base_col}_tsv_idx" '
+                f'\nCREATE INDEX IF NOT EXISTS "{index_name(table_name, f"{base_col}_tsv_idx")}" '
                 f'ON {qualified} USING GIN ("{base_col}_tsv");\n'
             )
 
@@ -1039,16 +1055,27 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
             return {row["column_name"] for row in rows}
 
     @staticmethod
-    async def _existing_indexes(
+    async def _gin_indexed_columns(
         conn: asyncpg.Connection, schema: str, table_name: str
     ) -> set[str]:
-        """Index names on a table, as PostgreSQL stores them."""
+        """The columns of a table that a GIN index covers, as PostgreSQL
+        stores their names. Asked by column, not by index name: an index
+        created under an older or truncated name is found too."""
         rows = await conn.fetch(
-            "SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND tablename = $2",
+            """
+            SELECT DISTINCT a.attname
+            FROM pg_index i
+            JOIN pg_class t ON t.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_class ic ON ic.oid = i.indexrelid
+            JOIN pg_am am ON am.oid = ic.relam
+            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(i.indkey)
+            WHERE n.nspname = $1 AND t.relname = $2 AND am.amname = 'gin'
+            """,
             schema,
             table_name,
         )
-        return {row["indexname"] for row in rows}
+        return {row["attname"] for row in rows}
 
     @staticmethod
     def _stored_identifier(name: str) -> str:
@@ -1150,8 +1177,8 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
         async with self.pool.acquire() as conn:
             # Read once, only when an FTS index may need ensuring: this path
             # runs on every synced document event.
-            existing_indexes = (
-                await self._existing_indexes(conn, schema, table_name) if has_fts else set()
+            gin_columns = (
+                await self._gin_indexed_columns(conn, schema, table_name) if has_fts else set()
             )
             # Identity-less template + legacy unique-identity index?
             # Drop it. The index was created when this schema-manager
@@ -1201,7 +1228,7 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
                         migrations.append(alter_sql)
                         idx_sql = (
                             f'CREATE INDEX IF NOT EXISTS '
-                            f'"{table_name}_{col}_idx" ON {qualified}({col})'
+                            f'"{index_name(table_name, f"{col}_idx")}" ON {qualified}({col})'
                         )
                         await conn.execute(idx_sql)
                         migrations.append(idx_sql)
@@ -1248,8 +1275,8 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
                             logger.info(f"Adding FTS column {fts_col} to {table_name}")
                             await conn.execute(alter_sql)
                             migrations.append(alter_sql)
-                    idx_name = f"{table_name}_{base_col}_tsv_idx"
-                    if self._stored_identifier(idx_name) not in existing_indexes:
+                    idx_name = index_name(table_name, f"{base_col}_tsv_idx")
+                    if self._stored_identifier(f"{base_col}_tsv") not in gin_columns:
                         idx_sql = (
                             f'CREATE INDEX IF NOT EXISTS '
                             f'"{idx_name}" ON {qualified} '
@@ -1353,14 +1380,15 @@ CREATE INDEX IF NOT EXISTS "{table_name}_target_ref_id_idx" ON {qualified}(targe
     ) -> list[str]:
         """Tables created before the term_references_json index get it here,
         once per table and process: the lookup of the documents holding a term
-        is a containment scan, unbounded without it. Only a missing index is
-        created and recorded, as for the FTS indexes."""
+        is a containment scan, unbounded without it. Only a column no GIN
+        index covers gets one, whatever an existing index is called, and the
+        statement is recorded, as for the FTS indexes."""
         key = (schema, table_name)
         if key in self._term_refs_index_checked or "term_references_json" not in existing_columns:
             return []
-        idx_name = f"{table_name}_term_refs_idx"
+        idx_name = index_name(table_name, "term_refs_idx")
         statements: list[str] = []
-        if self._stored_identifier(idx_name) not in await self._existing_indexes(
+        if "term_references_json" not in await self._gin_indexed_columns(
             conn, schema, table_name
         ):
             idx_sql = (

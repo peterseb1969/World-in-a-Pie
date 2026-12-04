@@ -25,6 +25,8 @@ reference check) read that id as "nowhere"; they now treat it as the
 Registry being unavailable for that write. reporting-sync's
 entity-references view, which hides references into namespaces the caller
 cannot read, places entries of any status: it reads such an id on its own,
-as it already read an id the lookup missed, and answers 503 only when that
-read cannot place it either. One id the bulk lookup failed on no longer
-turns the whole view into a 503.
+as it already read an id the lookup missed. When that read finds the entry,
+the reference is placed as usual; when the Registry has no entry for it
+(404), the reference is reported broken and the view answers 200; only a
+read the Registry does not answer, or refuses, makes the view answer 503.
+One id the bulk lookup failed on no longer turns the whole view into a 503.

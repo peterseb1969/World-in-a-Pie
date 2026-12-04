@@ -124,6 +124,31 @@ def _reject_reserved_suffix(value: str, what: str) -> str:
     return value
 
 
+# The reporting layer names a template's tables from a base: its
+# reporting.table_name, or ``doc_<value lowercased>``. Version N's table is
+# ``<base>__v<N>``, and PostgreSQL identifiers end at 63 bytes, so a base of
+# more than 59 bytes leaves no room for even ``__v1``: such a template could
+# never be synced. 59 bytes fit versions 1 to 9.
+_REPORTING_BASE_MAX_BYTES = 59
+
+
+def _reject_unsyncable_base(value: str, table_name: str | None) -> None:
+    if table_name:
+        base, what = table_name, f"reporting.table_name {table_name!r}"
+    else:
+        base, what = f"doc_{value.lower()}", f"Template value {value!r}"
+    size = len(base.encode("utf-8"))
+    if size > _REPORTING_BASE_MAX_BYTES:
+        raise ValueError(
+            f"{what} is too long for its reporting tables: their base name "
+            f"{base!r} is {size} bytes, and a version's table "
+            f"'<base>__v<N>' must fit PostgreSQL's 63-byte limit, so the base "
+            f"may be at most {_REPORTING_BASE_MAX_BYTES} bytes (a template "
+            "value of at most 55 bytes when reporting.table_name is not set). "
+            "Shorten it, or set a shorter reporting.table_name"
+        )
+
+
 # =============================================================================
 # TEMPLATE API MODELS
 # =============================================================================
@@ -258,10 +283,10 @@ class CreateTemplateRequest(StrictModel):
 
     @model_validator(mode="after")
     def _table_name_reserved_suffix(self) -> "CreateTemplateRequest":
-        if self.reporting and self.reporting.table_name:
-            _reject_reserved_suffix(
-                self.reporting.table_name, "reporting.table_name"
-            )
+        table_name = self.reporting.table_name if self.reporting else None
+        if table_name:
+            _reject_reserved_suffix(table_name, "reporting.table_name")
+        _reject_unsyncable_base(self.value, table_name)
         return self
 
 
@@ -344,6 +369,7 @@ class UpdateTemplateRequest(StrictModel):
             _reject_reserved_suffix(
                 self.reporting.table_name, "reporting.table_name"
             )
+            _reject_unsyncable_base("", self.reporting.table_name)
         return self
 
 
