@@ -29,9 +29,7 @@ defends. No request, status or rule changed.
   sit in `in_progress` or `failed`, so that second deletion is refused at
   `_open_journal`, which stores its journal before any lock is taken; a
   `resume-delete` of a `completed_with_warnings` journal meets the same index when
-  it claims it (`_claim` returns None). An install that already held duplicates
-  before the index was introduced is the exception `ensure_one_open_journal_index`
-  names at CRITICAL and leaves to an operator. Both notes now describe the three
+  it claims it (`_claim` returns None). Both notes now describe the three
   checks that read the stamp without claiming that case.
 
 **Action:** none: no rule changed, and no client type, toolkit help or MCP tool

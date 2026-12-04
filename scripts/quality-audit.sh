@@ -121,6 +121,9 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
                     # radon pinned — its CC counts shift across releases, which
                     # would make the radon-cc-c-plus baseline a moving target.
                     radon)      PIP_PKGS+=("radon==6.0.1") ;;
+                    # ruff pinned to CI's lint version, for the same reason:
+                    # a new release moves the ruff count.
+                    ruff)       PIP_PKGS+=("ruff==0.17.6") ;;
                     *)          PIP_PKGS+=("$tool") ;;
                 esac
             done
@@ -148,7 +151,7 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
         fail "Missing tools: ${MISSING[*]}"
         echo ""
         echo "Install with:"
-        echo "  pip install ruff mypy vulture radon==6.0.1 pytest-cov"
+        echo "  pip install ruff==0.17.6 mypy vulture radon==6.0.1 pytest-cov"
         echo "  brew install shellcheck  # or: pip install shellcheck-py"
         echo ""
         echo "Or re-run with --install-deps to install them into the active venv."

@@ -751,10 +751,13 @@ async def test_search_registry_uses_entries_search_route() -> None:
 
 
 def _rotate(path, key: str) -> None:
-    path.write_text(key)
-    # Make the change visible to the stat signature even within one tick.
-    st = path.stat()
-    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    # A rotation that replaces the file: a new file renamed over the old one,
+    # so the inode changes even when the mtime and size do not. Rewriting in
+    # place with an mtime bump fails on a clock that stamps two writes in one
+    # tick, and "old-key" and "new-key" have the same length.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(key)
+    os.replace(tmp, path)
 
 
 def test_client_follows_a_rotated_key_file(clean_api_key_env, tmp_path) -> None:
@@ -916,6 +919,22 @@ def test_network_transport_accepts_any_key_the_registry_accepts(network_app) -> 
     assert network_app.post(probe, headers={"X-API-Key": "registry-down"}).status_code == 503
     assert network_app.get("/health").status_code == 200
     assert client_module._caller_key_required is True
+
+
+def test_network_health_carries_the_build_block(clean_api_key_env, monkeypatch) -> None:
+    """Like every platform service, the network transports name their build:
+    the build block is read when the app is built, from the image's stamp."""
+    from starlette.testclient import TestClient
+
+    from wip_mcp import __version__
+
+    monkeypatch.setenv("WIP_BUILD_SHA", "abc1234")
+    monkeypatch.setenv("MCP_ALLOW_UNAUTHENTICATED", "1")
+    with TestClient(server_module.build_network_app("sse")) as http:
+        body = http.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["build"]["version"] == __version__
+    assert body["build"]["sha"] == "abc1234"
 
 
 @pytest.mark.asyncio

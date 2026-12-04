@@ -27,6 +27,5 @@ and says what it aligned
 (`sync_strategy 'latest_only' was applied to 1 other version(s) of 'X'`). The
 versions it aligned are announced like any other write: their change stamp moves
 and one `TEMPLATE_UPDATED` is published, so reporting picks the strategy up
-instead of going on with the cached one. All of this is the active template's: a
-draft announces nothing on any of these paths, and becomes known to consumers
-when it is activated.
+instead of going on with the cached one. None of this is announced for a draft:
+it becomes known to consumers when it is activated.

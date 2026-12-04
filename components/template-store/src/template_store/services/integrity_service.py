@@ -51,7 +51,9 @@ class IntegrityIssue(BaseModel):
 
 
 class SkippedCheck(BaseModel):
-    """A reference that could not be checked (Def-Store did not answer)."""
+    """A reference that could not be checked: Def-Store gave no answer, or
+    answered without settling this one — it named several terminologies for the
+    reference, or refused the lookup."""
 
     template_id: str
     template_version: int
@@ -162,7 +164,9 @@ async def check_terminology_reference(
         # is its answer about this one reference, and the next is asked.
         if e.unavailable:
             scan.stop_asking("def-store")
-        scan.skip(template, field_path, ref, f"Def-Store did not answer: {e}")
+            scan.skip(template, field_path, ref, f"Def-Store did not answer: {e}")
+        else:
+            scan.skip(template, field_path, ref, f"Def-Store refused the lookup: {e}")
         return
     if terminology is None:
         scan.issue(template, "orphaned_terminology_ref", "error", field_path, ref,

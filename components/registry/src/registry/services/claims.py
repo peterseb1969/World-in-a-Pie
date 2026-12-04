@@ -625,36 +625,6 @@ async def reconcile_pending_claims(
     return summary
 
 
-async def merged_away_hashes(*, repair: bool = False) -> dict[str, int]:
-    """Entries merged into another that still carry a primary key hash.
-
-    A merge clears the hash; a path that later recomputed it without the rule
-    (wip_auth.composite_key.entry_key_hash) could stamp it back. Such entries
-    claim nothing (every claim deriver keys on merged_into), so a stale hash is
-    untidy, not unsafe. Counts them; with ``repair`` clears each hash, guarded
-    on the hash read so a concurrent write is not overwritten. Returns
-    {"found": n, "cleared": m}.
-    """
-    coll = RegistryEntry.get_motor_collection()
-    stale = {"merged_into": {"$nin": [None, ""]}, "primary_composite_key_hash": {"$nin": [None, ""]}}
-    found = 0
-    cleared = 0
-    async for doc in coll.find(stale, {"entry_id": 1, "primary_composite_key_hash": 1}):
-        found += 1
-        if repair:
-            done = await coll.update_one(
-                {"entry_id": doc["entry_id"],
-                 "primary_composite_key_hash": doc["primary_composite_key_hash"]},
-                {"$set": {"primary_composite_key_hash": ""}},
-            )
-            cleared += done.modified_count
-    if found:
-        logger.warning(
-            "Merged-away entries carrying a primary key hash: %d found, %d cleared", found, cleared,
-        )
-    return {"found": found, "cleared": cleared}
-
-
 async def backfill_claims() -> dict[str, int]:
     """Build the CompositeKeyClaim domain from existing RegistryEntry data.
 

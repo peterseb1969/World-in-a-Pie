@@ -19,6 +19,13 @@ does not know its previous version until validation has computed the
 identity, so writes validate in two passes (document_service): first with a
 recording gate, which only notes refusals; then, if any refusal is not
 carried, again with an enforcing gate.
+
+`carried` is a write's exemption only. A door that only selects (a filter
+such as `template_id`, a file's `allowed_templates` on upload or update)
+judges visibility at the time of the call, with no document in view: after
+a key loses read on a closed namespace, filtering by a template its own
+documents still carry answers 404, and a file update that keeps such an
+entry is refused.
 """
 
 from __future__ import annotations

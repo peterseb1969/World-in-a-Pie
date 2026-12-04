@@ -134,10 +134,12 @@ Reference values inside the candidate (terminology_ref etc.) should be
 canonical IDs or resolvable synonyms — an unresolvable reference surfaces as
 a per-document validation error, exactly as it would on a real write.
 
-A file's own `allowed_templates` restriction is not checked here: a candidate
-is not a stored template, so the comparison has no canonical subject. File
-existence, status, size and type are checked, and the live write enforces the
-restriction.
+A file's own `allowed_templates` restriction is checked when the candidate's
+`template_id` names a stored template the caller may reference, so the answer
+predicts the live write. Otherwise (a placeholder id for a brand-new template)
+it is not checked, and each result with a file value says so in its warnings.
+File existence, status, size and type are always checked, and the live write
+enforces the restriction.
 
 Declared renames are honored: a candidate carrying `renames`
 (`{new_field: old_field}`) validates each document as-if re-keyed — the

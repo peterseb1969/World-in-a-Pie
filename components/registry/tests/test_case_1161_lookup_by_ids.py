@@ -2,9 +2,10 @@
 lookup_by_ids' refactor.
 
 Provenance: CASE-1161. An item that raises is an error of its own, and the
-four counts match the statuses: one request yields each status, so a count
-taken from the wrong status fails. (The source-data fetch this file also
-pinned was removed by CASE-1187; test_case_1187.py pins that it is refused.)
+four counts match the statuses: each status is requested a different number of
+times, so a count taken from the wrong status fails. (The source-data fetch
+this file also pinned was removed by CASE-1187; test_case_1187.py pins that it
+is refused.)
 """
 
 import uuid
@@ -33,16 +34,25 @@ async def test_an_item_that_raises_is_an_error_and_the_counts_follow(client, aut
         return real(entity_type)
 
     monkeypatch.setattr(entries_api, "invalid_entity_type_fields", boom)
+    # Each status a different number of times: found twice, not_found once,
+    # ambiguous three times, error four times (one raise, three bad types).
     r = await client.post(LOOKUP, headers=auth_headers, json=[
         {"entry_id": "nothing-1161", "entity_type": "documents"},
         {"entry_id": "nothing-1161"},
         {"entry_id": "x", "entity_type": "bogus"},
         {"entry_id": shared},
         {"entry_id": one},
+        {"entry_id": shared},
+        {"entry_id": "x", "entity_type": "bogus"},
+        {"entry_id": one},
+        {"entry_id": shared},
+        {"entry_id": "x", "entity_type": "bogus"},
     ])
     body = r.json()
     assert [x["status"] for x in body["results"]] == [
         "error", "not_found", "error", "ambiguous", "found",
+        "ambiguous", "error", "found", "ambiguous", "error",
     ]
     assert "item failed" in body["results"][0]["error"]
-    assert (body["found"], body["not_found"], body["ambiguous"], body["errors"]) == (1, 1, 1, 2)
+    assert (body["found"], body["not_found"], body["ambiguous"], body["errors"]) == (2, 1, 3, 4)
+    assert body["total"] == len(body["results"]) == 10

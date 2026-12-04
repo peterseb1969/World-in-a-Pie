@@ -203,7 +203,8 @@ def _complete_fields(job: BackupJob, event: ProgressEvent) -> dict[Any, Any]:
 
 
 def _restore_wrote(job: BackupJob) -> bool:
-    """A completed restore that wrote data: its follow-ups are due.
+    """A restore that writes (not a dry run): its follow-ups are due once it
+    completes, or once it is found interrupted while RUNNING.
 
     A dry run gets neither the sync nor the validation. It wrote nothing, so
     there is nothing to sync and nothing to verify — and a preview that
@@ -307,9 +308,10 @@ def _no_terminal_state_message(
 ) -> str:
     """Why a job is marked FAILED with no terminal state on its record.
 
-    Only a restore that wrote owes follow-ups; ``follow_ups`` is the account
-    of what the consumer started for it (_start_follow_ups_now), empty for
-    any other job."""
+    ``follow_ups`` is used for a lost completion only: the account of what
+    was started for a restore that writes (_start_follow_ups_now), or that
+    the record could not be read to tell whether the job owed any
+    (_lost_completion_follow_ups); empty otherwise."""
     if unpersisted is None:
         return "worker terminated without terminal event"
     if unpersisted.phase == "complete":
@@ -357,8 +359,9 @@ async def _settle_unfinished(job_id: str, error: str) -> None:
 
 
 async def _start_follow_ups_now(job: BackupJob, event: ProgressEvent) -> str:
-    """Start a completed restore's follow-ups when its terminal event could
-    not be written, waiting for each, and say what started.
+    """Start a writing restore's follow-ups when no terminal write will start
+    them (its terminal event could not be written, or the process running it
+    ended), waiting for each, and say what started.
 
     The usual path starts them detached once the record is terminal. Here the
     record never took the terminal state, so the job's error is the only place
@@ -424,9 +427,11 @@ def _terminated_import_error(job: BackupJob) -> str:
             "count the documents of the template it was importing into"
         )
     return (
-        f"{_TERMINATED}; {written} of {report.get('total_rows')} row(s) had been "
-        f"written and stand as documents, {report.get('failed', 0)} had failed, and "
-        "the rows after them were not attempted. The run cannot be resumed: re-send "
+        f"{_TERMINATED}; at least {written} of {report.get('total_rows')} row(s) had "
+        f"been written and stand as documents, and {report.get('failed', 0)} had "
+        "failed, as of its last recorded count (counts are recorded after each "
+        "batch of rows, so some rows after them may have been written too); the "
+        "rest were not attempted. The run cannot be resumed: re-send "
         "the file, noting that a template without identity_fields appends a second "
         "document per row instead of updating the one already written."
     )
@@ -479,10 +484,11 @@ async def reconcile_orphaned_jobs() -> int:
         owes_follow_ups = job.status == BackupJobStatus.RUNNING and _restore_wrote(job)
         if owes_follow_ups:
             error = f"{_TERMINATED}; its reporting sync and validation are being started"
-        elif job.kind == BackupJobKind.IMPORT:
+        elif job.kind == BackupJobKind.IMPORT and job.status == BackupJobStatus.RUNNING:
             error = _terminated_import_error(job)
         await job.set({
             BackupJob.status: BackupJobStatus.FAILED,
+            BackupJob.phase: "error",
             BackupJob.error: error,
             BackupJob.completed_at: datetime.now(UTC),
             BackupJob.running_restore: None,

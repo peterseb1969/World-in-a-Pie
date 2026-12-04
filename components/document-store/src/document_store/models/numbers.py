@@ -3,8 +3,8 @@
 MongoDB holds a 64-bit integer at most: a larger whole number fails at
 encoding, after everything before the write has run (a document's Registry
 id is allocated by then, and every document in the same insert fails with
-it). No JSON response can carry NaN or Infinity, so a stored one makes every
-later read of it fail. Both are refused on the way in, wherever they sit.
+it). No JSON response can carry NaN or Infinity: a stored one reads back as
+null, so the value is lost. Both are refused on the way in, wherever they sit.
 """
 
 import math

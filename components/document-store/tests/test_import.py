@@ -32,10 +32,10 @@ def _make_xlsx(headers: list[str], rows: list[list]) -> bytes:
 
 
 def _refusal(response) -> str:
-    """The message of a 422 refusing an unusable upload."""
+    """The message of a 422 refusing an unusable upload: detail is an object,
+    whether or not the refusal carries anything beside the message."""
     assert response.status_code == 422, response.text
-    detail = response.json()["detail"]
-    return detail if isinstance(detail, str) else detail["message"]
+    return response.json()["detail"]["message"]
 
 @pytest.mark.asyncio
 async def test_preview_csv(client: AsyncClient, auth_headers: dict):
@@ -212,6 +212,24 @@ async def test_import_bad_json_mapping(client: AsyncClient, auth_headers: dict):
     )
     message = _refusal(response)
     assert "JSON" in message
+
+
+@pytest.mark.asyncio
+async def test_import_deeply_nested_mapping_is_refused(client: AsyncClient, auth_headers: dict):
+    """A column_mapping nested past the decoder's recursion limit is a 422,
+    not a server error."""
+    csv_bytes = _make_csv(["a"], [["1"]])
+    response = await client.post(
+        "/api/document-store/import",
+        headers=auth_headers,
+        files={"file": ("data.csv", csv_bytes, "text/csv")},
+        data={
+            "template_id": "PERSON",
+            "column_mapping": "[" * 100_000,
+            "namespace": "wip",
+        },
+    )
+    assert _refusal(response) == "column_mapping is nested too deeply"
 
 
 @pytest.mark.asyncio

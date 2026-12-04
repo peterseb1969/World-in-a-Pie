@@ -151,7 +151,8 @@ async def lifespan(app: FastAPI):
         elif result.status == "incomplete":
             logger.warning(
                 f"Integrity check: INCOMPLETE ({checked}; {result.summary.checks_skipped} "
-                "reference(s) could not be checked, Def-Store did not answer)"
+                "reference(s) could not be checked: Def-Store did not answer, or its "
+                "answer did not settle the reference)"
             )
         else:
             logger.warning(f"Integrity check found {len(result.issues)} issues:")
@@ -472,7 +473,8 @@ async def integrity_check(
     Returns:
         IntegrityCheckResult with status, summary, and list of issues. The
         verdict always travels at 200: a reference that could not be checked
-        (Def-Store did not answer) is named in checks_skipped and makes the
+        (Def-Store gave no answer, or gave one that did not settle which
+        terminology is meant) is named in checks_skipped and makes the
         status incomplete, because the scan answered — what it could not say
         is in the body, not in the status code. A 503 here would mean "no
         verdict, retry", which is the opposite of what a partial scan is.

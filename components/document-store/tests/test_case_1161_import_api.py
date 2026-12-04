@@ -1,11 +1,11 @@
 """The import route's answers for a file it cannot read.
 
-The import tests cover every branch of POST /import except a file that fails
-to parse. Both outcomes are pinned here: a parser refusal (ValueError) is
-answered with its own message, and any other parse failure is answered as
-"Failed to parse file: ..." — in both cases a 422, after the template id is
-resolved (the route's own order) and before its fields are fetched or any
-document is written.
+An upload that raises one of the errors a bad file accounts for
+(_FILE_ERRORS) is refused with 422, after the template id is resolved (the
+route's own order) and before its fields are fetched or any document is
+written: a ValueError with its own message, the others as "Failed to parse
+file: ...". Anything else the parser raises is a fault of ours and answers
+500. parse_rows closes its workbook even when reading the rows fails.
 """
 
 import io
@@ -36,7 +36,7 @@ async def _import(client: AsyncClient, headers: dict, name: str, content: bytes)
         },
     )
     assert response.status_code == 422, response.text
-    return response.json()["detail"]
+    return response.json()["detail"]["message"]
 
 
 @pytest.mark.asyncio
@@ -64,6 +64,30 @@ async def test_a_zip_that_is_no_workbook_is_a_parse_failure(client: AsyncClient,
     """openpyxl raises KeyError for a zip without the workbook's parts."""
     detail = await _import(client, auth_headers, "other.xlsx", _zip_that_is_no_workbook())
     assert detail.startswith("Failed to parse file: ")
+
+
+@pytest.mark.asyncio
+async def test_a_sheet_that_fails_while_its_rows_are_read_is_closed(
+    client: AsyncClient, auth_headers: dict, monkeypatch,
+):
+    """parse_rows holds the workbook while it reads its rows and closes it in a
+    finally: a sheet that raises halfway gives its handle back either way."""
+    closed: list[bool] = []
+
+    class _RowsThatRaise:
+        def iter_rows(self, *_args, **_kwargs):
+            raise ValueError("sheet rows unreadable")
+
+    class _Workbook:
+        active = _RowsThatRaise()
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *_a, **_kw: _Workbook())
+
+    assert await _import(client, auth_headers, "rows.xlsx", b"content unused") == "sheet rows unreadable"
+    assert closed == [True]
 
 
 @pytest.mark.asyncio

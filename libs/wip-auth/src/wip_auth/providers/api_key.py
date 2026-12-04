@@ -526,6 +526,11 @@ class APIKeyProvider:
             salt = config_salt if is_config else runtime_salt
             if verify_api_key(api_key, record.key_hash, salt):
                 if record.is_expired():
+                    # The deadline first, as the cached path checks it: a
+                    # runtime key the copy can no longer vouch for is not
+                    # answered as expired either, whatever its own expiry.
+                    if not is_config and self.runtime_keys_expired():
+                        raise self._unverifiable()
                     return None, "API key has expired"
                 with self._lock:
                     # Cache only a match against the keys as they still are:

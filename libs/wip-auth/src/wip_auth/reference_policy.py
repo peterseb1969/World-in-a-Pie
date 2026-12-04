@@ -14,9 +14,16 @@ A cross-namespace reference passes two gates, each set by one side:
 The two stores apply these helpers directly — ``outbound_allows`` in their
 reference validators, ``inbound_open`` and ``caller_can_read`` in their
 inbound gates — and :func:`check_reference` offers both gates in one call.
-Only the references that are new in a write are put through them; a reference
+Callers apply them to the references that are new in a write; a reference
 carried over unchanged from the previous version is not re-checked, so
 revoking read never breaks an existing document.
+
+That exemption belongs to a write. A door that only selects (a filter such
+as ``template_id`` or ``extends``, a file's ``allowed_templates`` on upload
+or update) judges each identifier by the inbound gate at the time of the
+call, with no document in view: after a key loses read on a closed
+namespace, a filter by a template its own documents still carry answers
+404, and a file update that keeps such an entry is refused.
 """
 
 from __future__ import annotations
@@ -84,9 +91,9 @@ async def caller_can_read(target_ns: str, identity: UserIdentity | None = None) 
     namespace the deletion is removing. A service key (wip-services) has no
     such standing at this gate: it reads what its grants give it, like any
     other key, so a service that must reference into a closed namespace needs
-    a read grant there. The Registry's own resolution doors widen a
-    privileged key across namespaces; a store writing a reference does not
-    borrow that.
+    a read grant there. The Registry's own resolution, search and synonym
+    doors widen a privileged key across namespaces; a store writing a
+    reference does not borrow that.
     """
     identity = identity if identity is not None else get_current_identity()
     if identity is None:

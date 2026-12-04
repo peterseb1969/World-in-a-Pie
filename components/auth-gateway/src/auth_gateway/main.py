@@ -33,7 +33,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
-from wip_auth import configure_logging
+from wip_auth import build_metadata, configure_logging
 from wip_auth.ratelimit import setup_rate_limiting
 
 from . import __version__, app_origins
@@ -95,7 +95,9 @@ setup_rate_limiting(app)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "auth-gateway"}
+    # The build-provenance block (sha/built_at/image_tag) every platform
+    # service reports, here on /health: the gateway has no root endpoint.
+    return {"status": "ok", "service": "auth-gateway", "build": build_metadata(__version__)}
 
 
 # ---------------------------------------------------------------------------

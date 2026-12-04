@@ -2,7 +2,8 @@
 
 Provenance: CASE-1161. These branches of POST /backup/namespaces/{ns}/restore
 had no test: namespace_map sent with a mode that cannot honour it, a
-namespace_map that is not JSON or not a {source: target} object, an upload that
+namespace_map that is not JSON (or nested too deeply to decode) or not a
+{source: target} object, an upload that
 cannot be written to disk, and a job the runner refuses to start (409).
 """
 
@@ -23,6 +24,8 @@ from tests.test_case_1098_restore_target import RESTORE_URL, _archive, _post_res
 @pytest.mark.parametrize(("data", "detail"), [
     ({"mode": "restore", "namespace_map": '{"wip": "copy"}'}, "mode='restore' writes each to itself"),
     ({"mode": "fresh", "namespace_map": "{not json"}, "namespace_map is not valid JSON"),
+    # mode fresh: a restore-mode request is refused before the parse runs
+    ({"mode": "fresh", "namespace_map": "[" * 100_000}, "namespace_map is nested too deeply"),
     ({"mode": "fresh", "namespace_map": '["wip"]'}, "namespace_map must be a non-empty JSON object"),
     ({"mode": "fresh", "namespace_map": "{}"}, "namespace_map must be a non-empty JSON object"),
     ({"mode": "fresh", "namespace_map": '{"wip": ""}'}, "namespace_map must be a non-empty JSON object"),

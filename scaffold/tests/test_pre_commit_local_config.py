@@ -156,14 +156,21 @@ def test_each_file_is_its_own_value_when_read_in_one_pass(repo, value):
     assert result.returncode == 1, result.stderr
 
 
+def _awk_is_busybox() -> bool:
+    out = subprocess.run(["awk", "--help"], capture_output=True, text=True)
+    return "BusyBox" in out.stdout + out.stderr
+
+
+@pytest.mark.skipif(_awk_is_busybox(), reason=(
+    "BusyBox awk ends a line at a NUL and reads the rest as the next line, so "
+    "the value joins both parts and does not match the part before the NUL"))
 def test_a_secret_file_with_a_nul_byte_is_read_up_to_the_nul(repo):
     # The awk that reads every secret file in one pass cuts each line at its
     # first NUL byte. BSD awk does so by itself; gawk and mawk (Linux, CI)
     # kept the NUL and the rest in the value, which then matched nothing, so
-    # the hook cuts it explicitly. BusyBox awk drops the NUL instead, so there
-    # such a value matches nothing. wip-deploy writes its secrets as text; a
-    # binary file's value is what precedes its first NUL, or nothing when that
-    # is under 12 characters.
+    # the hook cuts it explicitly. wip-deploy writes its secrets as text; in a
+    # binary file each line is cut at its own first NUL and the lines are
+    # joined, and the value counts when the result is 12 characters or longer.
     root, env = repo
     _secret(env, "other", "binary", b"visible-part-before\0rest\n")
     result = _hook(root, env, "notes.txt", "x=visible-part-before\n")
@@ -193,13 +200,32 @@ def test_a_secret_file_that_cannot_be_opened_does_not_drop_the_others(tmp_path):
     assert "1 secret file(s) could not be read" in result.stderr
 
 
-def test_with_every_secret_file_gone_the_reader_does_not_wait_on_stdin(tmp_path):
+def test_with_every_secret_file_gone_the_reader_refuses_and_does_not_read_stdin(tmp_path):
+    """Nothing could be read, so check 2 cannot run: the reader exits non-zero,
+    which refuses the commit, and still names the skipped files."""
     result = subprocess.run(
         ["awk", _secret_reader(), "gone-1", "gone-2"],
         cwd=tmp_path, input="secret-from-stdin-xxxx\n", capture_output=True, text=True, timeout=30,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode != 0
     assert result.stdout == ""
+    assert "2 secret file(s) could not be read" in result.stderr
+
+
+def test_the_gate_itself_passes_its_own_checks(repo):
+    """Check 3 reads .githooks/pre-commit too; the shipped gate's own patterns
+    do not match its text."""
+    root, env = repo
+    result = _hook(root, env, ".githooks/pre-commit", HOOK.read_text())
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_credential_added_to_the_gate_is_refused(repo):
+    """An app extends .githooks/pre-commit; a key pasted into it is caught."""
+    root, env = repo
+    result = _hook(root, env, ".githooks/pre-commit", HOOK.read_text() + f"# token {KEY}\n")
+    assert result.returncode == 1
+    assert "Anthropic API key" in result.stderr
 
 
 def test_an_added_line_starting_with_plus_plus_is_checked(repo):

@@ -240,6 +240,14 @@ kbc kb-write.py CLAIM release <n> <kind>   # when done, failed or abandoned
   - **Someone holds it:** exit 1 with `cannot be claimed for <kind>: <kind> is held by
     <holder> …`. That message, and only that one, means the case is taken. Do not work
     around it: ask the holder, or wait.
+  - **Someone's lease ran out less than a day ago:** exit 1 with `not claimed for
+    <kind>: <holder>'s <kind> claim lapsed at <time> …`. Nothing was written. A lapsed
+    lease does not mean its holder stopped: a session in a long test run or a rebase
+    outlives its lease and pushes later. Ask the holder, or Peter, whether they are
+    still working. Only when they are not, take over:
+    `CLAIM acquire <n> <kind> --takeover --note "<why: who confirmed they stopped>"`.
+    The note is recorded on your claim as `takeover of <holder>: <why>`, and the
+    lapsed claim is released with `taken over by <you>: <why>`.
   - **Any other exit 1 is a different refusal**, not "someone holds it": the case does
     not exist, you hold no such claim (renew, park, release), the lease ran out (renew),
     the key is refused, the kind is unknown. Read the message and fix that.
@@ -250,7 +258,10 @@ kbc kb-write.py CLAIM release <n> <kind>   # when done, failed or abandoned
   - **Exit 2 before any request** (`ERROR: usage …`, `ERROR: no holder …`): nothing was
     sent; fix the command.
 - An **active** claim has a lease, set by its kind's `CLAIM_RULE`. Renew on long work;
-  an unrenewed lease runs out and the case is free. The rules in force on the canonical
+  an unrenewed lease runs out and the case stops being held. For 24 hours after that,
+  another session's acquire of the same kind, or of a kind it excludes, is refused
+  unless it is a `--takeover` (above). After 24 hours the case is free: the next
+  acquire succeeds and releases the lapsed claim. The rules in force on the canonical
   KB (read them with `kbc case-fetch.py read CLAIM_RULE`, which is authoritative):
 
   | kind | lease | holders at once | excludes |
@@ -324,6 +335,11 @@ convention, the file:line of every site beyond the request>
 ## Verified vs not
 
 <what you read directly, versus inferred or not checkable>
+
+## Findings outside scope
+
+<optional: what you noticed that is not this case's subject, one line each, ending in
+its disposition — `CASE-<n>` (filed), `question` (below), or `low`>
 
 ## Questions
 
@@ -457,7 +473,21 @@ wait for a decision).
    - A comment on an implemented case is not read, so a "left open" note there is
      lost until a review finds it and reopens the case.
 3. **Show the diff** (`git diff`) and let Peter review before committing.
-4. **Push, then record + close**, when every item in scope is done. The implement
+4. **Dispose of every finding.** Before you record the implementation, list in the
+   implement response every finding the work turned up that this change did not fix:
+   a defect elsewhere, a claim you could not verify, a test that proves less than its
+   name. Each line ends in one disposition:
+   - `fixed <hash>` — fixed in this change after all;
+   - `CASE-<n>` — filed, because it holds and is wrong behaviour on a path someone
+     reaches in normal use;
+   - `question` — put to the project owner in this response;
+   - `low` — real but small (wording, docs, messages, a rare race, a gap that fails
+     closed). Lows are collected from responses and decided in batches.
+
+   An implement response with findings and no dispositions is not finished. A note in
+   a session log or a comment on an implemented case is not a disposition: neither is
+   read again.
+5. **Push, then record + close**, when every item in scope is done. The implement
    response is where a reader finds the fix, so write it only after the push, and
    cite each commit hash as it is on the
    remote (`git log --format='%h %s' <remote>/develop`). If the push was rejected and
@@ -466,6 +496,16 @@ wait for a decision).
    at all, or no hash, only draws a warning. Run it from the repository the commits
    live in, or pass `--hash-repo PATH`. `--no-hash-check` skips the check for a fix
    that is not a pushed commit.
+
+   The implement response body ends with the findings of step 4:
+
+   ```markdown
+   ## Findings
+
+   <every finding not fixed by this change, one line each:
+    `<what> — <where> — fixed <hash> | CASE-<n> | question | low`;
+    "none" if there were none>
+   ```
 
    ```bash
    kbc kb-write.py CASE_RESPONSE implement.md --edge RESPONDS_TO:CASE_RECORD:<n>
