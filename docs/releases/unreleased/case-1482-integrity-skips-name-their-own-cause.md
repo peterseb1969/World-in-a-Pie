@@ -17,10 +17,9 @@ Two answers now read as what they are:
   about a service that had in fact replied. It now reads
   `"Ambiguous reference: …"`, carrying Def-Store's own words, and the scan keeps
   asking about the other references as it already did for a 409. This 400 carries
-  no candidate list, only the namespaces inside its message; where a template
-  validation does meet it, the reference is refused as one whose referent cannot be
-  settled (`invalid_reference`) instead of `unverifiable` — activation is refused
-  either way.
+  no candidate list, only the namespaces inside its message, and the integrity
+  scan is the door that asks unscoped — validation asks def-store in a namespace,
+  so its answers are unchanged.
 - A **4xx that is not about ambiguity** is now reported as
   `Def-Store refused the lookup: …`. `Def-Store did not answer` is reserved for a
   Def-Store that gave no answer at all (unreachable, or a 5xx), which stays the
@@ -33,7 +32,7 @@ the scan never asked. A refusal now stops only its own reference; silence and a
 5xx still stop the run. The refused reference is still counted as not run, and a
 scan with an unchecked reference still answers `incomplete` at 200.
 
-**Action:** none. No status or verdict moves. A caller that matched the skip
+**Action:** none. No scan status or verdict moves. A caller that matched the skip
 reason of a refused or ambiguous reference on `Def-Store did not answer` should
 match on `checks_skipped` itself, or on the reason prefixes as written now:
 `Def-Store did not answer`, `Def-Store refused the lookup`, `Ambiguous reference`.
@@ -43,14 +42,16 @@ match on `checks_skipped` itself, or on the reason prefixes as written now:
 - Template-Store's `SkippedCheck` and the `/health/integrity` description said a
   skip means "Def-Store did not answer", and the startup log said it for every
   incomplete result. A skip can also mean an ambiguous reference or a refused
-  lookup; both descriptions and that log line now name all three causes. The
-  served OpenAPI spec (`schemas/template-store.json`) is regenerated.
+  lookup; those descriptions and that log line now name the causes a skip can
+  have. The served OpenAPI spec (`schemas/template-store.json`) is regenerated.
 - `docs/api-conventions.md` said a caller's `limit` never makes the verdict
   `incomplete`. That holds for a store's own verdict — neither store counts a
   limit into its unchecked checks. The aggregate has no `truncated` field of its
-  own, so a service named in `services_truncated` does leave the overall status
+  own, so a service named in `services_truncated` leaves the overall status
   `incomplete` instead of `healthy` (a finding, or a store that gave no verdict,
-  outranks it), which the text now says in both places.
+  outranks it); the sentence now says which verdict it means. The unreleased
+  aggregate note ranks the outcomes outright: a service that gave no verdict
+  decides the status before any finding does.
 - The CASE-1443 note claimed a `healthy` aggregate could follow a run that "never
   looked at term references or identity hashes". `check_term_refs` is that
   aggregate's only switch, and the Document-Store scan it calls has no identity
