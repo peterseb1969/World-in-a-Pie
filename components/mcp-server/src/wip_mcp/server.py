@@ -137,11 +137,13 @@ key several entities carry is answered error_code ambiguous_reference, and
 the request still answers 200. details.candidates lists the bearers (at most
 10); details.total and details.truncated say when there are more. Address it
 by canonical ID or a qualified value. Those candidates are only the bearers
-your key can read: a value whose every bearer sits in a namespace you cannot
-read is not ambiguous to you — it is passed through unresolved and the door
-answers it as naming nothing, like a value no entity bears. The identifier is
-resolved in the item's namespace: with none known (no namespace given, a key
-not scoped to one) it is passed through as sent and a value reads as not_found.
+visible to your key ("wip", a namespace you can read, or one open to inbound
+references: the inbound gate, under "Cross-Namespace References" below): a
+value none of whose bearers is visible is not ambiguous to you — it is
+passed through unresolved and the door answers it as naming nothing, like a
+value no entity bears. The identifier is resolved in the item's namespace:
+with none known (no namespace given, a key not scoped to one) it is passed
+through as sent and a value reads as not_found.
 A term name inside a document's data follows the term rule instead
 (wip://data-model): on an identity field an ambiguous name fails the item as
 validation_failed with code ambiguous_term in details.errors, on any other field
@@ -432,7 +434,10 @@ route name:
   /validation doors; import; migrate; a file's allowed_templates. The entity is
   visible when the caller can read its namespace, or that namespace accepts
   references from every writer ("wip", or inbound_references open and not locked
-  for deletion).
+  for deletion). The candidates an ambiguous identifier names follow this
+  group's rule, on the 409 of a read door and a bulk item's
+  ambiguous_reference too; a listed candidate is not thereby readable by its
+  id.
 So a key that cannot read "wip" still filters its own documents by
 "wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
 A carried reference does not open a selecting door: the carry-over exemption
