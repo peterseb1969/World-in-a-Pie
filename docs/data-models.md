@@ -1370,7 +1370,7 @@ PATCH returns for the write as a whole (e.g. `validation_failed`, `append_only`,
 | `invalid_term` | Value is not valid for the field's terminology |
 | `invalid_term_reference` | Term value not found in the allowed terminologies |
 | `ambiguous_term` | An identity field's value is a name several terms bear (an ordinary field resolves to the first bearer with a warning) |
-| `invalid_terminology_reference` | The referenced terminology was not found; for a bare value the message names the namespace searched (the document's own) and how to name another namespace's copy |
+| `invalid_terminology_reference` | The referenced terminology was not found; the message names where it was searched — the document's own namespace for a bare value, the prefix an `ns:VALUE` names, none for a canonical id — and, for a bare value, how to name another namespace's copy |
 
 **References**
 
