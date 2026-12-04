@@ -20,8 +20,9 @@
 # `default`. That install must mount THIS clone's source, or the specs
 # describe another checkout's code. Each container must also carry the
 # versions constraints-api.txt pins — the versions CI's spec gates install
-# — and the script checks that before fetching: an image behind the pin is
-# named and its spec left as it was. Rebuild such a service
+# — and the script checks that before fetching: a container whose versions
+# differ from the pin is named and its spec left as it was. Rebuild such a
+# service
 # (`wip-deploy rebuild <svc>`) and run this again. Override with
 # CONTAINER_PREFIX:
 #

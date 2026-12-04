@@ -3,7 +3,7 @@ section: action-required
 cases: [1488]
 ---
 
-### `scripts/update-schemas.sh` refuses a container built behind the API pin
+### `scripts/update-schemas.sh` refuses a container that is not on the API pin
 
 The script required images rebuilt on `constraints-api.txt` and could not
 tell whether it had them. A dev install whose images predate a pin bump
