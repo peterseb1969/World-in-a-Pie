@@ -5965,8 +5965,17 @@ def build_network_app(transport: str):
     # the API key. Returns 200 OK as long as the uvicorn worker is
     # serving requests. Registered BEFORE the auth middleware so the
     # middleware's path-skip list can exempt it cleanly.
+    # It carries the build-provenance block (sha/built_at/image_tag) every
+    # platform service reports. Imported here because only the network
+    # transports need it; stdio runs without wip-auth.
+    from wip_auth.build_info import build_metadata
+
+    from . import __version__
+
+    build = build_metadata(__version__)
+
     async def health(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "mcp-server"})
+        return JSONResponse({"status": "ok", "service": "mcp-server", "build": build})
 
     starlette_app.router.routes.append(Route("/health", health, methods=["GET"]))
 

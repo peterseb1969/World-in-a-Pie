@@ -330,6 +330,12 @@ MISS_ANSWER_FUNCTIONS = {
 #     the auth layer, so that gate is conditional like one under `if existing:`;
 #   - in every branch of an `if`/`else`: one branch skipping the gate is
 #     exactly the fall-through that must not pass;
+#   - after an `if` whose body always ends the call, when its test cannot
+#     come out false without a gate passing: `or` — in any operand; `and` —
+#     in the first; `not` swaps the two. An answering gate (can_read,
+#     is_superadmin, _audited_namespace) passes only when it answers truthy,
+#     so `if x is None or not await can_read(...): raise` counts and
+#     `if x is None or await can_read(...): raise` does not;
 #   - first in the body of a `for` over the items or namespaces a request
 #     names, or after statements that only abort the iteration — the bulk
 #     idiom, where each item is gated before anything of it is written;
@@ -391,18 +397,37 @@ def _gate_in_expr(expr: ast.expr | None) -> bool:
     return any(_gate_in_expr(child) for child in ast.iter_child_nodes(expr))
 
 
+# Gates that answer instead of raising: a truthy answer is the pass (can_read,
+# is_superadmin: bool; _audited_namespace: the namespace, or None when the
+# caller may not read it). Running one is not passing it, so in a test the
+# answer's polarity decides. Every other gate raises when it refuses (or, for
+# write_refusals / entity_write_refusals, answers the refusals, falsy when
+# there are none), so having run it is having passed it.
+ANSWERING_GATE_NAMES = frozenset({"can_read", "is_superadmin", "_audited_namespace"})
+
+
+def _answering_gate(expr: ast.expr) -> bool:
+    """Whether the expression is a call of an answering gate, awaited or not."""
+    if isinstance(expr, ast.Await):
+        expr = expr.value
+    return isinstance(expr, ast.Call) and _callee_name(expr) in ANSWERING_GATE_NAMES
+
+
 def _gate_when_false(expr: ast.expr) -> bool:
-    """Whether a test that came out false certainly called a gate on the way.
+    """Whether a test that came out false certainly passed a gate on the way.
 
     `X1 or … or Xn` is false only once every operand ran and was false, so a
     gate in any of them counts. `X1 and …` may be false through any operand,
-    so only X1 certainly ran. `not X` is false when X is true."""
+    so only X1 certainly ran. `not X` is false when X is true. An answering
+    gate that came out false refused, so it does not count there."""
     if isinstance(expr, ast.BoolOp):
         if isinstance(expr.op, ast.Or):
             return any(_gate_when_false(value) for value in expr.values)
         return _gate_in_expr(expr.values[0])
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
         return _gate_when_true(expr.operand)
+    if _answering_gate(expr):
+        return False
     return _gate_in_expr(expr)
 
 
@@ -415,6 +440,8 @@ def _gate_when_true(expr: ast.expr) -> bool:
         return _gate_in_expr(expr.values[0])
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
         return _gate_when_false(expr.operand)
+    if _answering_gate(expr):
+        return True
     return _gate_in_expr(expr)
 
 

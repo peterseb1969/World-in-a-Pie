@@ -342,7 +342,7 @@ if [[ $# -lt 1 ]]; then
     echo "       $0 --down   (remove this clone's test containers)" >&2
     echo "" >&2
     echo "Components: registry, def-store, template-store, document-store," >&2
-    echo "            reporting-sync, ingest-gateway, mcp-server" >&2
+    echo "            reporting-sync, ingest-gateway, mcp-server, auth-gateway, app-edge" >&2
     echo "Libraries:  wip-auth, wip-archive" >&2
     echo "Tools:      deployer, agent-scripts, scripts, scaffold, wip-toolkit (or WIP-Toolkit)" >&2
     echo "Special:    all (run everything)" >&2
