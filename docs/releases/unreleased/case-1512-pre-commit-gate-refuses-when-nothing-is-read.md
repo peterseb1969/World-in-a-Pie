@@ -7,8 +7,9 @@ cases: [1512]
 
 The `.githooks/pre-commit` gate the scaffold installs in every app:
 
-- refuses the commit when none of this host's secret files could be opened.
-  It used to print a note and pass, checking the commit against nothing;
+- refuses the commit when none of the secret files it listed could be opened.
+  It used to print a note and pass, checking the commit against nothing; a host
+  with no secret files to list passes, as before.
 - looks for credential shapes (Anthropic keys, private-key blocks) in
   `.githooks/pre-commit` itself, the file an app extends. It used to skip that
   file.
