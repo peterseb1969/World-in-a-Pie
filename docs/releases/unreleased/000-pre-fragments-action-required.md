@@ -5941,16 +5941,18 @@ the deploy playbook point at `ship.md`. The depth documents stay bundled
 and are opened when a card does not answer a question. `/wip-setup` and
 `/wip-wake` keep their full baseline reload.
 
-Each card records a hash of every source it condenses (the served
-`wip://` resource text for the MCP resources). A test in the mcp-server
-suite fails when a source changes after the card's last review, and names
-the `git diff` to read before the hash is updated.
+Each card records a hash of each source it condenses, over the section the
+card names on its line — or over the whole source, where the card condenses it
+end to end (the served `wip://` resource text for the MCP resources). A test in
+the mcp-server suite fails when that span changes after the card's last review,
+and names the `git diff` to read before the hash is updated.
 
 **Action:** none for the platform. An app picks the cards up on its next
 scaffold refresh. When editing Vision, the PoNIFs, the served resources,
 the guardrails, the technology stack, the UI guidance, the deployable-app
 contract or the app CLAUDE.md template, expect the card drift test to name
-the card to re-review.
+the card and the section to re-review, when the part you edited is one that
+card condenses.
 
 ### A scaffold refresh keeps MCP servers the project added to `.mcp.json`
 
