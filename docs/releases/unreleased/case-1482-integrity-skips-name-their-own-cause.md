@@ -17,13 +17,18 @@ Two answers now read as what they are:
   about a service that had in fact replied. It now reads
   `"Ambiguous reference: …"`, carrying Def-Store's own words, and the scan keeps
   asking about the other references as it already did for a 409. This 400 carries
-  no candidate list, only the namespaces inside its message, and the integrity
-  scan is the door that asks unscoped — validation asks def-store in a namespace,
-  so its answers are unchanged.
-- A **4xx that is not about ambiguity** is now reported as
-  `Def-Store refused the lookup: …`. `Def-Store did not answer` is reserved for a
-  Def-Store that gave no answer at all (unreachable, or a 5xx), which stays the
-  only thing that stops a scan asking it again.
+  no candidate list, only the namespaces inside its message. The integrity scan
+  asks unscoped, and so does a `?refs=portable` template read
+  (`services/portable.py`): there this 400 now answers 409 `ambiguous_reference`
+  where it answered 503 before. Validation asks def-store in a namespace, where
+  this ambiguity cannot arise, so its answers are unchanged.
+- A **4xx that is not about ambiguity** is now reported in a scan's skip reason
+  as `Def-Store refused the lookup: …`. In those skip reasons
+  `Def-Store did not answer` is reserved for a Def-Store that gave no answer at
+  all (unreachable, or a 5xx), which stays the only thing that stops a scan
+  asking it again. A request that fails outright is not a skip: Template-Store
+  still answers it 503 `Def-Store did not answer: …` for any non-ambiguous
+  def-store error, a refusal included (`main.py`, `_def_store_unavailable`).
 
 Document-Store's scan drew the same line one level too high: `get_term` marked the
 service down for any answer that was not 200 or 404, so one refused term latched
