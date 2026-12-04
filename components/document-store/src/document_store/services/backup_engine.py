@@ -3088,11 +3088,13 @@ class DirectRestoreEngine:
 
         await self._release_retired_synonyms(tgt)
 
-        # Reporting is verified after the data is in, and never halts it: the
+        # Reporting is verified after the data is in, and never halts it: a
         # verdict reporting-sync answers with is recorded on the job with a
-        # warning naming the re-sync to run, while a verdict recorded without
-        # asking carries no warning (operator ruling: a restore protects the
-        # documents; the tables are derived from them).
+        # warning naming the re-sync to run, while a verdict recorded with
+        # nothing to record carries none — documents skipped, no
+        # reporting-sync to ask, an answer carrying no verdict (operator
+        # ruling: a restore protects the documents; the tables are derived
+        # from them).
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         await self._write_restore_provenance(
             archive_path, manifest, raw_manifest,

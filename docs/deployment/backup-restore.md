@@ -125,9 +125,12 @@ the next section — the preconditions differ.)
    60 s without progress (or 30 min overall), so a stuck sync delays the
    verdict and never the restore.
 
-If reporting-sync is not deployed (the core preset), the phase records
-`unverified` and warns nothing — a restore never fails because the optional
-reporting layer is absent.
+If reporting-sync is not deployed (the core preset), the verification phase
+records `unverified` without a warning of its own — but the run is not silent:
+the calls fail against a service that is not there, so the precondition before
+any write warns once that reporting-sync was unreachable, and a second warning
+names the targets whose stale-reporting-schema gate did not run. A restore
+never fails because the optional reporting layer is absent.
 
 **The verdict is on the job.** A completed restore or merge carries
 `result.reporting_verification` on its job snapshot, so a script can tell a

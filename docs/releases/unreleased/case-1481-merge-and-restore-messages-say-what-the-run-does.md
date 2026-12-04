@@ -23,9 +23,11 @@ No decision changed.
   `docs/deployment/backup-restore.md` said a `failed` or `unverified` verdict is
   a warning naming the re-sync to run. That holds for a verdict reporting-sync
   answers with, and for an outage, which warns once per run. The verdicts this
-  phase records without an answer to record carry no warning: documents skipped,
-  no reporting-sync to ask (the core preset deploys none), or an answer carrying
-  no verdict.
+  phase records without an answer to record carry no warning of their own:
+  documents skipped, no reporting-sync to ask, or an answer carrying no verdict.
+  On an install that deploys no reporting-sync the phase is that silent, but the
+  run still warns once — at the precondition, that reporting-sync was unreachable
+  and the stale-schema gate did not run.
 
 **Action:** none. No verdict, value or decision changed — two progress and error
 messages, and the texts that describe them, read differently.
