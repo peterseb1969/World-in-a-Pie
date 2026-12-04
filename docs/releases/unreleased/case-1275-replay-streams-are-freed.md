@@ -10,10 +10,10 @@ failed session kept its stream until the 24-hour message age expired, and after 
 restart the session state was gone — so streams from earlier runs belonged to no
 session anyone could list or cancel, and accumulated by name.
 
-Now a stream is deleted when its session leaves the API's reach: forgotten by the
-bounded session history, or swept at startup, where every `WIP_REPLAY_*` stream
-NATS still holds belongs to a process that no longer exists. **Completion still
-keeps the stream**, until its session is forgotten or its messages age out.
+Now a stream is deleted by whoever last owns it: the run that published to it
+frees it at its end, and the startup sweep deletes every `WIP_REPLAY_*` stream
+NATS still holds, which belongs to a process that no longer exists. (CASE-1559
+moved that delete from the bounded session history to the end of the run.)
 Subscribers receive replay events live on `wip.replay.<session>.>` and have no
 access to the stream itself, so events published while one is disconnected are
 missed. The sweep reports rather than failing when NATS cannot be asked.

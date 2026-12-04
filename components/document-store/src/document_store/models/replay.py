@@ -50,6 +50,12 @@ class ReplaySession(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: str | None = None
+    # Whether NATS has let this session's stream go — deleted it, or answered
+    # that it holds no such stream. Both the replay task at the end of its run
+    # and cancel ask for the delete; this records that the stream is gone, so
+    # the second one does not delete again or report the missing stream as a
+    # failure.
+    stream_released: bool = False
 
 
 class ReplaySessionResponse(BaseModel):
