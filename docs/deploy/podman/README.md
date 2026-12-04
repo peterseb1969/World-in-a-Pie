@@ -288,7 +288,9 @@ per host, again whenever it is recreated.
 
 ```bash
 scripts/podman-machine-tune.sh --measure          # read-only: journal lines per 10 min, by source
-scripts/podman-machine-tune.sh                    # podman service to --log-level=warn
+scripts/podman-machine-tune.sh                    # podman service to --log-level=warn,
+                                                  # podman events to a file,
+                                                  # container logs to a capped file by default
 scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (SystemMaxUse); not needed once quiet
 ```
 
@@ -309,7 +311,11 @@ the level its container started with, so the script lists the containers
 still at `info`; restart them, or recreate the install. The services
 themselves no longer log successful `/ready` and `/health` probes. The script
 asks podman what it reads after writing these settings: a podman that cannot
-read them gets them removed again, and the run fails.
+read them gets them removed again, and the run fails. It asks systemd what
+podman.service reads too: a unit at another level, or no podman.service that
+took the setting, fails the run once the other steps are done.
+`--journal-max` takes a whole number and one of K, M, G or T (`512M`, `2G`), and the run
+fails when journald reads another cap after the restart.
 
 `--measure` counts the system journal, not one user's view of it. A user in
 neither the `systemd-journal` nor the `adm` group reads it with `sudo`; with

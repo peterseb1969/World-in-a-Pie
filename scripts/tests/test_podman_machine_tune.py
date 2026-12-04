@@ -1,16 +1,22 @@
-"""scripts/podman-machine-tune.sh's two guards, run against stub commands.
+"""scripts/podman-machine-tune.sh's guards, run against stub commands.
 
 The script is run for real, with stubs on PATH for what it asks of the host:
 `uname` (Linux, so the snippets run here rather than over podman machine ssh),
 `sudo` (runs the command with /etc moved under a temporary root, and refuses
 `-n` unless told it may), `journalctl` (whose system entries are visible only
-when told), `podman info` and `systemctl`.
+when told), `podman info`, `systemctl` (a system podman.service by default, a
+user manager only when told; `show` reads back the drop-in written) and
+`systemd-analyze` (prints the journald drop-ins written under that root).
 
 - --measure counts only when it can read the system journal: with sudo when
   the user cannot, and not at all when neither works.
+- The podman.service drop-ins are checked by asking systemd what the unit now
+  reads: another level, or no unit that took it, fails the run.
 - The containers.conf drop-ins are checked by asking podman what it now reads:
   a podman that cannot read them gets them removed again, and other values
   fail the run.
+- --journal-max takes digits and one unit letter only, and the cap is checked
+  by asking journald's configuration what it now reads.
 """
 
 from __future__ import annotations
@@ -18,6 +24,8 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "podman-machine-tune.sh"
 
@@ -57,7 +65,33 @@ if [ "$1" = info ]; then
 fi
 exit 0
 """,
-    "systemctl": "exit 1\n",
+    "systemctl": r"""
+user=0
+if [ "$1" = --user ]; then user=1; shift; fi
+if [ "$user" = 1 ]; then
+    dropin="$HOME/.config/systemd/user/podman.service.d/wip-log-level.conf"
+    [ "${STUB_USER_MANAGER:-0}" = 1 ] || exit 1
+    has_unit="${STUB_USER_UNIT:-1}"
+else
+    dropin="$STUB_ROOT/etc/systemd/system/podman.service.d/wip-log-level.conf"
+    has_unit="${STUB_SYSTEM_UNIT:-1}"
+fi
+case "$1" in
+    cat) [ "$2" = podman.service ] && [ "$has_unit" = 1 ] ;;
+    show)
+        if [ "$has_unit" != 1 ]; then echo; exit 0; fi
+        if [ -n "${STUB_SHOW_ENV:-}" ]; then echo "$STUB_SHOW_ENV"
+        elif [ -f "$dropin" ]; then echo "LOGGING=--log-level=warn"
+        else echo "LOGGING=--log-level=info"; fi ;;
+    *) exit 0 ;;
+esac
+""",
+    "systemd-analyze": r"""
+cat "$STUB_ROOT"/etc/systemd/journald.conf.d/*.conf 2>/dev/null
+if [ -n "${STUB_JOURNAL_OVERRIDE:-}" ]; then
+    printf '[Journal]\nSystemMaxUse=%s\n' "$STUB_JOURNAL_OVERRIDE"
+fi
+""",
 }
 
 
@@ -74,7 +108,7 @@ def _run(tmp_path: Path, *args: str, **env: str) -> tuple[subprocess.CompletedPr
         capture_output=True, text=True, timeout=30,
         env={
             **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "STUB_ROOT": str(root), "STUB_LOG": str(log), **env,
+            "STUB_ROOT": str(root), "STUB_LOG": str(log), "HOME": str(tmp_path), **env,
         },
     )
     return proc, root / "etc" / "containers" / "containers.conf.d", log
@@ -129,3 +163,58 @@ class TestTheDropInsAreChecked:
         assert '"journald journald"' in proc.stderr
         # podman read them, so they stay: something else outranks them
         assert (conf_d / "wip-log-driver.conf").is_file()
+
+
+class TestTheLogLevelIsChecked:
+    def test_a_unit_reading_warn_passes(self, tmp_path):
+        proc, _, _ = _run(tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert "podman service log level: warn (system unit)" in proc.stdout
+
+    def test_the_user_unit_is_read_back_too(self, tmp_path):
+        proc, _, _ = _run(tmp_path, STUB_SYSTEM_UNIT="0", STUB_USER_MANAGER="1")
+        assert proc.returncode == 0, proc.stderr
+        assert "podman service log level: warn (user unit)" in proc.stdout
+        assert (tmp_path / ".config/systemd/user/podman.service.d/wip-log-level.conf").is_file()
+
+    def test_a_unit_reading_another_level_fails_the_run(self, tmp_path):
+        proc, conf_d, _ = _run(tmp_path, STUB_SHOW_ENV="LOGGING=--log-level=info")
+        assert proc.returncode == 1
+        assert '"LOGGING=--log-level=info"' in proc.stderr
+        assert "podman service log level: warn" not in proc.stdout
+        # the steps that do not depend on it still ran
+        assert (conf_d / "wip-log-driver.conf").is_file()
+
+    def test_no_unit_that_took_it_fails_the_run(self, tmp_path):
+        proc, _, _ = _run(tmp_path, STUB_SYSTEM_UNIT="0")
+        assert proc.returncode == 1
+        assert "no podman.service took the log level" in proc.stderr
+        assert "podman service log level: warn" not in proc.stdout
+
+    def test_a_user_manager_without_the_unit_is_not_counted(self, tmp_path):
+        proc, _, _ = _run(tmp_path, STUB_SYSTEM_UNIT="0", STUB_USER_MANAGER="1", STUB_USER_UNIT="0")
+        assert proc.returncode == 1
+        assert "the user manager has no podman.service" in proc.stderr
+        assert "no podman.service took the log level" in proc.stderr
+
+
+class TestTheJournalCap:
+    def test_a_cap_journald_reads_passes(self, tmp_path):
+        proc, _, _ = _run(tmp_path, "--journal-max", "2G")
+        assert proc.returncode == 0, proc.stderr
+        assert "journal capped at 2G" in proc.stdout
+        conf = tmp_path / "root/etc/systemd/journald.conf.d/wip.conf"
+        assert "SystemMaxUse=2G" in conf.read_text()
+
+    def test_a_cap_another_drop_in_outranks_fails_the_run(self, tmp_path):
+        proc, _, _ = _run(tmp_path, "--journal-max", "2G", STUB_JOURNAL_OVERRIDE="500M")
+        assert proc.returncode == 1
+        assert "reads SystemMaxUse as '500M', not '2G'" in proc.stderr
+        assert "journal capped" not in proc.stdout
+
+    @pytest.mark.parametrize("size", ["2,048M", "2';touch x;'G", "1.5G", "2g", "G", "2GB"])
+    def test_a_size_that_is_not_digits_and_a_unit_is_refused(self, tmp_path, size):
+        proc, _, log = _run(tmp_path, "--journal-max", size)
+        assert proc.returncode == 2
+        assert "--journal-max takes a whole number" in proc.stderr
+        assert not log.exists()  # refused before anything ran on the host

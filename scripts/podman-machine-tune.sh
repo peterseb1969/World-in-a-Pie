@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keep a podman host's journal for what it is for: incidents.
 #
-# Two host-wide settings that no wip-deploy install owns, so this script is an
+# Host-wide settings that no wip-deploy install owns, so this script is an
 # explicit step an operator runs (once per podman machine or Linux host; it is
 # safe to run again):
 #
@@ -36,6 +36,7 @@
 #                      and the journal's size. Changes nothing.
 #   --journal-max SIZE also write /etc/systemd/journald.conf.d/wip.conf with
 #                      SystemMaxUse=SIZE (e.g. 2G) and restart journald.
+#                      SIZE is a whole number and one of K, M, G or T.
 #   --machine NAME     the podman machine (macOS; default: the default one).
 #   --dry-run          print what would run, change nothing.
 #
@@ -54,16 +55,18 @@ while [ $# -gt 0 ]; do
         --journal-max) JOURNAL_MAX="${2:?--journal-max needs a size, e.g. 2G}"; shift ;;
         --machine) MACHINE="${2:?--machine needs a name}"; shift ;;
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
 done
 
-case "$JOURNAL_MAX" in
-    ""|[0-9]*[KMGT]) ;;
-    *) echo "--journal-max takes a size such as 512M or 2G, not '$JOURNAL_MAX'" >&2; exit 2 ;;
-esac
+# Digits and one unit letter, as in 512M or 2G: the value is written into a
+# remote shell line, which anything more could break out of.
+if [ -n "$JOURNAL_MAX" ] && ! [[ $JOURNAL_MAX =~ ^[0-9]+[KMGT]$ ]]; then
+    echo "--journal-max takes a whole number and one of K, M, G or T, such as 512M or 2G, not '$JOURNAL_MAX'" >&2
+    exit 2
+fi
 
 # Run a shell snippet where podman's services live: in the machine on macOS,
 # here on Linux.
@@ -101,11 +104,27 @@ echo "podman info lines: $($jc --since -10min -q -t podman | grep -c "level=info
 $jc --disk-usage
 '
 
+# Each drop-in is checked by asking systemd what the unit now reads. The run
+# fails when a unit reads another level (a drop-in of higher precedence sets
+# it) or when no podman.service took the setting at all.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 LOG_LEVEL_SNIPPET='
 set -e
 conf="[Service]
 Environment=LOGGING=\"--log-level=warn\""
+set_in=0
+failed=0
+check() {
+    env="$(systemctl $1 show -p Environment --value podman.service)"
+    case " $env " in
+        *" LOGGING=--log-level=warn "*)
+            echo "podman service log level: warn ($2)"
+            set_in=$((set_in + 1)) ;;
+        *)
+            echo "the $2 reads its environment as \"$env\", not LOGGING=--log-level=warn: a drop-in of higher precedence sets it." >&2
+            failed=1 ;;
+    esac
+}
 # The system unit first: it covers a rootful podman.service, and it must not
 # depend on the user manager below being reachable.
 if systemctl cat podman.service >/dev/null 2>&1; then
@@ -113,7 +132,7 @@ if systemctl cat podman.service >/dev/null 2>&1; then
     printf "%s\n" "$conf" | sudo tee /etc/systemd/system/podman.service.d/wip-log-level.conf >/dev/null
     sudo systemctl daemon-reload
     sudo systemctl try-restart podman.service podman.socket || true
-    echo "podman service log level: warn (system unit)"
+    check "" "system unit"
 fi
 # The user unit (rootless podman, the podman machine default) only when a user
 # manager answers: a root or sudo shell, or a non-login session, has none.
@@ -123,7 +142,11 @@ if systemctl --user show-environment >/dev/null 2>&1; then
     printf "%s\n" "$conf" > "$dir/wip-log-level.conf"
     systemctl --user daemon-reload
     systemctl --user try-restart podman.service podman.socket || true
-    echo "podman service log level: warn (user unit)"
+    if systemctl --user cat podman.service >/dev/null 2>&1; then
+        check --user "user unit"
+    else
+        echo "the user manager has no podman.service: the user drop-in waits for one" >&2
+    fi
 else
     echo "no systemd user manager answers here: user unit left unchanged" >&2
 fi
@@ -141,6 +164,11 @@ if [ "$left" -gt 0 ]; then
     echo "$left healthcheck(s) still run at info until their containers restart"
     echo "(podman restart <name>, or recreate the install)."
 fi
+if [ "$set_in" = 0 ] && [ "$failed" = 0 ]; then
+    echo "no podman.service took the log level: there is no system unit, and no user unit this shell can reach." >&2
+    failed=1
+fi
+exit "$failed"
 '
 
 # Both drop-ins are checked by asking podman what it now reads. A podman that
@@ -177,6 +205,12 @@ set -e
 sudo mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=%s\n' '$1' | sudo tee /etc/systemd/journald.conf.d/wip.conf >/dev/null
 sudo systemctl restart systemd-journald
+now=\"\$(systemd-analyze cat-config systemd/journald.conf \\
+    | sed -n 's/^[[:space:]]*SystemMaxUse[[:space:]]*=[[:space:]]*//p' | tail -n 1)\"
+if [ \"\$now\" != '$1' ]; then
+    echo \"journald reads SystemMaxUse as '\$now', not '$1': a drop-in of higher precedence sets it.\" >&2
+    exit 1
+fi
 echo 'journal capped at $1 (SystemMaxUse)'
 journalctl --disk-usage
 "
@@ -201,11 +235,18 @@ echo "== before"
 # before-count, not the tuning.
 run "$MEASURE_SNIPPET" || echo "(no before-count)"
 echo "== podman service log level"
-run "$LOG_LEVEL_SNIPPET"
+# A log level not set fails the run at the end: the steps below do not
+# depend on it.
+LOG_LEVEL_FAILED=0
+run "$LOG_LEVEL_SNIPPET" || LOG_LEVEL_FAILED=1
 echo "== podman events and container logs"
 run "$EVENTS_SNIPPET"
 if [ -n "$JOURNAL_MAX" ]; then
     echo "== journal bound"
     run "$(journal_snippet "$JOURNAL_MAX")"
+fi
+if [ "$LOG_LEVEL_FAILED" = 1 ]; then
+    echo "== done, except the podman service's log level (see above)" >&2
+    exit 1
 fi
 echo "== done. Measure again in 10 minutes or more: $0 --measure"
