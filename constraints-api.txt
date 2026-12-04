@@ -1,13 +1,25 @@
-# The FastAPI and pydantic versions every service image and every CI test job
-# installs, applied as a pip constraint (PIP_CONSTRAINT): it narrows the
-# ranges in the services' requirements files and adds no package.
+# The FastAPI and pydantic versions the five services whose OpenAPI document
+# is committed under schemas/ install — registry, def-store, template-store,
+# document-store and reporting-sync — applied as a pip constraint
+# (PIP_CONSTRAINT): it narrows the ranges in those services' requirements
+# files and adds no package. auth-gateway, ingest-gateway and mcp-server set
+# no constraint: they install at the open ranges their own requirements files
+# declare.
 #
-# Each service's test suite compares the OpenAPI document its app builds with
-# the committed schemas/<service>.json, which scripts/update-schemas.sh fetched
-# from a running container. Both sides come from these packages, so both must
-# install the same versions; with open ranges, a release that changes the
-# emitted document would turn every spec gate red on a change that touched no
-# route.
+# Each of those five services' test suite compares the OpenAPI document its
+# app builds with the committed schemas/<service>.json, which
+# scripts/update-schemas.sh fetched from a running container. Both sides come
+# from these packages, so both must install the same versions; with open
+# ranges, a release that changes the emitted document would turn every spec
+# gate red on a change that touched no route.
+#
+# Three steps of .gitea/workflows/test.yaml export it — test-services
+# (registry, def-store, template-store, document-store), test-reporting-sync
+# and test-deployer — and scripts/wip-test.sh exports it for local test runs;
+# the workflow's other jobs do not. The interpreter is outside this file too:
+# these images build on python:3.11-slim (registry, reporting-sync) or
+# python:3.12-slim (the other three), while a CI job builds its venv from the
+# runner's python3.
 #
 # Bumping a version here is a deliberate change: rebuild the images on it,
 # re-run ./scripts/update-schemas.sh, and commit the specs it rewrites in the
