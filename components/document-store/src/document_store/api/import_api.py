@@ -457,11 +457,13 @@ async def import_documents(
     Term fields: use human-readable values in the file (e.g., "United Kingdom").
     WIP resolves them to term_ids automatically.
 
-    Cells are converted to their field's type before validation: number and
-    integer fields take numerals, boolean fields true/false, yes/no or 1/0
-    (any case), date fields YYYY-MM-DD (an XLSX date cell works as is),
-    datetime fields ISO 8601. A cell that cannot be read as its field's type
-    fails its row, reported in ``errors`` like a validation failure.
+    Cells are converted to their field's type before validation: number fields
+    take numerals written with ASCII digits (`-2.5`, `1e3`), integer fields
+    ASCII digits with an optional sign (`-42`), boolean fields true/false,
+    yes/no or 1/0 (any case), date fields YYYY-MM-DD (an XLSX date cell works
+    as is), datetime fields ISO 8601. A cell that cannot be read as its
+    field's type fails its row, reported in ``errors`` like a validation
+    failure.
 
     The answer is 202 and the job: the rows are written in the background,
     one create per row, which for a large file is minutes of work no caller

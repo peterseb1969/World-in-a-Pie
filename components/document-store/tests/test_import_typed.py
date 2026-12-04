@@ -196,8 +196,7 @@ async def test_a_template_store_failure_is_an_answer_not_a_500(client, auth_head
 async def test_a_whole_number_mongodb_cannot_hold_is_refused_at_validation(client, auth_headers, age):
     """MongoDB holds a 64-bit integer at most. A larger one used to pass
     validation and fail at storage, after the Registry had allocated the
-    document's id; it is refused with the field's error instead, on the JSON
-    API as on import."""
+    document's id; it is refused with the field's error instead."""
     resp = await client.post("/api/document-store/documents", headers=auth_headers, json=[{
         "template_id": "PERSON", "namespace": "wip",
         "data": {"national_id": "111222333", "first_name": "A", "last_name": "B",
@@ -207,3 +206,18 @@ async def test_a_whole_number_mongodb_cannot_hold_is_refused_at_validation(clien
     [item] = resp.json()["results"]
     assert item["status"] == "error" and item["error_code"] == "validation_failed", item
     assert "2^63" in item["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("age", [2**63, -(2**63) - 1])
+async def test_a_whole_number_mongodb_cannot_hold_fails_its_row_on_import(client, auth_headers, age):
+    """The same number on the import path: the cell converts to an int and
+    validation refuses it, so the row fails and the file's other rows import."""
+    body = await _import(client, auth_headers, "ages.csv", _csv(HEADERS, [
+        ["111222333", "A", "B", str(age), "2000-01-01"],
+        ["111222444", "C", "D", "42", "2000-01-02"],
+    ]))
+    assert body["succeeded"] == 1 and body["failed"] == 1, body
+    [error] = body["errors"]
+    assert error["row"] == 2 and error["error_code"] == "validation_failed", error
+    assert "2^63" in error["error"]
