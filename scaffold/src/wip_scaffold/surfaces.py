@@ -143,6 +143,14 @@ SUPERSEDED_PRE_COMMIT_GATES = {
         "a secret file removed or made unreadable after it was listed stopped "
         "the check, and a commit carrying another secret's value passed"
     ),
+    # The fifth passed a commit when no secret file could be opened, and did
+    # not look for credential shapes in .githooks/pre-commit itself, the file
+    # an app extends.
+    "f323e92084a8a5826ac9f0494d85e3739e7d5be72d260ca084654951db6a0d6a": (
+        "it passed a commit when none of this host's secret files could be "
+        "opened, and did not check .githooks/pre-commit itself for credential "
+        "shapes"
+    ),
 }
 
 
@@ -167,9 +175,13 @@ def _pre_commit_gate(ctx: Context) -> dict[str, bytes]:
         "(app-owned). Compare it with scaffold/templates/hooks/pre-commit-local-config.sh: "
         "earlier shipped gates read staged paths with `git diff --cached --name-only`, "
         "which quotes a path with a non-ASCII character, a '\"' or a backslash, so such "
-        "a .env or key was committed unchecked (read them NUL-delimited, `-z`), and read "
+        "a .env or key was committed unchecked (read them NUL-delimited, `-z`); read "
         "each secret file under ~/.wip-deploy in its own subshell, which slowed every "
-        "commit on a host with many installs (read them in one pass)."
+        "commit on a host with many installs (read them in one pass); kept a NUL byte "
+        "inside a secret's value on gawk and mawk, so a binary secret never matched "
+        "(cut each line at its NUL); stopped at a secret file they could not open "
+        "(skip it with a note); passed a commit when none could be opened (refuse it); "
+        "and skipped check 3 for .githooks/pre-commit (check it too)."
     )
     return {}
 
@@ -512,7 +524,10 @@ def client_lib_surface(lib: str, tarball_path: str) -> Surface:
         if readme is not None:
             out[f"libs/wip-{lib}-README.md"] = readme
         else:
-            ctx.notes.append(f"Copied: {src.name} (README extraction failed)")
+            ctx.notes.append(
+                f"{written(ctx, 'Copied', 'Would copy')}: {src.name} without its README "
+                "(the tarball has no package/README.md)"
+            )
         return out
 
     return Surface(
