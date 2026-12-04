@@ -13,11 +13,11 @@ FORWARDED_ALLOW_IPS. That defaults to loopback and no manifest set it, so every
 service ignored the header. The deployer now hands it to every uvicorn-launched
 service (CASE-1570).
 
-The value is `*`, not the edge's address: on compose and dev wip-caddy's
-container address changes between starts, and on k8s the ingress controller's pods
-are unknown at render time — a range could miss the one peer that matters, and
-miss silently. See spec_context.FWARDED_ALLOW_IPS for what a forged header can
-reach here.
+The value is `*`, not the edge's address: a rendered install gives its containers
+no static address, so wip-caddy's is assigned at each start, and on k8s the ingress
+controller's pods are unknown at render time — a range could miss the one peer that
+matters, and miss silently. See spec_context.FWARDED_ALLOW_IPS for what a forged
+header can reach here.
 
 It travels as a variable because uvicorn reads it through uvicorn.Config as well
 as the command line: mcp-server's entry point and the dev reload launcher build

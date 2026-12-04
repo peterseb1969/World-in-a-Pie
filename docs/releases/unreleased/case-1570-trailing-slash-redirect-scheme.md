@@ -21,15 +21,16 @@ it only from a peer listed in `FORWARDED_ALLOW_IPS`, which defaults to loopback 
 was set nowhere, so each service ignored it. `wip-deploy` now hands
 `FORWARDED_ALLOW_IPS=*` to the eight services that serve HTTP with uvicorn:
 registry, def-store, template-store, document-store, reporting-sync, ingest-gateway,
-auth-gateway and mcp-server. The edge's own address cannot be rendered instead —
-container addresses change between starts on compose and dev, and the ingress
-controller's pods are unknown on k8s — and a list that misses the edge leaves the
-redirect wrong without saying so. What a peer can forge with it is the scheme of its
-own redirects and the client address uvicorn records: a proxied request is still
-rate-limited on `X-Forwarded-For` itself, so per-client buckets are unchanged, and
-asserting a user through proxy headers still needs a privileged API key. A request
-carrying no forwarded headers — a container or kubelet health probe, a call from
-another service — is unaffected.
+auth-gateway and mcp-server. The edge's own address cannot be rendered instead — a
+rendered install gives its containers no static address, so wip-caddy's is
+assigned at each start, and the ingress controller's pods are unknown on k8s — and
+a list that misses the edge leaves the redirect wrong without saying so. What a
+peer can forge with it is the scheme of its own redirects and the client address
+uvicorn records: a proxied request is still rate-limited on `X-Forwarded-For`
+itself, so per-client buckets are unchanged, and asserting a user through proxy
+headers still needs a privileged API key. A request carrying no forwarded
+headers — a container or kubelet health probe, a call from another service — is
+unaffected.
 
 **Action:** re-render an existing install (`wip-deploy redeploy --name <install>`)
 so its services take the variable up. Until then, call the paths without the

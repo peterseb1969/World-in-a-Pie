@@ -18,9 +18,10 @@ from wip_deploy.spec.component import Component
 # whose X-Forwarded-Proto and X-Forwarded-For uvicorn applies to the request. A
 # variable, because uvicorn reads it from the command line and through
 # uvicorn.Config alike, so it also covers mcp-server and the dev reload launcher.
-# The edge's own address is not renderable: on compose and dev wip-caddy's
-# container address changes between starts, and on k8s the ingress controller's
-# pods are unknown here. A list could miss the one peer that matters, and miss in
+# The edge's own address is not renderable: a rendered install gives its
+# containers no static address (naming.network_block), so wip-caddy's number is
+# the driver's at every start, and on k8s the ingress controller's pods are not
+# known here at all. A list could miss the one peer that matters, and miss in
 # silence — the service keeps the scheme of its own hop, and Starlette's
 # trailing-slash redirect answers http:// on an https-only port.
 # "*" admits only the install's own containers as peers: off k8s the install's
