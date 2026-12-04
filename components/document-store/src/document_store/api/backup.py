@@ -499,8 +499,8 @@ async def start_restore(
             "multi-namespace archive (there is no implicit default: an "
             "unmapped namespace restored to its old name would collide with "
             "the live original), and there several sources may share one "
-            "target. A target may equal its source name only when that "
-            "namespace is empty or absent."
+            "target. In fresh mode a target may equal its source name only "
+            "when that namespace is empty or absent."
         ),
     ),
     on_clash: str = Form(

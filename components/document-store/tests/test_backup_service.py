@@ -961,6 +961,21 @@ class TestFieldScopedJobWrites:
         assert stored.message == "in flight"
         assert stored.percent == 40.0
 
+    async def test_warning_leaves_a_pending_job_pending(self, fresh_job: BackupJob):
+        # The warning branch returns above the PENDING→RUNNING step, which
+        # belongs to the first non-warning event that lands. So a run whose
+        # record has taken nothing but a warning is still PENDING — the step
+        # waits for the 'start' event, or whichever non-warning event follows.
+        await backup_service._persist_event(
+            fresh_job.job_id,
+            ProgressEvent(phase="warning", message="heads up"),
+        )
+
+        stored = await BackupJob.find_one(BackupJob.job_id == fresh_job.job_id)
+        assert stored.status == BackupJobStatus.PENDING
+        assert stored.started_at is None
+        assert stored.warnings == ["heads up"]
+
     async def test_error_event_preserves_last_known_percent(
         self, fresh_job: BackupJob
     ):

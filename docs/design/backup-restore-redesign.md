@@ -64,7 +64,8 @@ POST /api/document-store/backup/namespaces/{namespace}/backup
   was out of scope at the time of writing. It has since **shipped**: see
   `run_remap` in `backup_engine.py` and `restore-modes-merge-and-new-namespace.md`.)*
 - A **single-namespace** archive may still be redirected to an explicit
-  `target_namespace` (the pre-existing behaviour); a multi-namespace archive rejects a
+  `target_namespace`, but only on a **merge** or a **fresh** restore: a plain
+  `restore` refuses a different target. A multi-namespace archive rejects a
   target override — that stays true. What a multi-namespace archive redirects with is
   `namespace_map`, on a **merge** (one destination per source, so `kb` + `library`
   merge into `kb2` + `library2` in one job and keep their ids) and on a **fresh**
@@ -418,8 +419,8 @@ respective collections with zero modification.
 **No draft/activate.** References are valid from the moment of insert
 because every target entity is also in the dump.
 
-**Uses:** same-install rollback, exact clone of a namespace to a new name
-(with `target_namespace`, see below).
+**Uses:** same-install rollback — each archived namespace restored back into
+its own name. A copy under a new name gets new IDs: see Mode 2 below.
 
 ### Mode 2: `target_namespace` — new IDs, different namespace name, same install
 
