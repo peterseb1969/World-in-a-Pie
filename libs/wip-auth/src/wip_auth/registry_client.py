@@ -258,6 +258,15 @@ def _lookup_rows(response: httpx.Response) -> list[dict[str, Any]]:
     return cast(list[dict[str, Any]], rows)
 
 
+def _rows_or_outage(response: httpx.Response, operation: str) -> list[dict[str, Any]]:
+    """The result rows of a 200 lookup answer; a body that is not that answer
+    raises RegistryUnavailableError: nothing was learned from it."""
+    try:
+        return _lookup_rows(response)
+    except (ValueError, AttributeError) as e:
+        raise registry_unavailable_from(operation, error=e) from e
+
+
 class RegistryClientBase:
     """Canonical Registry HTTP client.
 
@@ -545,7 +554,7 @@ class RegistryClientBase:
             raise registry_unavailable_from("candidate lookup", error=e) from e
         if response.status_code != 200:
             raise registry_unavailable_from("candidate lookup", response)
-        results = response.json().get("results", [])
+        results = _rows_or_outage(response, "candidate lookup")
         _raise_item_error(results, "candidate lookup", value)
         if not results or results[0].get("status") != "found":
             return [], 0
@@ -567,7 +576,7 @@ class RegistryClientBase:
         )
         if response.status_code != 200:
             raise registry_unavailable_from("by-id lookup", response)
-        results = response.json().get("results", [])
+        results = _rows_or_outage(response, "by-id lookup")
         _raise_item_error(results, "by-id lookup", value)
         if results and results[0].get("status") == "found":
             return cast("str | None", results[0].get("entry_id"))
@@ -657,10 +666,7 @@ class RegistryClientBase:
             raise registry_unavailable_from(operation, response)
         if response.status_code != 200:
             raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
-        try:
-            return _lookup_rows(response)
-        except (ValueError, AttributeError) as e:
-            raise registry_unavailable_from(operation, error=e) from e
+        return _rows_or_outage(response, operation)
 
     async def _lookup_namespaces(
         self, entry_ids: list[str],
@@ -688,9 +694,11 @@ class RegistryClientBase:
         entries the bulk lookup misses, or answers with an error item, are
         read one by one. An id absent from the result has no Registry entry
         at all. Raises when the Registry cannot answer, so a caller can refuse
-        instead of treating "could not ask" as "nowhere": a bulk lookup that
-        went unanswered raises RegistryUnavailableError, an id whose own read
-        came back with an error status raises RegistryError.
+        instead of treating "could not ask" as "nowhere": a request left
+        unanswered (a transport failure, a 5xx, a 429, a 200 whose body is not
+        the answer), bulk or per id, raises RegistryUnavailableError; a request
+        the Registry refused outright (any other non-200, but a per-id 404,
+        which means no entry) raises RegistryError.
         """
         if not entry_ids:
             return {}
@@ -698,22 +706,36 @@ class RegistryClientBase:
         missing = [eid for eid in entry_ids if eid not in placed]
         if not missing:
             return placed
-        async with self._make_client() as client:
-            for entry_id in missing:
-                response = await client.get(
-                    f"{self.base_url}/api/registry/entries/{quote(entry_id, safe='')}",
-                    headers=self._get_headers(),
-                )
-                if response.status_code == 404:
-                    continue
-                if response.status_code != 200:
-                    raise RegistryError(
-                        f"Registry entry read failed: HTTP {response.status_code}"
-                    )
-                namespace = response.json().get("namespace")
-                if namespace:
-                    placed[entry_id] = namespace
+        try:
+            async with self._make_client() as client:
+                for entry_id in missing:
+                    namespace = await self._read_entry_namespace(client, entry_id)
+                    if namespace:
+                        placed[entry_id] = namespace
+        except httpx.HTTPError as e:
+            raise registry_unavailable_from("entry read", error=e) from e
         return placed
+
+    async def _read_entry_namespace(self, client: httpx.AsyncClient, entry_id: str) -> str | None:
+        """One entry's namespace from GET /entries/{id}; None when the Registry
+        has no such entry (404). An unanswered read (a 5xx, a 429, a body that
+        is not an entry) raises RegistryUnavailableError; any other non-200 is
+        a refusal and raises RegistryError."""
+        response = await client.get(
+            f"{self.base_url}/api/registry/entries/{quote(entry_id, safe='')}",
+            headers=self._get_headers(),
+        )
+        if response.status_code == 404:
+            return None
+        if response.status_code >= 500 or response.status_code == 429:
+            raise registry_unavailable_from("entry read", response)
+        if response.status_code != 200:
+            raise RegistryError(f"Registry entry read failed: HTTP {response.status_code}")
+        try:
+            namespace = response.json().get("namespace")
+        except (ValueError, AttributeError) as e:
+            raise registry_unavailable_from("entry read", error=e) from e
+        return namespace if isinstance(namespace, str) and namespace else None
 
     async def hard_delete_entry(
         self,
