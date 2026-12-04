@@ -11,11 +11,11 @@ Reporting is verified at the end of each namespace's documents: it never
 stands between the steps, because a reporting problem is reported, not
 acted on.
 
-A step is recorded once it has written: a namespace with no definitions to
-write is not reported as having received them, and the documents step is
-recorded by the rows that land in it — so a later batch of that step failing,
-like a step after it, still reports them, while a step that lands no row is
-not reported at all.
+A step is recorded by the rows that land in it: a namespace with no
+definitions to write is not reported as having received them, and a later
+batch or update of the definitions or the documents step failing, like a step
+after it, still reports the rows that landed, while a step that lands no row
+is not reported at all.
 """
 
 from __future__ import annotations
@@ -69,9 +69,10 @@ def _engine(
             calls.append(call)
             if call == fail_at:
                 raise RestoreEngineError(f"{name} refused in {namespace}", details={"cause": name})
-            if name == "documents":
-                # The step got through its writes: that is what it represents.
-                eng._record_documents_landed(1)
+            # The step got through its writes: that is what it represents.
+            # The definitions step has rows only where its plan adds some.
+            if name == "documents" or (name == "definitions" and any(args[0].to_add.values())):
+                eng._record_rows_landed(1)
         return record
 
     eng._apply_definitions = step("definitions")
@@ -257,7 +258,7 @@ async def test_the_rows_a_failed_overwrite_batch_left_record_the_documents():
     the step is named on the way out."""
     eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
     written: list[str] = []
-    eng._documents_step = written
+    eng._landed_step = (written, "documents")
     rows = [{"document_id": "D1", "version": 3}, {"document_id": "D2", "version": 3}]
     collection = _CollectionHoldingOneAppendedHead([{"document_id": "D1", "version": 3}])
 
@@ -275,7 +276,7 @@ async def test_the_rows_a_bulk_error_left_in_a_batch_record_the_documents():
     the documents step's write, so the step is named as the error leaves."""
     eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
     written: list[str] = []
-    eng._documents_step = written
+    eng._landed_step = (written, "documents")
     rows = [{"document_id": "D1"}, {"document_id": "D2"}]
 
     with pytest.raises(RestoreEngineError) as refused:
@@ -291,7 +292,7 @@ async def test_a_document_replaced_in_place_records_the_documents():
     inserted: that row is one the documents step wrote, so it names the step."""
     eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
     written: list[str] = []
-    eng._documents_step = written
+    eng._landed_step = (written, "documents")
     archive_head = {
         "document_id": "D1", "template_id": "TPL-1", "version": 1, "status": "active",
     }
@@ -382,3 +383,105 @@ async def test_definition_entries_are_claimed_with_the_definitions():
     assert events[2:] == [
         ("insert", "registry_entries", ["DOC-1"]), ("claim", ["DOC-1"]), ("report", 2, 0),
     ]
+
+
+class _TermsCollectionFailingOnSecondUpdate:
+    """A terms collection whose first update changes its row and whose second
+    fails, as a lost connection between two updates does. ``modified`` is what
+    the first update reports it changed."""
+
+    def __init__(self, modified: int = 1) -> None:
+        self.modified = modified
+        self.updates = 0
+
+    async def update_one(self, spec: dict, update: dict) -> Any:
+        self.updates += 1
+        if self.updates > 1:
+            raise RuntimeError("connection reset by peer")
+        return MagicMock(modified_count=self.modified)
+
+
+class _IdentityRemapper:
+    term_map: dict[str, str] = {}
+
+    def remap_term(self, row: dict[str, Any]) -> dict[str, Any]:
+        return row
+
+
+def _definitions_stage(tgt: str, plan: DefinitionsPlan) -> _StagedMerge:
+    return _StagedMerge(
+        src=tgt, tgt=tgt, definitions=plan, remapper=_IdentityRemapper(),
+        built={"documents": EntityPlan("documents", to_insert=[])},
+        doc_groups={}, streamed=None, arriving={}, wanted={},
+    )
+
+
+async def _write_definitions(
+    plan: DefinitionsPlan, terms: Any, *, fail_at: tuple | None = None,
+) -> RestoreEngineError:
+    """Merge ``plan`` into "a" with the real definitions step, against ``terms``
+    as the terms collection, and return the error the merge raised."""
+    calls: list[tuple] = []
+    eng = _engine(calls, fail_at=fail_at)
+    del eng._apply_definitions  # the real step
+    terms_db, terms_coll = COLLECTION_MAP["terms"]
+    eng._mongo = {terms_db: {terms_coll: terms}}
+    with pytest.raises(RestoreEngineError) as refused:
+        await eng._write_staged_merges(
+            [_definitions_stage("a", plan), _stage("b", definitions=False)],
+            MagicMock(), MagicMock(), MagicMock(),
+            policy=POLICY, batch_size=1, skip_documents=False,
+        )
+    return refused.value
+
+
+@pytest.mark.asyncio
+async def test_a_later_definitions_batch_failing_names_the_terms_that_landed():
+    """Terms the merge adds go in batch by batch. The second batch fails after
+    the first landed, and those terms stay in the live namespace — so the
+    failure names the definitions step as written."""
+    plan = DefinitionsPlan()
+    plan.to_add["terms"] = [{"term_id": "T1", "value": "a"}, {"term_id": "T2", "value": "b"}]
+    terms = _CollectionThatLosesItsSecondBatch()
+    err = await _write_definitions(plan, terms)
+    assert len(terms.inserted) == 1
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": ["definitions"], "b": []}
+    assert "connection reset by peer" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_a_later_name_extension_failing_names_the_definitions():
+    plan = DefinitionsPlan()
+    plan.extend_names = [
+        {"term_id": "T1", "names": [{"value": "x"}], "name": "a"},
+        {"term_id": "T2", "names": [{"value": "y"}], "name": "b"},
+    ]
+    err = await _write_definitions(plan, _TermsCollectionFailingOnSecondUpdate())
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": ["definitions"], "b": []}
+
+
+@pytest.mark.asyncio
+async def test_a_later_retirement_failing_names_the_definitions():
+    plan = DefinitionsPlan()
+    plan.retire_terms = [
+        {"term_id": "T1", "status": "deprecated"},
+        {"term_id": "T2", "status": "deprecated"},
+    ]
+    err = await _write_definitions(plan, _TermsCollectionFailingOnSecondUpdate())
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": ["definitions"], "b": []}
+
+
+@pytest.mark.asyncio
+async def test_a_definitions_update_that_changed_nothing_is_not_recorded():
+    """A name extension that matched no row wrote nothing, so a failure after
+    it is the plain refusal, not a partial merge."""
+    plan = DefinitionsPlan()
+    plan.extend_names = [{"term_id": "T1", "names": [{"value": "x"}], "name": "a"}]
+    err = await _write_definitions(
+        plan, _TermsCollectionFailingOnSecondUpdate(modified=0), fail_at=("documents", "a"),
+    )
+    assert err.details == {"cause": "documents"}
+    assert "already written" not in str(err)

@@ -11,8 +11,8 @@ named the steps that had run through, not what they wrote:
 
 - **A namespace with no definitions to write was listed as having received
   them.** That step was named whether or not the archive brought any new
-  definitions, names or retirements. It is now named only when it has
-  something to write.
+  definitions, names or retirements. It is now named only once a row it
+  wrote has landed.
 - **The documents were named only after the whole step, including the steps
   that follow it.** So a failure in the synonym release, the reporting
   verification or the restore provenance reported a namespace's documents as
