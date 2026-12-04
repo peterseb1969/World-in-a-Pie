@@ -1,7 +1,7 @@
 ---
 section: operational
 cases: [1429]
-packages: [wip-auth]
+packages: [wip-auth, wip-deploy]
 ---
 
 ### A quiet install no longer floods the host's journal
@@ -13,9 +13,10 @@ fixed or made configurable:
 
 - **Health probes are not logged when they succeed.** `wip_auth.configure_logging`,
   which every backend service calls, and the MCP server's HTTP transport drop
-  successful `GET`/`HEAD` access lines for `/ready` and `/health` (bare or
-  under `/api/<service>/`). A failing probe, a deeper path such as
-  `/health/integrity`, and every other request are still logged.
+  successful `GET`/`HEAD` access lines for `/ready`, `/health` and `/livez`
+  (the k8s liveness probe), bare or under `/api/<service>/`. A failing probe,
+  a deeper path such as `/health/integrity`, and every other request are still
+  logged.
 - **Test containers log to a size-capped file, not the journal.**
   `scripts/wip-test.sh` starts its MongoDB, PostgreSQL and NATS with
   `--log-driver k8s-file` (`json-file` under docker) and `max-size=10m`.
