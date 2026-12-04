@@ -429,6 +429,8 @@ git push gitea develop && git push origin develop
 
 Verify with `git remote -v` if in doubt.
 
+**Before you start the suites, rebase.** When the implementation is done and before the first full test run, `git pull --rebase` and resolve any conflict now, while the change is fresh. A suite started on a stale base runs twice: commits that landed while you worked are not seen by the in-run watch (it counts only what arrives after the run starts), only by the overlap check before the push. After that, the in-run watch and the overlap check below handle what arrives.
+
 **Before every push, check what came in:** `./scripts/wip-test.sh --overlap-check <component>...` naming every component you tested. Exit 0 — nothing that arrived upstream touches them: rebase and push without a rerun. Exit 75 — rebase and rerun those suites first. Exit 76 — it could not fetch, so it knows nothing; find out why before pushing.
 
 Full rule at `feedback_push_to_gitea.md`.

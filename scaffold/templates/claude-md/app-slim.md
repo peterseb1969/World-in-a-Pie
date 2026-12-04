@@ -44,6 +44,10 @@ Each phase command records the phase itself (`.claude/scripts/set-phase.py`); ne
 - **A compaction is not a new session.** The re-anchor hook prints the core card and your phase;
   re-read them and continue in the same session. Do not run `/wip-wake` after a compaction.
 - **Never commit or push without Peter's explicit go-ahead.**
+- **Rebase before you test, and again before you push.** When the implementation is done and before
+  the full test run, `git pull --rebase` and resolve any conflict now. A test run on a stale base
+  proves nothing about what you will push. Before the push, pull again: if anything came in that
+  touches what you changed or tested, run those tests again; if nothing came in, push.
 <!--TIER3-->
 - **Cases:** `/wip-case file|list|read|respond|comment|close|implement` — all KB reads and writes go
   through the served client (`kbc case-fetch.py …`, `kbc kb-write.py …`), never a raw curl.
