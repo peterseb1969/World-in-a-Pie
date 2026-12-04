@@ -547,7 +547,23 @@ jobs:
       - name: Install deployer
         run: |
           . .venv/bin/activate
+          # Pydantic at the pin constraints-api.txt sets, as test-services and
+          # test-reporting-sync do: the deployer's range admits any later
+          # pydantic 2.x, and the gate below checks its code against whatever
+          # version lands, so a release that changes annotations would redden
+          # this job on a push touching no deployer file.
+          export PIP_CONSTRAINT="$GITHUB_WORKSPACE/constraints-api.txt"
           pip install -e deployer
+          # src/wip_deploy/dev_runtime/uvicorn_respawn.py subclasses uvicorn's
+          # reload supervisor. With uvicorn absent here, the root mypy config's
+          # ignore_missing_imports (pyproject.toml) types that base as Any and
+          # the file passes the gate unchecked; uvicorn is not a deployer
+          # dependency because the deployer never imports it (the dev render
+          # copies its text into the install), so the job installs it to give
+          # the gate something to check. Same spec six of the seven services
+          # that declare uvicorn use — [standard] brings watchfiles, which the
+          # launcher's test needs.
+          pip install "uvicorn[standard]>=0.27.0"
           pip install pytest pytest-asyncio
 
       # The gate: no mypy error in the deployer's source, checked in the
