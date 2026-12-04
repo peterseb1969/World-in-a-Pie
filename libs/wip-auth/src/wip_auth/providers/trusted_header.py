@@ -10,6 +10,7 @@ accepting it would let its holder claim any group, wip-admins included.
 """
 
 import logging
+import time
 
 from fastapi import HTTPException, Request
 
@@ -18,6 +19,17 @@ from ..models import APIKeyRecord, UserIdentity
 from .api_key import APIKeyProvider, KeyCheckOverloaded, KeysUnverifiable
 
 logger = logging.getLogger("wip_auth.trusted_header")
+
+# A proxied identity is logged at INFO the first time a process sees a user and
+# then at most once per this interval, as an API key's use is (api_key.py): the
+# gateway puts these headers on every request it forwards, so at INFO this line
+# would be one per request in every service log. Every use is still at DEBUG.
+_USAGE_LOG_INTERVAL_SECONDS = 3600.0
+
+
+def _monotonic() -> float:
+    """The clock the usage-log interval is measured on (patched in tests)."""
+    return time.monotonic()
 
 # Groups whose keys may assert a user identity on a request. Deliberately
 # its own name, though today it is exactly the privileged set: a key in it
@@ -60,6 +72,9 @@ class TrustedHeaderProvider:
         self._key_provider = key_provider
         self.header_name = header_name
         self.default_groups = default_groups or ["wip-users"]
+        # User id -> when its identity was last logged at INFO (monotonic
+        # seconds). Grows with the number of distinct users a process serves.
+        self._usage_logged: dict[str, float] = {}
 
     async def _proxy_key(self, api_key: str) -> APIKeyRecord | None:
         """The matching, unexpired key record if it may assert identities.
@@ -138,11 +153,23 @@ class TrustedHeaderProvider:
             return None
 
         identity = self._identity_from_headers(user, request.headers.get("x-wip-groups", ""))
+        self._log_identity(identity)
+        return identity
 
-        logger.info(
+    def _log_identity(self, identity: UserIdentity) -> None:
+        """Which users are served through the proxy, for deciding whether an
+        identity header is in use: logged at INFO the first time this process
+        sees a user, then at most once per _USAGE_LOG_INTERVAL_SECONDS. Every
+        use is logged at DEBUG."""
+        now = _monotonic()
+        last = self._usage_logged.get(identity.user_id)
+        level = logging.DEBUG
+        if last is None or now - last >= _USAGE_LOG_INTERVAL_SECONDS:
+            self._usage_logged[identity.user_id] = now
+            level = logging.INFO
+        logger.log(
+            level,
             "Trusted header auth: user=%s groups=%s",
-            user,
+            identity.user_id,
             ",".join(identity.groups),
         )
-
-        return identity
