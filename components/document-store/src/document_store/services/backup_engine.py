@@ -2451,6 +2451,39 @@ def _refuse_left_out_references(namespace: str, left_out: list[str]) -> NoReturn
     )
 
 
+def _refuse_unresolved_references(
+    namespace: str, total: int, problems: list[str], *, dropped_edges: bool
+) -> NoReturn:
+    """Refuse a merge over the references neither side holds.
+
+    ``dropped_edges`` adds the one kind of missing entity the merge itself can
+    be answerable for: an edge document ``drop_unresolved_edges`` left out
+    because its endpoint is not on this install. Such an edge is a document, so
+    this rides a refusal only when a document is missing. It sends the operator
+    to the job's warnings, which say how many edges were left out that way: a
+    refused merge stores no result, so that count is all the record holds of
+    them.
+    """
+    more = f" and {total - 5} more" if total > 5 else ""
+    message = (
+        f"Merge into '{namespace}' refused — incoming documents "
+        f"reference {total} entit(ies) that neither the target "
+        f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
+        "Merging them would import references that resolve to nothing. "
+        "Include the missing entities in the archive, or merge the "
+        "namespace that holds them first."
+    )
+    if dropped_edges:
+        message += (
+            " One of them may be an edge document that drop_unresolved_edges "
+            "left out because its endpoint is not on this install, though it is "
+            "in the archive (the job's warnings say how many edges it left out "
+            "for that reason): merge without the documents that reference it, "
+            "or bring its endpoint onto this install first."
+        )
+    raise RestoreEngineError(message)
+
+
 def _archive_entry_ids(reader: ArchiveReader, targets: list[tuple[str, str]]) -> Iterator[str]:
     """The entry id of every Registry entry the archive carries for these
     targets' source namespaces."""
@@ -6930,6 +6963,7 @@ class DirectRestoreEngine:
         the archive, and including it again would not help."""
         problems: list[str] = []
         total = 0
+        missing_documents = False
         for entity_type, ids in wanted.items():
             unresolved = ids - arriving.get(entity_type, set())
             if not unresolved:
@@ -6937,24 +6971,15 @@ class DirectRestoreEngine:
             unresolved -= await self._resolvable_ids(entity_type, unresolved)
             if entity_type == "documents" and left_out and unresolved & left_out:
                 _refuse_left_out_references(namespace, sorted(unresolved & left_out))
+            if entity_type == "documents" and unresolved:
+                missing_documents = True
             total += len(unresolved)
             for missing in sorted(unresolved)[:5]:
                 problems.append(f"{_MERGE_REFERENCE_NOUN[entity_type]} '{missing}'")
 
         if problems:
-            more = f" and {total - 5} more" if total > 5 else ""
-            raise RestoreEngineError(
-                f"Merge into '{namespace}' refused — incoming documents "
-                f"reference {total} entit(ies) that neither the target "
-                f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
-                "Merging them would import references that resolve to nothing. "
-                "Include the missing entities in the archive, or merge the "
-                "namespace that holds them first. One of them may be an edge "
-                "document that drop_unresolved_edges left out because its "
-                "endpoint is not on this install, though it is in the archive "
-                "(the run warns about each edge it leaves out for that "
-                "reason): merge without the documents that reference it, or "
-                "bring its endpoint onto this install first."
+            _refuse_unresolved_references(
+                namespace, total, problems, dropped_edges=missing_documents
             )
 
     def _enforce_merge_gates(
