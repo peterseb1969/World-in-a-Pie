@@ -59,8 +59,8 @@ done
 vals="$(mktemp)"; chmod 600 "$vals"
 trap 'rm -f "$vals"' EXIT
 key_files=()
-# Paths here that exist but this user cannot read, so their values could not be
-# collected: dropped from the list and counted, never passed over in silence.
+# Paths that exist here but this user cannot read: their values cannot be
+# collected, so each is counted rather than dropped from the list in silence.
 unread=0
 add_val_file() {
   local p="$1"
