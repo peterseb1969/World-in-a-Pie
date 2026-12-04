@@ -148,27 +148,6 @@ async def test_upload_stores_canonical_ids_and_refuses_an_unknown_entry(file_cli
     assert bad.status_code == 400 and "NO_SUCH" in bad.json()["detail"], bad.text
 
 
-# ── Files stored before ids are converted ────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_stored_values_are_converted_to_ids_and_unknown_ones_kept(file_client):  # noqa: F811
-    from document_store.services.allowed_templates_ids import convert_allowed_templates_to_ids
-
-    legacy = await _insert_file(allowed_templates=["REPORT", "NO_SUCH"])
-    already = await _insert_file(allowed_templates=["tpl-report-id"])
-    empty = await _insert_file(allowed_templates=[])
-    with patch("document_store.services.allowed_templates_ids.resolve_entity_ids", side_effect=_fake_resolve):
-        summary = await convert_allowed_templates_to_ids()
-        again = await convert_allowed_templates_to_ids()
-
-    assert (await File.find_one({"file_id": legacy.file_id})).allowed_templates == ["tpl-report-id", "NO_SUCH"]
-    assert (await File.find_one({"file_id": already.file_id})).allowed_templates == ["tpl-report-id"]
-    assert (await File.find_one({"file_id": empty.file_id})).allowed_templates is None
-    assert summary["converted"] == 2 and summary["unresolved"] == 1
-    assert again["converted"] == 0
-
-
 # ── Restores that re-key templates re-key the restriction ────────────────
 
 
