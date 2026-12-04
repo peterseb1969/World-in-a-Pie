@@ -31,10 +31,10 @@ class BackupJobKind(StrEnum):
 
     BACKUP = "backup"
     RESTORE = "restore"
-    # Verifies a namespace's referential and identity integrity. Shares this
-    # record because it shares the machinery — progress events, SSE, persisted
-    # status, the warnings list — and a restore links to the validation it
-    # triggered, so the two belong in one place.
+    # Verifies a namespace's referential, identity and mandatory-field
+    # integrity. Shares this record because it shares the machinery — progress
+    # events, SSE, persisted status, the warnings list — and a restore links to
+    # the validation it triggered, so the two belong in one place.
     VALIDATE = "validate"
     # Creates documents from CSV/XLSX rows. A file of tens of thousands of
     # rows runs for minutes at the one-Registry-call-per-row rate, so the
