@@ -1,6 +1,6 @@
 ---
 section: action-required
-cases: [1428, 1445]
+cases: [1428, 1445, 1492]
 ---
 
 ### Command healthchecks no longer fill the container host with zombie processes

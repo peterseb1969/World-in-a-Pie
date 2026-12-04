@@ -1,6 +1,6 @@
 ---
 section: fixes
-cases: [1456]
+cases: [1456, 1492]
 packages: [wip-deploy]
 ---
 
