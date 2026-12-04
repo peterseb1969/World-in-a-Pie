@@ -1,8 +1,8 @@
 # Unreleased changes — one file per entry
 
 Every change on `develop` that the next release note must carry adds **one new
-file** here. Nobody appends to a shared release file: each lane writes its note
-in a file of its own, which removes the append conflict. CI
+file** here. Nobody edits a shared release file, so parallel lanes write their
+notes to different files and adding a note does not conflict on rebase. CI
 (`scripts/release-notes.py check`) refuses a malformed fragment and refuses a
 recreated `docs/releases/unreleased.md`.
 
