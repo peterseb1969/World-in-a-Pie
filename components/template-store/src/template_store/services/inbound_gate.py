@@ -130,6 +130,13 @@ class InboundGate:
             placed = await get_registry_client().lookup_entry_namespaces(
                 pending, raise_on_error=True,
             )
+        except RegistryUnavailableError as e:
+            # Already the outage: it keeps its operation and gains what the
+            # gate was checking.
+            raise RegistryUnavailableError(
+                f"Cannot check the namespaces of the template's references: {e}",
+                e.operation,
+            ) from e
         except (RegistryError, httpx.HTTPError) as e:
             # Nothing was learned about where the targets live because nothing
             # answered: that is the Registry outage, named as one so the write

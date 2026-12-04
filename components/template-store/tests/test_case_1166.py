@@ -91,6 +91,30 @@ async def test_inbound_gate_refuses_a_target_it_cannot_place():
 
 
 @pytest.mark.asyncio
+async def test_a_lookup_outage_keeps_its_class_and_says_what_was_checked():
+    """wip-auth raises the outage itself when the Registry does not answer;
+    both template-store gates pass it on as the outage, naming what they were
+    checking, like document-store's gates."""
+    from wip_auth.registry_client import RegistryUnavailableError
+
+    client = MagicMock()
+    client.lookup_entry_namespaces = AsyncMock(
+        side_effect=RegistryUnavailableError("HTTP 503", "entry namespace lookup"),
+    )
+    with patch("template_store.services.inbound_gate.get_registry_client", return_value=client):
+        with pytest.raises(RegistryUnavailableError) as gate:
+            await InboundGate("wip").refuses_entry("id-x")
+    with patch("template_store.services.template_service.get_registry_client", return_value=client):
+        with pytest.raises(RegistryUnavailableError) as isolation:
+            await TemplateService._check_reference_isolation(
+                "wip", template_ids=["id-x"], terminology_ids=[],
+            )
+    for failed in (gate.value, isolation.value):
+        assert "Cannot check the namespaces of the template's references: HTTP 503" in str(failed)
+        assert failed.operation == "entry namespace lookup"
+
+
+@pytest.mark.asyncio
 async def test_outbound_isolation_refuses_a_reference_it_cannot_place(client: AsyncClient):
     client = MagicMock()
     client.lookup_entry_namespaces = AsyncMock(return_value={})
