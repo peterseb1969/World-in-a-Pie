@@ -176,10 +176,13 @@ fi
 exit "$failed"
 '
 
-# Both drop-ins are checked by asking podman what it now reads. A podman that
-# cannot parse them would fail every later podman command on the host, so then
-# they are removed again and the run fails; one that parses them but reads
-# other values (a file of higher precedence sets them) fails the run too.
+# Both drop-ins are checked by asking podman what it now reads, from stdout
+# alone: a warning beside a good answer reaches the operator as stderr rather
+# than reading as another setting. A failed read removes the drop-ins again and
+# fails the run, so an unparseable one is not left to break every later podman
+# command on the host; the read cannot tell that cause from an unreachable
+# service, so the message names only what failed. A read of other values (a file
+# of higher precedence sets them) fails the run but keeps them: podman read them.
 # Checked on podman 6.1.4.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 EVENTS_SNIPPET='
@@ -190,16 +193,16 @@ printf "[engine]\nevents_logger = \"file\"\nevents_logfile_max_size = \"10m\"\n"
     | sudo tee "$dir/wip-events.conf" >/dev/null
 printf "[containers]\nlog_driver = \"k8s-file\"\nlog_size_max = 10485760\n" \
     | sudo tee "$dir/wip-log-driver.conf" >/dev/null
-if ! now="$(podman info --format "{{.Host.EventLogger}} {{.Host.LogDriver}}" 2>&1)"; then
+if ! now="$(podman info --format "{{.Host.EventLogger}} {{.Host.LogDriver}}")"; then
     sudo rm -f "$dir/wip-events.conf" "$dir/wip-log-driver.conf"
-    echo "podman cannot read the new drop-ins, so they were removed again; this podman does not take these settings:" >&2
-    echo "$now" >&2
+    echo "podman info failed after the drop-ins were written, so they were removed again; podman reported the error above." >&2
     exit 1
 fi
 if [ "$now" != "file k8s-file" ]; then
     echo "podman reads events_logger and log_driver as \"$now\", not \"file k8s-file\": another containers.conf of higher precedence sets them." >&2
     exit 1
 fi
+echo "podman info reads: events_logger and log_driver = \"$now\""
 echo "podman events: to a file (events_logger = file, 10m)"
 echo "container logs: to a capped file by default (log_driver = k8s-file, 10 MB)"
 '

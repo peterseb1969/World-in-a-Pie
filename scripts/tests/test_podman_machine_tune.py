@@ -14,8 +14,8 @@ user manager only when told; `show` reads back the drop-in written) and
 - The podman.service drop-ins are checked by asking systemd what the unit now
   reads: another level, or no unit that took it, fails the run.
 - The containers.conf drop-ins are checked by asking podman what it now reads:
-  a podman that cannot read them gets them removed again, and other values
-  fail the run.
+  a read that fails gets them removed again, a read of other values fails the
+  run and keeps them, and a warning on stderr changes neither.
 - --journal-max takes digits and one unit letter only, and the cap is checked
   by asking journald's configuration what it now reads.
 """
@@ -57,6 +57,9 @@ esac
 """,
     "podman": r"""
 if [ "$1" = info ]; then
+    if [ "${STUB_INFO_WARN:-0}" = 1 ]; then
+        echo 'WARN[0000] running without a connection to the upstream socket' >&2
+    fi
     if [ "${STUB_INFO_FAIL:-0}" = 1 ]; then
         echo "Error: decoding containers.conf: unknown key" >&2
         exit 125
@@ -157,12 +160,23 @@ class TestTheDropInsAreChecked:
         assert proc.returncode == 0, proc.stderr
         assert 'events_logger = "file"' in (conf_d / "wip-events.conf").read_text()
         assert 'log_driver = "k8s-file"' in (conf_d / "wip-log-driver.conf").read_text()
+        assert 'podman info reads: events_logger and log_driver = "file k8s-file"' in proc.stdout
         assert "container logs: to a capped file by default" in proc.stdout
+
+    def test_a_warning_on_stderr_does_not_become_the_value(self, tmp_path):
+        proc, conf_d, _ = _run(tmp_path, STUB_INFO_WARN="1")
+        assert proc.returncode == 0, proc.stderr
+        assert "upstream socket" in proc.stderr
+        assert 'podman info reads: events_logger and log_driver = "file k8s-file"' in proc.stdout
+        assert (conf_d / "wip-events.conf").is_file()
+        assert (conf_d / "wip-log-driver.conf").is_file()
 
     def test_a_podman_that_cannot_read_them_gets_them_removed_and_fails(self, tmp_path):
         proc, conf_d, _ = _run(tmp_path, STUB_INFO_FAIL="1")
         assert proc.returncode == 1
         assert "removed again" in proc.stderr and "unknown key" in proc.stderr
+        # the read failed, which is all the run knows: it does not name a cause
+        assert "does not take these settings" not in proc.stderr
         assert not (conf_d / "wip-events.conf").exists()
         assert not (conf_d / "wip-log-driver.conf").exists()
 
@@ -170,6 +184,7 @@ class TestTheDropInsAreChecked:
         proc, conf_d, _ = _run(tmp_path, STUB_INFO_OUT="journald journald")
         assert proc.returncode == 1
         assert '"journald journald"' in proc.stderr
+        assert "podman info reads" not in proc.stdout
         # podman read them, so they stay: something else outranks them
         assert (conf_d / "wip-log-driver.conf").is_file()
 
