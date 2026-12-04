@@ -8,8 +8,11 @@ cases: [1438, 1459]
 The repo configured mypy (`pyproject.toml`, `[tool.mypy]`) but no gate ran it,
 so type errors collected on develop unnoticed: 42 across wip-auth and five
 services, one of them a real crash (a cross-field template rule whose `type`
-was a list raised `TypeError` on the write and failed the request, instead of
-being refused per document like any rule the validator cannot evaluate), and 45
+was a list raised `TypeError` in document-store's rule evaluation and failed
+the request; a write resolves a stored template, whose rule type template-store
+checks against its rule-type enum, so what reached the crash was a candidate
+definition sent to `POST /validation/validate-candidate` — instead of being
+refused per document like any rule the validator cannot evaluate), and 45
 in the deployer. They are cleared, and the source trees of wip-auth, registry,
 def-store, template-store, document-store, reporting-sync, ingest-gateway,
 mcp-server, auth-gateway and the deployer are now held at zero errors.
