@@ -1,9 +1,9 @@
 """`connector add` settles the secret backend before it reads the secret.
 
 On an install whose secret backend is not `file`, the verb read the secret —
-`--secret-file -` takes stdin — and refused the backend a line later: the
-operator was left at a prompt for a secret the verb would throw away, instead of
-the exit 2 naming the backend. `connector set-secret` has always checked the
+`--secret-file -` takes stdin, so on a terminal it waited for input with no
+message — and refused the backend a line later, throwing the secret away, instead
+of the exit 2 naming the backend. `connector set-secret` has always checked the
 backend first; the two now agree.
 """
 
