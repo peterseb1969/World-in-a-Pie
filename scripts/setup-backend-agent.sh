@@ -344,7 +344,7 @@ fi
 # missing is reported, not installed.
 _venv_install_allowed() {
     if [ "${WIP_SKIP_VENV_INSTALL:-}" = "1" ]; then
-        echo "   WIP_SKIP_VENV_INSTALL=1 — not installing $1 (missing in venv)"
+        echo "   WIP_SKIP_VENV_INSTALL=1 — not installing $1 (missing in venv, or not the pinned version)"
         return 1
     fi
     return 0
@@ -354,13 +354,21 @@ _venv_install_allowed() {
 # pre-existing .venv skips the create branch above. Without pytest,
 # scripts/wip-test.sh fails with "pytest: command not found" well after setup
 # reported success — so a failed install here is reported, not swallowed.
-# radon is pinned to CI's version (.gitea/workflows/test.yaml): its complexity
-# counts shift across releases, and the pre-commit hook enabled below runs the
-# same ratchet CI does, so a different radon would let the two disagree.
-if ! "$VENV_PYTHON" -c "import pytest, ruff, mypy, build, radon" 2>/dev/null \
+# radon and ruff are pinned to CI's versions (.gitea/workflows/test.yaml):
+# radon's complexity counts shift across releases, and the pre-commit hook
+# enabled below runs the same ratchet CI does; a new ruff release adds findings
+# to unchanged lines, which CI's lint then fails. The check compares the
+# installed versions, so a venv holding another ruff or radon is updated.
+RUFF_PIN="0.17.6"
+RADON_PIN="6.0.1"
+if ! "$VENV_PYTHON" -c "
+import pytest, mypy, build
+from importlib.metadata import version
+assert version('ruff') == '$RUFF_PIN' and version('radon') == '$RADON_PIN'
+" 2>/dev/null \
     && _venv_install_allowed "test tools"; then
-    echo "   Installing test tools (pytest, ruff, mypy, build, radon)..."
-    if "$VENV_PYTHON" -m pip install pytest ruff mypy build radon==6.0.1 -q 2>&1; then
+    echo "   Installing test tools (pytest, ruff $RUFF_PIN, mypy, build, radon $RADON_PIN)..."
+    if "$VENV_PYTHON" -m pip install pytest "ruff==$RUFF_PIN" mypy build "radon==$RADON_PIN" -q 2>&1; then
         echo "   Test tools installed"
     else
         echo ""
@@ -369,7 +377,7 @@ if ! "$VENV_PYTHON" -c "import pytest, ruff, mypy, build, radon" 2>/dev/null \
         echo "   needs radon; enabling it without radon would refuse every commit). If an"
         echo "   earlier run switched it on, every commit is refused until radon is"
         echo "   installed; step 4b says which of the two it found."
-        echo "   Fix manually: .venv/bin/pip install pytest ruff mypy build radon==6.0.1"
+        echo "   Fix manually: .venv/bin/pip install pytest ruff==$RUFF_PIN mypy build radon==$RADON_PIN"
         echo ""
     fi
 fi
