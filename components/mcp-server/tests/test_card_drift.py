@@ -37,6 +37,9 @@ post-compaction hook strips the comment before re-anchoring a slim session.
 Cards carry no case tokens or scaffold placeholders — apps receive them byte for
 byte, and their readers may have no KB.
 
+Why this model, against hashing a whole source or marked rule lines, and what each
+costs, is in ``docs/design/rule-card-section-hashing.md``.
+
 This lives in the mcp-server suite because it is the one suite that imports the
 served resource texts.
 """
@@ -82,7 +85,7 @@ RESOURCE_FUNCTIONS = {
 HEADER_RE = re.compile(r"\A<!-- card-sources:.*?\n(.*?)-->", re.DOTALL)
 SOURCE_LINE_RE = re.compile(r"\A(\S+)(?: § (.+))? sha256:(\S+) reviewed:(\S+)\Z")
 HEADING_RE = re.compile(r"\A(#{1,6})[ \t]+(.*\S)[ \t]*\Z")
-FENCE_RE = re.compile(r"\A(`{3,}|~{3,})")
+FENCE_RE = re.compile(r"\A[ \t]*(`{3,}|~{3,})")
 MAX_HEADINGS_SHOWN = 20
 
 
@@ -353,6 +356,9 @@ def test_a_section_carries_its_subsections():
 
 def test_a_comment_line_in_a_code_block_is_not_a_section():
     assert _named_spans(FENCED, "Section A") == [(8, 10)]
+    # A fence may sit inside a list item; its sample still ends the block.
+    indented = "## Real\n\n- example:\n\n  ```bash\n# Real\n  ```\n"
+    assert _named_spans(indented, "Real") == [(1, 7)]
 
 
 def test_a_heading_that_matches_twice_leaves_the_span_unclear():
