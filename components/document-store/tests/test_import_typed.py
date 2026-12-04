@@ -192,6 +192,30 @@ async def test_a_template_store_failure_is_an_answer_not_a_500(client, auth_head
 
 
 @pytest.mark.asyncio
+async def test_a_template_the_store_does_not_have_refuses_the_import(client, auth_headers):
+    """The Registry names the template and the store that holds it has no such
+    record. Without its fields every cell would be read as text and every row
+    would fail on that template, so the file is refused here, before any job."""
+    from unittest.mock import AsyncMock, patch
+
+    store = AsyncMock()
+    store.get_template.return_value = None
+    with patch("document_store.api.import_api.get_template_store_client", return_value=store):
+        resp = await client.post(
+            "/api/document-store/import", headers=auth_headers,
+            data={"template_id": "PERSON", "namespace": "wip",
+                  "column_mapping": json.dumps({h: h for h in HEADERS})},
+            files={"file": ("p.csv", _csv(HEADERS, [["111000001", "A", "B", "M", "2000-01-01"]]),
+                            "application/octet-stream")},
+        )
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert detail["error_code"] == "template_not_found", detail
+    # The id named is the canonical one the Registry resolved for 'PERSON'.
+    assert "not found in the template-store" in detail["message"], detail
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("age", [2**63, -(2**63) - 1])
 async def test_a_whole_number_mongodb_cannot_hold_is_refused_at_validation(client, auth_headers, age):
     """MongoDB holds a 64-bit integer at most. A larger one used to pass

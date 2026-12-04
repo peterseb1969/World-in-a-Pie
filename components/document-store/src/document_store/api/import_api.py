@@ -103,14 +103,13 @@ def _parse_failure(e: Exception) -> HTTPException:
     return _unusable(str(e) if isinstance(e, ValueError) else f"Failed to parse file: {e}")
 
 
-async def _field_types(template_id: str) -> dict[str, str]:
-    """Each field's type in the template's latest version, as validation will
-    use it: a cell is converted to its field's type before its row is validated.
+async def _template_for_import(template_id: str) -> dict[str, Any]:
+    """The template the import reads its field types from.
 
     A template-store that cannot answer is an outage (503,
     dependency_unavailable); a template it refuses to serve (e.g. a parent it
-    cannot resolve) makes the whole file unusable (422, its code), one answer
-    for one cause rather than the same error on every row."""
+    cannot resolve) or does not hold makes the whole file unusable (422, its
+    code), one answer for one cause rather than the same error on every row."""
     try:
         template = await get_template_store_client().get_template(template_id=template_id)
     except TemplateStoreError as e:
@@ -120,9 +119,26 @@ async def _field_types(template_id: str) -> dict[str, str]:
             f"Template {template_id!r} cannot be used: {e}",
             error_code=e.code or "template_error",
         ) from e
+    if template is None:
+        # The Registry named this template and the store that holds it has no
+        # such record: without its fields every cell would be read as text and
+        # every row would fail on the template, so the file is refused here.
+        raise _unusable(
+            f"Template {template_id!r} not found in the template-store",
+            error_code="template_not_found",
+        )
+    return template
+
+
+async def _field_types(template_id: str) -> dict[str, str]:
+    """Each field's type in the template's latest version, as validation will
+    use it: a cell is converted to its field's type before its row is validated.
+
+    A template with no fields gives no types, and its cells are read as text."""
+    template = await _template_for_import(template_id)
     return {
         str(f["name"]): str(f["type"])
-        for f in (template or {}).get("fields") or []
+        for f in template.get("fields") or []
         if isinstance(f, dict) and f.get("name") and f.get("type")
     }
 
