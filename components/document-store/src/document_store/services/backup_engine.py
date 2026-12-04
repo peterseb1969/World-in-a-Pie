@@ -2013,9 +2013,10 @@ def _parity_rows(parity: dict[str, Any]) -> int:
 
 def _parity_expected(parity: dict[str, Any]) -> int:
     """The document rows reporting expects for the namespace. The term tables
-    are not in it: their counts are in terms and closure rows, not documents,
-    and an all_versions template contributes nothing (both of its counts are
-    null)."""
+    are not in it: their counts are not in documents — rows for terminologies,
+    terms, relations and the reflexive closure, terms that have name rows for
+    ``term_names`` — and an all_versions template contributes nothing (both of
+    its counts are null)."""
     return sum(
         int(t.get("expected_documents") or 0) for t in parity.get("templates") or []
     )
@@ -2451,6 +2452,39 @@ def _refuse_left_out_references(namespace: str, left_out: list[str]) -> NoReturn
     )
 
 
+def _refuse_unresolved_references(
+    namespace: str, total: int, problems: list[str], *, dropped_edges: bool
+) -> NoReturn:
+    """Refuse a merge over the references neither side holds.
+
+    ``dropped_edges`` adds the one kind of missing entity the merge itself can
+    be answerable for: an edge document ``drop_unresolved_edges`` left out
+    because its endpoint is not on this install. Such an edge is a document, so
+    this rides a refusal only when a document is missing. It sends the operator
+    to the job's warnings, which say how many edges were left out that way: this
+    refusal carries no structured account, so that count is all the record holds
+    of them.
+    """
+    more = f" and {total - 5} more" if total > 5 else ""
+    message = (
+        f"Merge into '{namespace}' refused — incoming documents "
+        f"reference {total} entit(ies) that neither the target "
+        f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
+        "Merging them would import references that resolve to nothing. "
+        "Include the missing entities in the archive, or merge the "
+        "namespace that holds them first."
+    )
+    if dropped_edges:
+        message += (
+            " One of them may be an edge document that drop_unresolved_edges "
+            "left out because its endpoint is not on this install, though it is "
+            "in the archive (the job's warnings say how many edges it left out "
+            "for that reason): merge without the documents that reference it, "
+            "or bring its endpoint onto this install first."
+        )
+    raise RestoreEngineError(message)
+
+
 def _archive_entry_ids(reader: ArchiveReader, targets: list[tuple[str, str]]) -> Iterator[str]:
     """The entry id of every Registry entry the archive carries for these
     targets' source namespaces."""
@@ -2773,6 +2807,10 @@ class DirectRestoreEngine:
         # (claimed, owned by another), written in a pass ahead of the rest and
         # reported together with them (_restore_entity_type).
         self._held_claims: dict[str, tuple[int, int]] = {}
+        # The written-steps list of the namespace whose documents step is
+        # writing now, installed by _apply_staged_merge and cleared when it
+        # ends; None outside that step (_record_documents_landed).
+        self._documents_step: list[str] | None = None
         # Per-namespace reporting verdicts (verified / failed / unverified,
         # as reporting-sync computed them), put on the result at completion.
         self._reporting_verdicts: dict[str, dict[str, Any]] = {}
@@ -3054,10 +3092,13 @@ class DirectRestoreEngine:
 
         await self._release_retired_synonyms(tgt)
 
-        # Reporting is verified after the data is in, and never halts it: the
-        # verdict reporting-sync gives is recorded on the job with a warning
-        # naming the re-sync to run (operator ruling: a restore protects the
-        # documents; the tables are derived from them).
+        # Reporting is verified after the data is in, and never halts it: a
+        # verdict reporting-sync answers with is recorded on the job with a
+        # warning naming the re-sync to run, while a verdict recorded with
+        # nothing to record carries none — documents skipped, no
+        # reporting-sync to ask, an answer carrying no verdict (operator
+        # ruling: a restore protects the documents; the tables are derived
+        # from them).
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         await self._write_restore_provenance(
             archive_path, manifest, raw_manifest,
@@ -6064,9 +6105,9 @@ class DirectRestoreEngine:
         definitions first, then the documents and what is left. What each target
         has received is kept in ``self.result["written"]``, and a failure after
         the first write carries it: a step is recorded once it has written, so
-        a definitions step with nothing to write is not, and the documents are
-        recorded as soon as they land, before the steps that follow them. The
-        Registry has accounted for the entry ids already
+        a definitions step with nothing to write is not, and the documents step
+        is recorded by the rows that land in it, before the steps that follow
+        them. The Registry has accounted for the entry ids already
         (_commit_staged_merges)."""
         written: dict[str, list[str]] = {stage.tgt: [] for stage in staged}
         self.result["written"] = written
@@ -6101,17 +6142,22 @@ class DirectRestoreEngine:
         skip_documents: bool,
     ) -> None:
         """Write one planned namespace's documents, files and remaining
-        entries (its definitions are written already), then record what
-        arrived. ``written`` is the target's list in the result: "documents"
-        goes on it once they have landed, so a failure in the steps after
-        them still reports them as written."""
+        entries (its definitions are written already), then the steps that
+        follow them. ``written`` is the target's list in the result, installed
+        for the duration of the write: the rows that land in ``_apply_merge``
+        record "documents" there (_record_documents_landed), so a later batch of
+        the step failing, like a failure in the steps below, still reports them
+        as written — and a step that lands no row records nothing."""
         src, tgt, built = stage.src, stage.tgt, stage.built
-        await self._apply_merge(
-            tgt, built, stage.doc_groups or {},
-            on_clash=policy["on_clash"], older_versions=policy["older_versions"],
-            batch_size=batch_size, streamed=stage.streamed,
-        )
-        written.append("documents")
+        self._documents_step = written
+        try:
+            await self._apply_merge(
+                tgt, built, stage.doc_groups or {},
+                on_clash=policy["on_clash"], older_versions=policy["older_versions"],
+                batch_size=batch_size, streamed=stage.streamed,
+            )
+        finally:
+            self._documents_step = None
         await self._release_retired_synonyms(tgt)
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         # A merge adds to a namespace that already holds data, so its
@@ -6134,6 +6180,19 @@ class DirectRestoreEngine:
                 "entities": planned.get("entities"),
             },
         )
+
+    def _record_documents_landed(self, rows: int) -> None:
+        """Record the documents step on the target's written list, once ``rows``
+        of its rows have landed. ``_apply_staged_merge`` installs that list
+        around ``_apply_merge``, and the writes in it call this with what they
+        got in: ``_insert_batch`` for a batch it inserted (all of it, or the
+        rows of one that failed partway), ``_overwrite_documents`` for a row it
+        replaced, and ``_partial_overwrite_error`` for the rows a failed batch
+        did write. Outside the documents step there is no target to record, and
+        a step that wrote no row is not recorded at all."""
+        step = self._documents_step
+        if rows and step is not None and "documents" not in step:
+            step.append("documents")
 
     def _build_merge_plan_inputs(
         self,
@@ -6930,6 +6989,7 @@ class DirectRestoreEngine:
         the archive, and including it again would not help."""
         problems: list[str] = []
         total = 0
+        missing_documents = False
         for entity_type, ids in wanted.items():
             unresolved = ids - arriving.get(entity_type, set())
             if not unresolved:
@@ -6937,24 +6997,15 @@ class DirectRestoreEngine:
             unresolved -= await self._resolvable_ids(entity_type, unresolved)
             if entity_type == "documents" and left_out and unresolved & left_out:
                 _refuse_left_out_references(namespace, sorted(unresolved & left_out))
+            if entity_type == "documents" and unresolved:
+                missing_documents = True
             total += len(unresolved)
             for missing in sorted(unresolved)[:5]:
                 problems.append(f"{_MERGE_REFERENCE_NOUN[entity_type]} '{missing}'")
 
         if problems:
-            more = f" and {total - 5} more" if total > 5 else ""
-            raise RestoreEngineError(
-                f"Merge into '{namespace}' refused — incoming documents "
-                f"reference {total} entit(ies) that neither the target "
-                f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
-                "Merging them would import references that resolve to nothing. "
-                "Include the missing entities in the archive, or merge the "
-                "namespace that holds them first. One of them may be an edge "
-                "document that drop_unresolved_edges left out because its "
-                "endpoint is not on this install, though it is in the archive "
-                "(the run warns about each edge it leaves out for that "
-                "reason): merge without the documents that reference it, or "
-                "bring its endpoint onto this install first."
+            _refuse_unresolved_references(
+                namespace, total, problems, dropped_edges=missing_documents
             )
 
     def _enforce_merge_gates(
@@ -7253,6 +7304,7 @@ class DirectRestoreEngine:
             if _is_unversioned(versioned, clash):
                 if await self._replace_unversioned(collection, namespace, row, target_head, full_head):
                     tally.replaced += 1
+                    self._record_documents_landed(1)
                 else:
                     tally.changed_meanwhile += 1
                 continue
@@ -7390,6 +7442,8 @@ class DirectRestoreEngine:
                 f"version(s) in that batch were written could not be checked "
                 f"({check}): {outcome}. The merge stopped there."
             )
+        # These rows are in the collection: the documents step wrote them.
+        self._record_documents_landed(len(landed))
         try:
             await _retire_superseded(collection, namespace, landed, older_versions)
         except Exception as retire:
@@ -8371,10 +8425,13 @@ class DirectRestoreEngine:
         Nothing here halts the restore: the documents are what a restore
         protects, and the tables are derived from them, so a namespace whose
         reporting tables were missing for the whole restore ends up complete
-        once the batch sync lands. A ``failed`` or ``unverified`` verdict is
-        therefore a warning naming the re-sync to run, never a halt that leaves
-        the namespace half-written. The gate that can refuse a job is the
-        precondition before any write, not this phase.
+        once the batch sync lands. A ``failed`` or ``unverified`` verdict
+        reporting-sync answers with is therefore a warning naming the re-sync
+        to run, never a halt that leaves the namespace half-written — and so is
+        an outage, which warns once for the run. The verdicts this phase
+        records without an answer to record stay silent: documents skipped, no
+        reporting-sync to ask, an answer carrying no verdict. The gate that can
+        refuse a job is the precondition before any write, not this phase.
 
         The wait is for the sync to settle, not for a green answer: it lasts
         while reporting-sync says the namespace is still syncing, which it stops
@@ -8433,7 +8490,8 @@ class DirectRestoreEngine:
                     "phase_reporting_parity",
                     f"[{namespace}] reporting catching up: {doc_rows} of "
                     f"{_parity_expected(parity)} document rows, "
-                    f"{term_rows} term-table rows",
+                    f"{term_rows} on the term tables (rows, plus terms with "
+                    "name rows)",
                 )
             if now - last_change >= self._REPORTING_SYNC_STALL_S:
                 return _waited_out(
@@ -8759,6 +8817,7 @@ class DirectRestoreEngine:
                 row["search_values"] = registry_search_values(row)
         try:
             await collection.insert_many(batch, ordered=False)
+            self._record_documents_landed(len(batch))
         except BulkWriteError as exc:
             n_errors = len(exc.details.get("writeErrors", []))
             n_ok = len(batch) - n_errors
@@ -8766,6 +8825,7 @@ class DirectRestoreEngine:
                 "Bulk insert for %s: %d succeeded, %d failed",
                 entity_type, n_ok, n_errors,
             )
+            self._record_documents_landed(n_ok)
             # For v1.0 restore into empty namespace, any failure is unexpected
             raise RestoreEngineError(
                 f"Bulk insert failed for {entity_type}: "

@@ -202,10 +202,13 @@ class ArchiveScope(BaseModel):
     holds a non-empty list of namespaces, every one in scope, and is in no
     stack-wide group; an attachment only when named.
 
-    A key in a stack-wide group (wip-admins, wip-services) reaches every
-    namespace whatever its own list says: the Registry grants such a key
-    admin, or trusts it as a service, before its namespace list is consulted. So it is never inside a scope, and a scoped
-    restore neither writes, replaces nor removes one.
+    A key in a stack-wide group (wip-admins, wip-services) is never inside a
+    scope, because its access does not come from its namespace list: wip-admins
+    is admin on every namespace (one locked for deletion excepted), and a
+    wip-services key passes the Registry's resolution, search, synonym and
+    entry-allocation doors and the stores' group-gated doors with no grant
+    asked. So a scoped restore neither writes,
+    replaces nor removes one.
 
     A restore of a scoped archive changes nothing outside it: the archive's
     own records outside the scope are skipped (`outside_archive_scope`, so an
@@ -228,7 +231,8 @@ class ArchiveScope(BaseModel):
         "they reach outside it: every key with a grant or "
         "reservation in scope, every key whose namespaces overlap the scope without "
         "fitting in it, every key with no namespace list, and every key in a "
-        "stack-wide group (wip-admins, wip-services), which reaches every namespace. "
+        "stack-wide group (wip-admins, wip-services), whose access does not come "
+        "from its namespace list. "
         "A scoped mirror never removes them",
     )
 
@@ -241,8 +245,8 @@ class ArchiveScope(BaseModel):
 
 
 def stack_wide(groups: list[str]) -> bool:
-    """Whether a key in these groups reaches every namespace, whatever its
-    list: the privileged groups (wip-admins, wip-services)."""
+    """Whether a key in these groups is platform-wide rather than bounded by
+    its namespace list: the privileged groups (wip-admins, wip-services)."""
     return bool(set(groups) & PRIVILEGED_GROUPS)
 
 

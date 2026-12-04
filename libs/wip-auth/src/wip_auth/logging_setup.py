@@ -19,8 +19,9 @@ that configured logging itself) keeps its handlers and level.
 
 `configure_logging()` also quiets the health probes (`quiet_health_probes`):
 a container healthcheck asks `/ready` or `/health` every few seconds, and
-uvicorn's access log wrote a line for each, which buried real requests and
-filled the host's journal. A probe that fails is still logged.
+on k8s the liveness probe asks `/livez`. uvicorn's access log wrote a line
+for each, which buried real requests and filled the host's journal. A probe
+that fails is still logged.
 """
 
 from __future__ import annotations
@@ -49,9 +50,10 @@ def _level_from_env(default: int) -> int:
     return default
 
 
-# A health probe's path: /health or /ready, bare or under /api/<service>/,
-# with any query. Deeper paths (/health/integrity) are real checks and stay.
-_PROBE_PATH = re.compile(r"^(?:/api/[^/?]+)?/(?:health|ready)/?(?:\?.*)?$")
+# A health probe's path: /health, /ready or /livez (the k8s liveness probe),
+# bare or under /api/<service>/, with any query. Deeper paths
+# (/health/integrity) are real checks and stay.
+_PROBE_PATH = re.compile(r"^(?:/api/[^/?]+)?/(?:health|ready|livez)/?(?:\?.*)?$")
 _PROBE_METHODS = frozenset({"GET", "HEAD"})
 
 

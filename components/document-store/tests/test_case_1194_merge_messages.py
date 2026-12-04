@@ -1,10 +1,14 @@
 """Merge messages that said less, or other, than what happened.
 
-The general reference refusal also names an edge document the merge itself left
-out under drop_unresolved_edges: that one is in the archive, and "include the
-missing entities in the archive" alone would send the operator to the wrong fix.
+The general reference refusal names an edge document the merge itself left out
+under drop_unresolved_edges only when a missing document is among what it
+names: an edge left out is a document, so a terms or template refusal cannot be
+about one. That advice points at the job's warnings, which say how many edges
+were left out that way — this refusal carries no structured account, so the
+per-edge list the plan assembled is not on the job record.
 
-Provenance: CASE-1194 (3-R11, 3-R12), CASE-1441 (G38 row 7).
+Provenance: CASE-1194 (3-R11, 3-R12), CASE-1441 (G38 row 7), CASE-1481 (G80
+row 1).
 """
 
 from __future__ import annotations
@@ -27,7 +31,23 @@ async def test_the_reference_refusal_counts_every_missing_entity():
 
     assert "reference 7 entit(ies)" in str(refused.value)
     assert "and 2 more" in str(refused.value)
-    assert "drop_unresolved_edges" in str(refused.value)
+    assert "drop_unresolved_edges" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_document_is_advised_about_dropped_edges():
+    """An edge left out under drop_unresolved_edges is in the archive, so
+    "include the missing entities in the archive" alone is the wrong advice,
+    and the advice names the warnings, which carry a count."""
+    engine = DirectRestoreEngine(None, None, lambda _e: None)
+    engine._resolvable_ids = AsyncMock(return_value=set())
+
+    with pytest.raises(RestoreEngineError) as refused:
+        await engine._check_merge_wanted("ns", {"documents": {"D1"}}, {})
+
+    message = str(refused.value)
+    assert "drop_unresolved_edges left out" in message
+    assert "the job's warnings say how many edges" in message
 
 
 def test_the_definitions_plan_line_shows_retirements():

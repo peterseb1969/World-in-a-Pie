@@ -115,16 +115,22 @@ the next section — the preconditions differ.)
    working, and records the **verdict reporting-sync computed** — the tables,
    their shape, and the expected-vs-actual row counts of every sync-enabled
    template, plus the term tables and registered views. A `failed` or
-   `unverified` verdict completes the job **with a warning** naming the re-sync
-   to run; the restore's data is already in MongoDB.
+   `unverified` verdict **reporting-sync answers with** completes the job **with
+   a warning** naming the re-sync to run; the restore's data is already in
+   MongoDB. A verdict recorded without an answer to record is recorded on the
+   job and not warned about: the documents were skipped, there was no
+   reporting-sync to ask, or the answer carried no verdict.
 
    The wait is bounded: it lasts while rows keep landing and gives up after
    60 s without progress (or 30 min overall), so a stuck sync delays the
    verdict and never the restore.
 
-If reporting-sync is not deployed (the core preset), the phase records
-`unverified` and warns — a restore never fails because the optional reporting
-layer is absent.
+If reporting-sync is not deployed (the core preset), the verification phase
+records `unverified` without a warning of its own — but the run is not silent:
+the calls fail against a service that is not there, so the precondition before
+any write warns once that reporting-sync was unreachable, and a second warning
+names the targets whose stale-reporting-schema gate did not run. A restore
+never fails because the optional reporting layer is absent.
 
 **The verdict is on the job.** A completed restore or merge carries
 `result.reporting_verification` on its job snapshot, so a script can tell a

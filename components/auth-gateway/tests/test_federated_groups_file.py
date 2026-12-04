@@ -25,10 +25,13 @@ def _write(path: Path, group: str | None) -> None:
         "reserved_groups": ["wip-admins"],
         "mappings": [{"email": "ann@corp.example", "group": group}],
     })
-    path.write_text(text)
-    # A distinct mtime even within one clock tick.
-    st = path.stat()
-    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    # As the deployer writes it: a new file renamed over the old one, so the
+    # inode changes. Rewriting in place with an mtime bump is not enough: two
+    # writes stamped in one clock tick end on the same mtime, and these two
+    # mappings have the same length.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 @pytest.fixture

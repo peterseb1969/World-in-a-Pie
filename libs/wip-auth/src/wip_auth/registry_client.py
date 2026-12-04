@@ -248,6 +248,16 @@ def _failed_lookup_item(
     return entry_id, reason, item
 
 
+def _lookup_rows(response: httpx.Response) -> list[dict[str, Any]]:
+    """The result rows of a 200 bulk lookup answer. Raises ValueError (or
+    AttributeError) when the body is not an object whose "results" is a list
+    of objects."""
+    rows = response.json().get("results") or []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise ValueError(f"results is not a list of objects: {rows!r:.80}")
+    return cast(list[dict[str, Any]], rows)
+
+
 class RegistryClientBase:
     """Canonical Registry HTTP client.
 
@@ -594,21 +604,25 @@ class RegistryClientBase:
 
         A failed lookup answers {} unless ``raise_on_error``: a reference
         check must refuse when it cannot learn where a target lives, not
-        pass it as if it had none. With ``raise_on_error`` a lookup whose
-        answer holds an item with status ``error`` raises too: the Registry
-        answered the request but not that id, which is an outage for that
-        id, not a sign it is nowhere. An ``ambiguous`` or ``not_found``
-        item is a definite answer, and the id is simply absent.
+        pass it as if it had none. With ``raise_on_error`` both ways of
+        failing raise: a lookup whose answer holds an item with status
+        ``error`` — the Registry answered the request but not that id, which
+        is an outage for that id, not a sign it is nowhere — and a request
+        the Registry did not answer, which raises out of the lookup itself.
+        An ``ambiguous`` or ``not_found`` item is a definite answer, and the
+        id is simply absent.
 
-        The raise names which of the two it was: a row coded for the
-        Registry's own failure raises RegistryUnavailableError, a row that
-        refused this id for what was asked raises RegistryError.
+        The raise names which failure it was: a row coded for the Registry's
+        own failure, and a request left unanswered (a transport failure, a
+        5xx, a 429, a 200 whose body is not the lookup answer), raise
+        RegistryUnavailableError; a row that refused this id for what was
+        asked, and a request the Registry refused outright, raise RegistryError.
         """
         if not entry_ids:
             return {}
         try:
             namespaces, failed = await self._lookup_namespaces(entry_ids)
-        except RegistryError:
+        except (RegistryError, RegistryUnavailableError):
             if raise_on_error:
                 raise
             return {}
@@ -622,24 +636,43 @@ class RegistryClientBase:
             raise RegistryError(f"Registry refused to look up {asked!r}: {reason}")
         return namespaces
 
+    async def _post_namespace_lookup(self, entry_ids: list[str]) -> list[dict[str, Any]]:
+        """POST the bulk by-id lookup and return its result rows. A request the
+        Registry did not answer — a transport failure, a 5xx, a 429, or a 200
+        whose body cannot be read as the lookup answer — raises
+        RegistryUnavailableError: nothing was learned about where any of the ids
+        live. Any other non-200 is its definite refusal of the request and
+        raises RegistryError."""
+        operation = "entry namespace lookup"
+        try:
+            async with self._make_client() as client:
+                response = await client.post(
+                    f"{self.base_url}/api/registry/entries/lookup/by-id",
+                    headers=self._get_headers(),
+                    json=[{"entry_id": eid} for eid in entry_ids],
+                )
+        except httpx.HTTPError as e:
+            raise registry_unavailable_from(operation, error=e) from e
+        if response.status_code >= 500 or response.status_code == 429:
+            raise registry_unavailable_from(operation, response)
+        if response.status_code != 200:
+            raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
+        try:
+            return _lookup_rows(response)
+        except (ValueError, AttributeError) as e:
+            raise registry_unavailable_from(operation, error=e) from e
+
     async def _lookup_namespaces(
         self, entry_ids: list[str],
     ) -> tuple[dict[str, str], list[tuple[str, str, dict[str, Any]]]]:
         """One bulk lookup: (entry_id -> namespace for the active entries
         found, [(entry_id, reason, row)] for the ids the Registry answered
-        with an error item). Raises RegistryError when the request itself
-        fails."""
-        async with self._make_client() as client:
-            response = await client.post(
-                f"{self.base_url}/api/registry/entries/lookup/by-id",
-                headers=self._get_headers(),
-                json=[{"entry_id": eid} for eid in entry_ids],
-            )
-        if response.status_code != 200:
-            raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
+        with an error item). A request the Registry did not answer raises; see
+        _post_namespace_lookup for which answer is the outage and which the
+        refusal."""
         namespaces: dict[str, str] = {}
         failed: list[tuple[str, str, dict[str, Any]]] = []
-        for r in response.json().get("results", []):
+        for r in await self._post_namespace_lookup(entry_ids):
             if r.get("status") == "error":
                 failed.append(_failed_lookup_item(r, entry_ids))
             elif r.get("status") == "found" and r.get("entry_id") and r.get("namespace"):
@@ -654,9 +687,10 @@ class RegistryClientBase:
         a caller deciding who may see a target needs that namespace too. The
         entries the bulk lookup misses, or answers with an error item, are
         read one by one. An id absent from the result has no Registry entry
-        at all. Raises RegistryError when the Registry cannot answer (the
-        bulk request, or an id's own read), so a caller can refuse instead of
-        treating "could not ask" as "nowhere".
+        at all. Raises when the Registry cannot answer, so a caller can refuse
+        instead of treating "could not ask" as "nowhere": a bulk lookup that
+        went unanswered raises RegistryUnavailableError, an id whose own read
+        came back with an error status raises RegistryError.
         """
         if not entry_ids:
             return {}

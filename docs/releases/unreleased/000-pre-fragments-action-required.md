@@ -505,9 +505,10 @@ section: action-required
   `services_incomplete`, whatever else its scan did, and `services_truncated`
   names the scan-only case, where everything in the window was checked and the
   rest was not scanned. The overall `status` is `incomplete` only when every
-  service answered and no issue was found: a service that gave no verdict makes
-  it `partial`, or `error` when none answered, and a finding makes it `error`
-  or `warning`.
+  service answered and no issue was found: the ranks are fixed, a service that
+  gave no verdict deciding before any finding does — `partial`, or `error` when
+  none answered, even beside an orphaned reference — while a finding on its own
+  makes it `error` or `warning`.
 - **Metrics:** `/metrics/consumer` answers 503 when the consumer cannot be
   read (it answered 200 `null`). `ConsumerInfo.delivered_messages` is the
   consumer's delivered count (it was a stream position), `last_delivered` is
@@ -5106,7 +5107,8 @@ page each examined all 43,856. A 115k-document template took about four minutes.
   instead of a fixed 90 seconds: it gives up after 60 seconds without
   progress (or 30 minutes overall), and its warning names the batch-jobs and
   parity endpoints to watch. Meanwhile the job's progress message shows
-  "reporting catching up: X of Y document rows, Z term-table rows".
+  "reporting catching up: X of Y document rows, Z on the term tables (rows,
+  plus terms with name rows)".
 
 **Note:** document-store builds the new index at its first start after the
 upgrade; on a large collection that start takes correspondingly longer.

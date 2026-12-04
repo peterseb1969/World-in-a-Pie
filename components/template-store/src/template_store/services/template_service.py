@@ -1708,8 +1708,8 @@ class TemplateService:
         template event clears it would otherwise keep the strategy this repair
         just replaced.
 
-        Every spread path above publishes for an active template only: a draft
-        announces nothing, as create and the version path also hold, and
+        Every spread path above publishes unless the template is a draft: a
+        draft announces nothing, as create and the version path also hold, and
         activation is the event that brings it into service.
         """
         strategy = (template.reporting or ReportingConfig()).sync_strategy

@@ -22,10 +22,13 @@ install the two keys agree. An archive from another install, or a namespace
 since deleted here, may carry other ids for the same things: the engine maps
 definitions by content first (merge_definitions), and a merge redirected into
 another namespace refuses an archived id this Registry already holds
-(_check_ids_are_free, which runs on a redirected merge only). This plan compares the entities in
-their stored form, with their references already rewritten through those
-mappings and their own ids and id-derived fields left out (_COPY_FIELDS), so
-the same content under another id is identical, not a clash. Documents are
+(_check_ids_are_free, which runs on a redirected merge only). A comparison here
+is on the row as stored — its references already rewritten through those
+mappings — less the bookkeeping: the type's own copy fields, its id and what
+derives from it (_COPY_FIELDS); the audit fields (_NON_SCHEMA_FIELDS); and, on
+a registry entry, the fields each synonym carries from the write that added it
+(_SYNONYM_BOOKKEEPING), which leaves a synonym list compared by content. The
+same content under another id is therefore identical, not a clash. Documents are
 read projected and never field-diffed here, so their summary counts the
 documents the target already holds as `not_compared`, not as unchanged or
 clash: their identical-content check runs where they are written
@@ -62,7 +65,9 @@ class EntitySpec:
     key. Either may be empty: term relations have no ID of their own (the
     relation *is* its endpoints), and an entity whose logical key is absent
     from the row — a registry entry with an empty composite-key hash, an
-    identity-less document — is matched by ID alone.
+    identity-less document — is matched by ID alone. One exception: a
+    merged-away entry with an empty hash and a recorded primary key is matched
+    on that key's hash (_merged_away_keys).
     """
 
     id_fields: tuple[str, ...]
@@ -258,12 +263,13 @@ def diff_entities(
 
     Audit and bookkeeping fields are excluded: two faithful copies of one
     terminology differ in ``updated_at`` and that is not a schema difference.
-    Comparison is on stored form. References to other entities need no
-    rewriting here: the merge rewrites the archive's rows through its id
-    mappings before they are planned. ``ignore`` names the type's own id and
-    the fields derived from it (_COPY_FIELDS), so two copies with the same
-    content under different ids (a file matched by checksum under a
-    re-minted file_id) compare as identical.
+    What is left is compared as stored, except a registry entry's synonyms,
+    which the caller reduces to their content first (:func:`comparable`).
+    References to other entities need no rewriting here: the merge rewrites the
+    archive's rows through its id mappings before they are planned. ``ignore``
+    names the type's own id and the fields derived from it (_COPY_FIELDS), so
+    two copies with the same content under different ids (a file matched by
+    checksum under a re-minted file_id) compare as identical.
     """
     skip = _NON_SCHEMA_FIELDS | set(ignore)
     diff: dict[str, dict[str, Any]] = {}
@@ -286,7 +292,9 @@ def key_of(
     an identity-less document, a legacy registry entry registered with an
     empty composite key. Those are matched on their other key rather than
     being force-matched on a partial one, which would collide everything that
-    shares the same blank.
+    shares the same blank. The caller supplies one exception: a merged-away
+    registry entry gets its logical key from the hash of the key it records
+    (_merged_away_keys).
     """
     if not fields:
         return None

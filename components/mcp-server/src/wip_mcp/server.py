@@ -416,15 +416,23 @@ inbound_references.
 
 **A hidden entity reads as unknown, by what the door shows.** Wherever an
 identifier names an entity the caller may not see, the answer is exactly what
-an identifier naming nothing gets. Which entities count depends on the door:
-- a door that fetches an entity by its id (a template, term, terminology or
-  document read) shows its contents, so it needs read on the entity's
-  namespace;
-- a door where the identifier only selects or references (a filter such as
-  template_id, extends or term_id, a traversal start, validation, import,
-  migrate, a file's allowed_templates) follows the inbound gate: the entity is
-  visible when the caller can read its namespace or that namespace accepts
-  references from every writer ("wip", or inbound_references open).
+an identifier naming nothing gets. Which entities count depends on the door, and
+the two groups split by what the identifier is for — not by the word in its
+route name:
+- **Read on the entity's namespace**, where the identifier names the entity the
+  door works on: any read of that entity (template, term, terminology, document
+  or file), plus template-store /templates/{id}/validate, /dependencies,
+  /children and /descendants; document-store /documents/{id}/relationships,
+  /traverse and the two /table doors for a template; def-store
+  /terminologies/{id}/terms, /import-export/export/{id}, and the two POST
+  /validate doors (where the entity is the terminology).
+- **The inbound gate**, where the identifier only selects or references other
+  data: a filter such as template_id, extends or term_id; the def-store
+  /ontology term traversals and term-relation listings; document-store's three
+  /validation doors; import; migrate; a file's allowed_templates. The entity is
+  visible when the caller can read its namespace, or that namespace accepts
+  references from every writer ("wip", or inbound_references open and not locked
+  for deletion).
 So a key that cannot read "wip" still filters its own documents by
 "wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
 

@@ -57,9 +57,3 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-
-[[tool.mypy.overrides]]
-# Typer's Option() is typed as returning Any in its stubs; factory helpers
-# in cli.py can't improve on that without boilerplate casts.
-module = "wip_deploy.cli"
-warn_return_any = false

@@ -419,8 +419,10 @@ async def check_term_reference(
             exists = term is not None
             _term_check_cache[term_id] = exists
         except DefStoreError as e:
-            # def-store could not answer: the check did not run, which makes
-            # the result incomplete — never healthy.
+            # Nothing settled this term: the check did not run, which makes the
+            # result incomplete — never healthy. Only a def-store that gave no
+            # answer at all stops the scan asking it for the rest of the run;
+            # a 4xx is its answer about this one term.
             _not_run("term_reference", "def-store")
             if e.unavailable:
                 _stop_asking("def-store")

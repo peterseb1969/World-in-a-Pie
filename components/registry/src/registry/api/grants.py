@@ -325,10 +325,12 @@ async def resolve_accessible_namespaces(identity: UserIdentity) -> list[str]:
 class NamespaceAccess:
     """A direct caller's permission per namespace, memoised for one request.
 
-    These are the Registry's resolution and search doors: `allows` gates the
-    one namespace a route names — an entry by id, a synonym, a lookup target —
-    and `readable_namespaces` the search doors that answer across namespaces.
-    Privileged callers (wip-admins, wip-services) are unrestricted at both:
+    These are the Registry's resolution, search and synonym doors: `allows`
+    gates the one namespace a route names — an entry by id, a lookup target,
+    or a synonym (add, remove and merge ask write on it through this same
+    flag) — and `readable_namespaces` the search doors that answer across
+    namespaces. Privileged callers (wip-admins, wip-services) are unrestricted
+    at both:
     they are the platform services calling with the install's key, and they
     act on every namespace on behalf of their own callers — except a namespace
     locked for deletion, which is closed to them as to everyone. Everyone else

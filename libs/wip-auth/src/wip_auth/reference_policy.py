@@ -77,9 +77,9 @@ async def caller_can_read(target_ns: str, identity: UserIdentity | None = None) 
     namespace the deletion is removing. A service key (wip-services) has no
     such standing at this gate: it reads what its grants give it, like any
     other key, so a service that must reference into a closed namespace needs
-    a read grant there. The Registry's own resolution doors widen a
-    privileged key across namespaces; a store writing a reference does not
-    borrow that.
+    a read grant there. The Registry's own resolution, search and synonym
+    doors widen a privileged key across namespaces; a store writing a
+    reference does not borrow that.
     """
     identity = identity if identity is not None else get_current_identity()
     if identity is None:
