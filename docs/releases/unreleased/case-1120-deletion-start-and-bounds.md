@@ -6,12 +6,12 @@ packages: [wip-client]
 
 ### A namespace deletion that cannot start leaves the namespace as it was; the journal is bounded; resume-delete needs force where a deletion does
 
-- **A deletion that cannot store its journal is undone, not stuck.** The
-  namespace is locked, then its stored-object keys are written in batches
-  and the journal is stored. A database error there used to answer 500 and
-  leave the namespace locked with no journal. Nothing has been deleted at
-  that point, so now the batches written are dropped, the namespace gets
-  its status back, and the answer is **503**. A `resume-delete` that cannot
+- **A deletion that cannot store its journal is undone, not stuck.** A
+  database error storing the journal or its key batches used to answer 500
+  and leave the namespace locked with no journal. The journal is now stored
+  before the namespace is locked, so such a deletion locks nothing and
+  deletes nothing: the batches written are dropped and the answer is
+  **503**. A `resume-delete` that cannot
   build the journal of a namespace locked with none drops its batches, stays
   locked, and answers 503; it can be tried again.
 - **The journal stays one bounded document.** Stored-object keys are kept
@@ -32,10 +32,13 @@ packages: [wip-client]
 - **A file-storage step that names no keys is degraded**, not a clean step
   that deleted nothing (a journal written by a newer Registry, read after a
   rollback).
-- **Counts add up across runs.** A degraded step run again adds what it
-  deletes to what it deleted before, and the summary counts every step that
-  ran, including one later left undone. It now says what the whole
-  deletion removed.
+- **Counts add up across runs.** A degraded database step run again adds
+  what it deletes to what it deleted before. A file-storage step re-sends
+  every key, so it counts per batch of its keys the most objects any run
+  found gone, and its count is their sum; `deletion-status` shows them as
+  the step's `deleted_per_batch`. The summary counts every step that ran,
+  including one later left undone. It now says what the whole deletion
+  removed.
 - **`resume-delete` records the caller as the requester**, not
   "resume-delete". Its answers, and `DELETE`'s 503, are declared in the
   OpenAPI spec, and `NamespaceDeletionJournal` carries the reference counts.

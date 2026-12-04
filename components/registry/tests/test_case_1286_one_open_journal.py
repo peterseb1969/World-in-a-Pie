@@ -151,13 +151,13 @@ async def test_a_resume_that_loses_the_build_race_stores_and_runs_nothing(
 
 
 @pytest.mark.asyncio
-async def test_a_deletion_meeting_an_unfinished_earlier_one_gives_the_namespace_back(
+async def test_a_deletion_meeting_an_unfinished_earlier_one_changes_nothing(
     client, auth_headers,
 ):
     """An earlier deletion of the name stopped on a failed step (a namespace
     created again before the re-create gate existed): a new deletion's
-    journal is refused, so it deletes nothing, unlocks the namespace and
-    names resume-delete."""
+    journal is refused before anything is locked, so it deletes nothing,
+    leaves the namespace as it was and names resume-delete."""
     prefix = _prefix()
     await _namespace(client, auth_headers, prefix)
     await DeletionJournal(
@@ -381,11 +381,12 @@ async def test_a_deletion_that_loses_to_a_live_run_on_this_namespace_changes_not
 
 
 @pytest.mark.asyncio
-async def test_a_deletion_that_loses_to_an_earlier_namespace_of_the_name_gives_it_back(
+async def test_a_deletion_that_loses_to_an_earlier_namespace_of_the_name_changes_nothing(
     client, auth_headers, monkeypatch,
 ):
     """The open journal names another namespace that held the name before: the
-    namespace in hand was never touched by it, so the loser unlocks it again."""
+    losing deletion is refused before it locks anything, so the namespace in
+    hand is left as it was."""
     prefix = _prefix()
     await _namespace(client, auth_headers, prefix)
     await DeletionJournal(

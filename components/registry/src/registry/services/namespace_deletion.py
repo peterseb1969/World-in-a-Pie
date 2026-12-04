@@ -442,6 +442,14 @@ async def _store_key_batch(namespace: str, keys: list[str]) -> str:
     return str(result.inserted_id)
 
 
+def _record_batch(step: DeletionStep, n: int, found_gone: int) -> None:
+    """Record that batch ``n`` of a file-storage step found ``found_gone``
+    objects gone, keeping the most any run found."""
+    counts = step.deleted_per_batch
+    counts.extend([0] * (n + 1 - len(counts)))
+    counts[n] = max(counts[n], found_gone)
+
+
 def is_file_storage_step(step: DeletionStep) -> bool:
     """Whether the step deletes stored objects through document-store."""
     return step.store in _FILE_STORAGE_STORES
@@ -731,6 +739,7 @@ async def _write_step(journal: DeletionJournal, i: int, status: str | None = Non
         f"steps.{i}.status": step.status,
         f"steps.{i}.error": step.error,
         f"steps.{i}.deleted_count": step.deleted_count,
+        f"steps.{i}.deleted_per_batch": step.deleted_per_batch,
         f"steps.{i}.completed_at": step.completed_at,
     }
     if status is not None:
@@ -2001,8 +2010,15 @@ class NamespaceDeletionService:
         # failure on step.error instead of raising — surface it as a
         # degraded outcome rather than a clean completion.
         step.status = "completed_with_errors" if step.error else "completed"
-        # Added to what earlier runs of a degraded step deleted.
-        step.deleted_count += deleted
+        # A database step deletes by filter, so a re-run counts only what is
+        # new: add it. A file-storage step's executor answers the step's whole
+        # count (the sum of its batches' counts), which already holds what
+        # earlier runs deleted; a journal stored before batches were counted
+        # carries only its total, so keep the larger.
+        if is_file_storage_step(step):
+            step.deleted_count = max(step.deleted_count, deleted)
+        else:
+            step.deleted_count += deleted
         step.completed_at = datetime.now(UTC)
         logger.info(
             "Step %d/%d completed: %s (%d deleted)",
@@ -2094,6 +2110,9 @@ class NamespaceDeletionService:
         deletes only keys the running deletion's journal recorded for that
         step, so a key list from elsewhere — or from an earlier deletion of a
         namespace since re-created under the same name — removes nothing.
+
+        Returns the objects of the step found gone, over this run and earlier
+        ones (the sum of ``step.deleted_per_batch``); 0 when nothing was sent.
         """
         if _names_no_keys(step):
             return 0
@@ -2122,12 +2141,11 @@ class NamespaceDeletionService:
             )
             return 0
 
-        deleted = 0
         problems: list[str] = []
         url = f"{self._document_store_url}/api/document-store/files/storage/delete"
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
-                for i in range(0, len(keys), _STORAGE_DELETE_BATCH):
+                for n, i in enumerate(range(0, len(keys), _STORAGE_DELETE_BATCH)):
                     batch = keys[i:i + _STORAGE_DELETE_BATCH]
                     resp = await client.post(
                         url,
@@ -2152,7 +2170,7 @@ class NamespaceDeletionService:
                         continue
                     try:
                         data = resp.json()
-                        deleted += int(data.get("deleted") or 0)
+                        _record_batch(step, n, int(data.get("deleted") or 0))
                         refused, failed = data.get("refused") or [], data.get("failed") or []
                         if refused:
                             problems.append(
@@ -2176,11 +2194,11 @@ class NamespaceDeletionService:
 
         if problems:
             step.error = (
-                f"{deleted} of {len(keys)} stored objects deleted; "
+                f"{sum(step.deleted_per_batch)} of {len(keys)} stored objects deleted; "
                 + "; ".join(problems)
                 + "; objects may remain in storage"
             )
-        return deleted
+        return sum(step.deleted_per_batch)
 
     async def _exec_postgresql_step(self, step: DeletionStep, namespace: str) -> int:
         """Close the namespace in reporting-sync, or drop its reporting data

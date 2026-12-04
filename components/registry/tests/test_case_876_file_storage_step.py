@@ -178,3 +178,54 @@ async def test_a_rerun_does_not_keep_the_previous_error(service, monkeypatch):
 
     assert await service._execute_step(step, "probe-ns", "journal-1") == 1
     assert step.error is None
+
+
+def _batches_answer(*answers):
+    """Answer the n-th POST with answers[n]: an int is that many keys found
+    gone, None a 400 refusing the batch."""
+    calls = iter(answers)
+
+    def respond(payload: dict) -> _Response:
+        got = next(calls)
+        if got is None:
+            return _Response(400, text="refused")
+        return _Response(200, {"deleted": got, "refused": [], "failed": []})
+    return respond
+
+
+async def test_a_step_counts_each_batch_once_across_runs(service, monkeypatch):
+    # 1500 keys go in two batches (1000, 500). The first two runs delete the
+    # first batch and are refused the second; the third is refused the first
+    # and deletes the second. 1500 objects are gone, each counted once.
+    step = _step([f"k{i}" for i in range(1500)])
+    counts = []
+    for answers in ((1000, None), (1000, None), (None, 500)):
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _Recorder(_batches_answer(*answers)))
+        counts.append(await service._execute_step(step, "probe-ns", "journal-1"))
+
+    assert counts == [1000, 1000, 1500]
+    assert step.deleted_per_batch == [1000, 500]
+
+
+async def test_a_resumed_step_keeps_the_batch_counts_of_earlier_runs(
+    client, service, monkeypatch,
+):
+    # `client` initialises Beanie: the journal is stored and resumed.
+    from registry.models.deletion_journal import DeletionJournal
+
+    prefix = "batch-counts"
+    journal = DeletionJournal(namespace=prefix, status="completed_with_warnings", steps=[
+        DeletionStep(order=1, store="file_storage", storage_keys=[f"k{i}" for i in range(1500)],
+                     status="completed_with_errors", deleted_count=1000,
+                     deleted_per_batch=[1000, 0], error="400 refused"),
+    ])
+    await journal.insert()
+    monkeypatch.setattr(service, "start_recovery", lambda: None)
+    monkeypatch.setattr(mod.httpx, "AsyncClient", _Recorder(_batches_answer(None, 500)))
+
+    resumed = await service.resume_deletion(prefix)
+
+    assert resumed.steps[0].deleted_count == 1500
+    stored = await DeletionJournal.find_one({"namespace": prefix})
+    assert stored.steps[0].deleted_per_batch == [1000, 500]
+    assert stored.steps[0].deleted_count == 1500

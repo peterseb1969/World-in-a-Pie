@@ -38,6 +38,7 @@ async def test_the_put_the_delete_refusal_names_enables_the_delete(
 
     resp = await client.delete("/api/registry/namespaces/adv-put", headers=auth_headers)
     assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "completed", resp.text
 
 
 @pytest.mark.asyncio
@@ -54,6 +55,7 @@ async def test_the_patch_the_delete_refusal_names_enables_the_delete(
 
     resp = await client.delete("/api/registry/namespaces/adv-patch", headers=auth_headers)
     assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "completed", resp.text
 
 
 @pytest.mark.asyncio

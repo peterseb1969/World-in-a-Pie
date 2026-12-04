@@ -149,8 +149,8 @@ async def deletion_status(
     the namespace is locked, which closes it to everyone. Afterwards a grant
     can exist again — a completed journal does not hold the prefix, so the
     name can be created and administered — and that admin is not admitted
-    either: the journal describes the earlier namespace that held the name,
-    not the one standing under it now.
+    either: the journal describes a namespace that held the name before, which
+    a later namespace of that name need not be.
     """
     not_found = HTTPException(404, f"No deletion journal found for namespace '{prefix}'")
     if not identity.has_any_group(get_auth_config().admin_groups):

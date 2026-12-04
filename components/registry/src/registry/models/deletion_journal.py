@@ -58,6 +58,12 @@ class DeletionStep(BaseModel):
         "pending", "completed", "completed_with_errors", "failed"
     ] = "pending"
     deleted_count: int = 0
+    # A file-storage step's count per batch of its keys, in key order: the
+    # most objects any run found gone in that batch. Each batch's answer
+    # counts every key in it that is gone, earlier runs' deletions included,
+    # so the step's count is the sum of these, and a re-run whose batch is
+    # refused does not lower what an earlier run of that batch recorded.
+    deleted_per_batch: list[int] = []
     error: str | None = None
     completed_at: datetime | None = None
 

@@ -2,10 +2,10 @@
 
 - A deletion that cannot store its journal (a database error writing the key
   batches or the journal) answered 500 and left the namespace locked with no
-  journal. Nothing has been deleted then: the namespace is unlocked again,
-  the batches written are dropped, and the answer is 503. A resume that
-  cannot build the journal of a namespace locked with none drops its batches,
-  stays locked and answers 503.
+  journal. The journal is now stored before the lock, so such a deletion
+  locks nothing and deletes nothing: the batches written are dropped and the
+  answer is 503. A resume that cannot build the journal of a namespace locked
+  with none drops its batches, stays locked and answers 503.
 - The journal kept every broken inbound reference, unbounded, in its one
   document: it keeps the first 1,000, counts every one per kind and source
   namespace, and says it was cut.
@@ -15,8 +15,10 @@
 - A file-storage step naming no keys at all deleted nothing and read as a
   clean step: it is degraded.
 - A degraded step run again counted only its last run, and the summary left
-  out steps left undone: a step's count is what all its runs deleted, and
-  the summary counts every step that ran.
+  out steps left undone: a database step's count adds what each run deleted,
+  a file-storage step's adds, per batch of its keys, the most any run found
+  gone (a re-run sends every key again), and the summary counts every step
+  that ran.
 - resume-delete built a missing journal past high-severity inbound references
   and recorded "resume-delete" as the requester: it needs force, as a
   deletion does, and records the caller; its 400/404/409/503 are declared.
@@ -79,7 +81,7 @@ def _ref(kind: str, ns: str, n: int) -> InboundReference:
 
 
 @pytest.mark.asyncio
-async def test_a_deletion_that_cannot_store_its_journal_unlocks_the_namespace(
+async def test_a_deletion_that_cannot_store_its_journal_locks_nothing(
     client, auth_headers, monkeypatch,
 ):
     prefix = await _namespace(client, auth_headers)
@@ -211,7 +213,7 @@ async def test_a_file_step_naming_no_keys_is_degraded(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_counts_add_up_across_runs_and_include_steps_left_undone(client, monkeypatch):
+async def test_a_rerun_counts_each_object_once_and_steps_left_undone_count(client, monkeypatch):
     prefix = f"rv-{uuid.uuid4().hex[:8]}"
     journal = DeletionJournal(namespace=prefix, status="completed_with_warnings", steps=[
         DeletionStep(order=1, store="file_storage", storage_keys=["k"] * 1000,
@@ -223,7 +225,9 @@ async def test_counts_add_up_across_runs_and_include_steps_left_undone(client, m
     svc = _svc(monkeypatch)
 
     async def execute(step, namespace, journal_id=None):
-        return 400 if step.store == "file_storage" else 5
+        # A re-run sends all 1000 keys again, and document-store counts a key
+        # already gone as deleted.
+        return 1000 if step.store == "file_storage" else 5
 
     monkeypatch.setattr(svc, "_execute_step", execute)
     resumed = await svc.resume_deletion(prefix)
