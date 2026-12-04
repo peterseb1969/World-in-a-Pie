@@ -16,12 +16,12 @@ service (CASE-1570).
 The value is `*`, not the edge's address: a rendered install gives its containers
 no static address, so wip-caddy's is assigned at each start, and on k8s the ingress
 controller's pods are unknown at render time — a range could miss the one peer that
-matters, and miss silently. See spec_context.FWARDED_ALLOW_IPS for what a forged
+matters, and miss silently. See spec_context.FORWARDED_ALLOW_IPS for what a forged
 header can reach here.
 
 It travels as a variable because uvicorn reads it through uvicorn.Config as well
-as the command line: mcp-server's entry point and the dev reload launcher build
-the server that way, where a flag in the manifest command would not arrive.
+as the command line: mcp-server's entry point builds the server that way, where a
+flag in the manifest command would not arrive.
 """
 
 from __future__ import annotations
