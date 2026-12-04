@@ -3286,11 +3286,10 @@ unknown `<label>.<hostname>`, whether anyone attached an app or not.
   (one with an app enabled, or running the app edge) fails spec validation
   with such a hostname: `install` refuses it, and the verbs of a saved
   install read its spec first and refuse there, naming the hostname and why.
-  There is no other mode to fall back to — `install` and `redeploy` take no
-  `--app-origins`, and loading an install saved before this change drops
-  `network.app_origins` from its spec (deployer-state version 3). The remedy
-  is the hostname: re-install with `--hostname wip.localhost`, since every
-  `*.localhost` resolves to this machine. The dev target defaults to it.
+  There is no other mode to fall back to: `install` and `redeploy` take no
+  `--app-origins`. The remedy is the hostname: re-install with
+  `--hostname wip.localhost`, since every `*.localhost` resolves to this
+  machine. The dev target defaults to it.
 - **`wip_session` is `Secure`** whenever WIP's public URL is https (every
   install the deployer renders). Before, browsers stored it without the
   flag.
