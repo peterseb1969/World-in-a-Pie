@@ -50,6 +50,16 @@ ALWAYS_WATCHED = (
 TOOLKIT_EXTRA = ("libs/wip-archive", "components/registry", "components/def-store",
                  "components/template-store", "components/document-store")
 
+# wip-test.sh installs the registry's requirements into the shared venv for
+# every component that has its own, and for wip-auth's CI recipe; def-store,
+# template-store, document-store and wip-auth tests import registry source.
+REGISTRY = "components/registry"
+
+# The MCP server's tool schemas are generated from every spec under schemas/
+# (components/mcp-server/scripts/generate_schemas.py), so that run depends on
+# the directory rather than on one document of its own.
+SPEC_DIR_COMPONENTS = ("mcp-server",)
+
 _EDITABLE_LIB = re.compile(r"^\s*-e\s+(\S+)")
 
 
@@ -74,7 +84,11 @@ def watch_paths(repo: Path, component: str) -> list[str]:
     """Path prefixes a run of `component` depends on. `all` (or an unknown
     target) depends on everything, so it is the empty prefix. The toolkit is
     accepted under its directory's spelling too (WIP-Toolkit), as wip-test.sh
-    accepts it, and watches the same extra paths either way."""
+    accepts it, and watches the same extra paths either way. A run whose
+    install pulls in the registry watches it, and so do the OpenAPI documents
+    under schemas/ that its gates compare against — its own document for a
+    service that has one, the directory for the components listed in
+    SPEC_DIR_COMPONENTS."""
     if component == "WIP-Toolkit":
         component = "wip-toolkit"
     base = component_dir(repo, component)
@@ -84,6 +98,13 @@ def watch_paths(repo: Path, component: str) -> list[str]:
     if component == "wip-toolkit":
         paths.update(TOOLKIT_EXTRA)
     requirements = repo / base / "requirements.txt"
+    if component == "wip-auth" or (base.startswith("components/") and requirements.is_file()):
+        paths.add(REGISTRY)
+    if component in SPEC_DIR_COMPONENTS:
+        paths.add("schemas")
+    spec = f"schemas/{component}.json"
+    if (repo / spec).is_file():
+        paths.add(spec)
     if requirements.is_file():
         for line in requirements.read_text().splitlines():
             match = _EDITABLE_LIB.match(line)

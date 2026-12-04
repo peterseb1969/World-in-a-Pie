@@ -6,6 +6,10 @@ runs and, when commits that arrived touch what the run depends on, stops
 pytest and every process it started, and exits 75. `--overlap-check` asks
 the same question before a push.
 
+The setup marker that gates a component's one-time test-dep provisioning is
+checked here too: like the watch, it decides whether a run repeats work, and
+both are exercised against the same wrapper copy.
+
 Exercised against throwaway git repos: a bare "upstream", the clone under
 test, and a second clone that pushes. The wrapper runs from a copy inside
 the clone under test, so its REPO_ROOT is that clone.
@@ -14,6 +18,7 @@ the clone under test, so its REPO_ROOT is that clone.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +60,14 @@ def _repos(tmp_path: Path) -> tuple[Path, Path]:
     _commit(seed, "components/fake/requirements.txt", "-e ../../libs/shared\n", "reqs")
     _commit(seed, "libs/shared/src/shared.py", "y = 1\n", "lib")
     _commit(seed, "components/other/src/other.py", "z = 1\n", "other")
+    # A stdlib-only component (app-edge shape): no requirements.txt, so the
+    # wrapper installs nothing beside pytest.
+    _commit(seed, "components/plain/src/plain.py", "p = 1\n", "no reqs")
+    # A lib with no requirements.txt of its own (wip-auth shape).
+    _commit(seed, "libs/wip-auth/pyproject.toml", '[project]\nname = "wip-auth"\n', "auth")
+    # The committed OpenAPI document a service's spec gate compares against.
+    _commit(seed, "schemas/fake.json", '{"paths": {}}\n', "spec")
+    _commit(seed, "components/mcp-server/src/wip_mcp/__init__.py", "", "mcp")
     _git(seed, "push", "-q", "origin", "develop")
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     for clone in (mine, theirs):
@@ -84,6 +97,45 @@ class TestWatchPaths:
         # the pins a run installs under and the type check it ends with
         assert "constraints-api.txt" in paths and "scripts/check-types.sh" in paths
         assert "components/other" not in paths
+
+    def test_a_component_watches_the_registry_its_install_pulls_in(self, tmp_path):
+        # wip-test.sh installs components/registry/requirements.txt into the
+        # shared venv beside every component's own, and def-store,
+        # template-store, document-store and wip-auth tests import its source.
+        mine, _ = _repos(tmp_path)
+        assert "components/registry" in upstream_overlap.watch_paths(mine, "fake")
+
+    def test_a_component_without_requirements_does_not(self, tmp_path):
+        # The wrapper returns before the install for a stdlib-only component,
+        # so the registry never enters its venv.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "plain")
+        assert "components/plain" in paths
+        assert "components/registry" not in paths
+
+    def test_wip_auth_watches_the_registry_of_its_ci_recipe(self, tmp_path):
+        # wip-auth has no requirements.txt; its recipe adds the registry deps
+        # its transport-injection tests import.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "wip-auth")
+        assert "libs/wip-auth" in paths
+        assert "components/registry" in paths
+
+    def test_a_service_watches_its_committed_spec(self, tmp_path):
+        # A spec gate compares the document the app builds with schemas/, so a
+        # change there invalidates the run even when no source moved.
+        mine, _ = _repos(tmp_path)
+        assert "schemas/fake.json" in upstream_overlap.watch_paths(mine, "fake")
+        assert not any(p.startswith("schemas/")
+                      for p in upstream_overlap.watch_paths(mine, "plain"))
+
+    def test_the_mcp_server_watches_the_whole_spec_directory(self, tmp_path):
+        # Its tool schemas are generated from every spec committed there, so a
+        # document belonging to another service invalidates this run too.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "mcp-server")
+        assert "components/mcp-server" in paths
+        assert "schemas" in paths
 
     def test_all_watches_everything(self, tmp_path):
         mine, _ = _repos(tmp_path)
@@ -116,6 +168,28 @@ class TestOverlapCheck:
         mine, theirs = _repos(tmp_path)
         _push(theirs, "libs/shared/src/shared.py")
         assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_the_registry_overlaps(self, tmp_path):
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "components/registry/src/registry/models.py")
+        assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_the_committed_spec_overlaps(self, tmp_path):
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/fake.json")
+        assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_an_unwatched_spec_does_not(self, tmp_path):
+        # plain has no document of its own under schemas/.
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/plain.json")
+        assert _check(mine, "plain").returncode == 0
+
+    def test_a_commit_touching_another_service_spec_overlaps_the_mcp_server(self, tmp_path):
+        # That suite regenerates its tool schemas from every spec in schemas/.
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/other.json")
+        assert _check(mine, "mcp-server").returncode == 75
 
     def test_an_unrelated_commit_does_not(self, tmp_path):
         mine, theirs = _repos(tmp_path)
@@ -178,6 +252,155 @@ def _run_wrapper(mine: Path, **env) -> subprocess.Popen:
 def _alive(pid: int) -> bool:
     out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
     return bool(out.strip()) and not out.strip().startswith("Z")
+
+
+def _fast_clone(tmp_path: Path) -> Path:
+    """A wrapper clone whose fake component passes at once. Its
+    requirements.txt is gone, so provisioning writes the setup marker and runs
+    no pip."""
+    mine, _ = _wrapper_clone(tmp_path)
+    (mine / "components/fake/tests/test_slow.py").write_text("def test_fast():\n    pass\n")
+    return mine
+
+
+def _run_once(mine: Path, **env) -> tuple[int, str]:
+    proc = _run_wrapper(mine, WIP_TEST_SUPERSEDE="0", **env)
+    out, _ = proc.communicate(timeout=60)
+    return proc.returncode, out
+
+
+def _installing_clone(tmp_path: Path) -> Path:
+    """A wrapper clone whose fake component keeps a requirements.txt, with
+    registry's beside it — the two files a component's gated install reads."""
+    mine = _fast_clone(tmp_path)
+    (mine / "components/fake/requirements.txt").write_text("httpx>=0.26.0\n")
+    registry = mine / "components/registry"
+    registry.mkdir(parents=True, exist_ok=True)
+    (registry / "requirements.txt").write_text("-e ../../libs/wip-auth\n")
+    return mine
+
+
+def _pip_that_succeeds(tmp_path: Path) -> dict[str, str]:
+    """A PATH whose pip logs each call and exits 0 at once: what the marker
+    records is which files the install read, not what it managed to download."""
+    stub = tmp_path / "pipstub"
+    stub.mkdir()
+    (stub / "pip").write_text(
+        '#!/bin/sh\n'
+        f'printf \'%s\\n\' "$*" >> "{tmp_path / "pip.log"}"\nexit 0\n'
+    )
+    (stub / "pip").chmod(0o755)
+    return {"PATH": f"{stub}:{Path(sys.executable).parent}:{os.environ['PATH']}"}
+
+
+def _pip_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "pip.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+class TestDepsMarker:
+    """The one-time setup marker decides whether a component's test deps are
+    installed again, so it changes on what actually changes the venv: a pin, a
+    requirements file, or the install recipe. These files are prose around their
+    pins, and a caller's PIP_CONSTRAINT can name a file this tree does not have."""
+
+    def test_the_marker_follows_the_pins_not_the_prose(self, tmp_path):
+        mine = _fast_clone(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        constraints = mine / "constraints-api.txt"
+        constraints.write_text("# why the pin exists\nfastapi==0.162.2\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        assert "unconstrained" not in stamped
+
+        constraints.write_text("# why the pin exists, reworded\nfastapi==0.162.2\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() == stamped  # a comment edit provisions nothing again
+
+        constraints.write_text("# why the pin exists, reworded\nfastapi==0.163.0\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() != stamped  # a moved pin does
+
+    def test_a_requirements_change_provisions_again(self, tmp_path):
+        # The gated install reads the component's own requirements.txt and
+        # registry's into the shared venv, so a requirement line added to either
+        # moves the stamp. Short of that a clone which already provisioned skips
+        # the install and its run dies at collection on the package develop added.
+        mine = _installing_clone(tmp_path)
+        env = _pip_that_succeeds(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert "requirements.txt" in " ".join(_pip_calls(tmp_path))
+        stamped = marker.read_text()
+
+        rc, out = _run_once(mine, **env)  # nothing moved: the gate still holds
+        assert rc == 0, out
+        assert marker.read_text() == stamped
+        calls = len(_pip_calls(tmp_path))
+
+        (mine / "components/fake/requirements.txt").write_text(
+            "httpx>=0.26.0\nemail-validator>=2.1.0\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() != stamped
+        assert len(_pip_calls(tmp_path)) > calls  # it installed, not just re-stamped
+        moved = marker.read_text()
+
+        (mine / "components/registry/requirements.txt").write_text(
+            "-e ../../libs/wip-auth\nnats-py>=2.6.0\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() not in (stamped, moved)
+
+    def test_a_comment_in_a_requirements_file_costs_nothing(self, tmp_path):
+        # A requirements file is prose around its pins like the constraints file,
+        # and the rule that covers those stands here: a reworded comment is not a
+        # reason to install a component's deps again.
+        mine = _installing_clone(tmp_path)
+        env = _pip_that_succeeds(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        calls = len(_pip_calls(tmp_path))
+
+        (mine / "components/fake/requirements.txt").write_text(
+            "# the HTTP client\nhttpx>=0.26.0\n")
+        (mine / "components/registry/requirements.txt").write_text(
+            "-e ../../libs/wip-auth  # the shared auth lib\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() == stamped
+        assert len(_pip_calls(tmp_path)) == calls
+
+    def test_a_missing_constraints_file_ends_nothing(self, tmp_path):
+        # The wrapper exports PIP_CONSTRAINT only when its own file exists, so
+        # this value comes from the caller and names a missing file.
+        mine = _fast_clone(tmp_path)
+        rc, out = _run_once(mine, PIP_CONSTRAINT=str(tmp_path / "absent-constraints.txt"))
+        assert rc == 0, out
+        assert (mine / ".venv" / ".wip-test-deps-fake").read_text().endswith("unconstrained\n")
+
+    def test_a_recipe_bump_provisions_again(self, tmp_path):
+        # Bumping the recipe constant in the copied wrapper stands for changing
+        # one of its pip commands: the marker records the recipe, so a checkout
+        # that already provisioned runs the new commands.
+        mine = _fast_clone(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        wrapper = mine / "scripts" / "wip-test.sh"
+        bumped = re.sub(r"(?m)^_DEPS_RECIPE=\d+$", "_DEPS_RECIPE=2", wrapper.read_text())
+        assert bumped != wrapper.read_text()
+        wrapper.write_text(bumped)
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() != stamped
 
 
 class TestWrapperStopsASupersededRun:

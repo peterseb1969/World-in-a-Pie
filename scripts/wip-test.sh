@@ -45,8 +45,12 @@
 # current branch every WIP_TEST_SUPERSEDE_INTERVAL seconds (default 60); a
 # fetch never touches the working tree. When commits that arrived since the
 # run started touch what it depends on — the component, the libs its
-# requirements.txt installs editable, pyproject.toml, this script — or what
-# this clone changed itself, the run is stopped (pytest and every xdist
+# requirements.txt installs editable, the registry, whose requirements the
+# wrapper installs beside a component's own, the OpenAPI documents under
+# schemas/ its gates compare against, and what every run shares
+# (pyproject.toml, constraints-api.txt, this script,
+# scripts/upstream_overlap.py, and the type gate scripts/check-types.sh) — or
+# what this clone changed itself, the run is stopped (pytest and every xdist
 # worker, before the clone lock is released) and the wrapper exits 75 with a
 # one-line "superseded: …" reason. The same check runs once when pytest ends
 # on its own. On 75: rebase onto upstream and run again. Every suite's
@@ -393,21 +397,67 @@ _pip_check_tripwire() {
     fi
 }
 
-# A marker holds the checksum of the constraints its deps were installed
-# under, so a changed pin provisions the component again instead of leaving
-# the venv on the versions it had.
+# An identity for the install commands in _ensure_component_test_deps. Bump it
+# when one of them changes: every marker records it, so each checkout provisions
+# once on the new commands instead of keeping what an earlier recipe left in its
+# shared venv.
+_DEPS_RECIPE=1
+
+# The services the toolkit's integration suite runs in-process, whose
+# requirements its install reads.
+_TOOLKIT_DEP_COMPONENTS=(registry def-store template-store document-store)
+
+# The requirement lines of a file: what an install reads from it, prose and
+# blanks dropped. Stripping uses sed rather than grep -v because grep exits 1
+# when it keeps no line, and pipefail would turn an all-comments file into a
+# failed run.
+_requirement_lines() {
+    sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$1"
+}
+
+# A marker holds the recipe, the constraints pins and one entry per requirements
+# file the component's deps were installed from, so a changed pin, requirements
+# file or recipe bump provisions the component again instead of leaving the venv
+# on the versions it had. Only requirement lines are hashed: these files carry
+# prose around their pins, and editing a comment is not a reason to reinstall. A
+# file missing from the tree adds no entry, so a component that gains its first
+# requirements file moves the stamp on its own.
 _deps_stamp() {
-    if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
-        cksum < "$PIP_CONSTRAINT"
+    local stamp="$_DEPS_RECIPE" f
+    # Gate on the file, as the export above does: PIP_CONSTRAINT can come from
+    # the caller's environment naming a file this tree does not have, and a
+    # failed redirect ends the run under set -e.
+    if [[ -f "${PIP_CONSTRAINT:-}" ]]; then
+        stamp="$stamp $(_requirement_lines "$PIP_CONSTRAINT" | cksum)"
     else
-        echo "unconstrained"
+        stamp="$stamp unconstrained"
     fi
+    for f in "$@"; do
+        if [[ -f "$f" ]]; then
+            stamp="$stamp $(_requirement_lines "$f" | cksum)"
+        fi
+    done
+    echo "$stamp"
 }
 
 _ensure_component_test_deps() {
     local name="$1" dir="$2"
     local marker="$REPO_ROOT/.venv/.wip-test-deps-$name"
-    [[ -f "$marker" && "$(cat "$marker")" == "$(_deps_stamp)" ]] && return 0
+    # The requirements files this component's deps install from, in install
+    # order. The gate below and the marker writes have to hash the same list, so
+    # it is settled once here rather than at each install.
+    local reqs=() c stamp
+    if [[ "$name" == "wip-auth" ]]; then
+        reqs=("$REPO_ROOT/components/registry/requirements.txt")
+    elif [[ "$name" == "wip-toolkit" ]]; then
+        for c in "${_TOOLKIT_DEP_COMPONENTS[@]}"; do
+            reqs+=("$REPO_ROOT/components/$c/requirements.txt")
+        done
+    elif [[ "$dir" == "$REPO_ROOT/components/"* && -f "$dir/requirements.txt" ]]; then
+        reqs=("$dir/requirements.txt" "$REPO_ROOT/components/registry/requirements.txt")
+    fi
+    stamp="$(_deps_stamp ${reqs[@]+"${reqs[@]}"})"
+    [[ -f "$marker" && "$(cat "$marker")" == "$stamp" ]] && return 0
     # wip-auth is a lib with its own CI recipe: the [dev] extra (carries
     # pytest-httpx for the registry-client mocks) + registry deps for the
     # transport-injection tests.
@@ -415,7 +465,7 @@ _ensure_component_test_deps() {
         echo "  Provisioning wip-auth test deps (CI recipe, one-time)..."
         if pip install -q -e "$REPO_ROOT/libs/wip-auth[dev]" \
             && (grep -v '^\-e' "$REPO_ROOT/components/registry/requirements.txt" | pip install -q -r /dev/stdin); then
-            _deps_stamp > "$marker"
+            echo "$stamp" > "$marker"
         else
             echo "  WARNING: wip-auth test-dep provisioning failed — imports may error below." >&2
         fi
@@ -424,18 +474,18 @@ _ensure_component_test_deps() {
     fi
     # wip-toolkit: CI's toolkit job recipe. wip-archive goes first — it is
     # the toolkit's dependency and lives in this repo, not on PyPI. The
-    # integration suite mounts the four services in-process, so their
-    # requirements come too, each installed from its own directory (the
-    # files carry a relative -e path).
+    # integration suite runs services in-process, so their requirements come
+    # too (_TOOLKIT_DEP_COMPONENTS), each installed from its own directory
+    # (the files carry a relative -e path).
     if [[ "$name" == "wip-toolkit" ]]; then
         echo "  Provisioning wip-toolkit test deps (CI recipe, one-time)..."
-        local ok=1 c
+        local ok=1
         pip install -q -e "$REPO_ROOT/libs/wip-archive" -e "$REPO_ROOT/WIP-Toolkit" || ok=0
-        for c in registry def-store template-store document-store; do
+        for c in "${_TOOLKIT_DEP_COMPONENTS[@]}"; do
             (cd "$REPO_ROOT/components/$c" && pip install -q -r requirements.txt) || ok=0
         done
         if (( ok )); then
-            _deps_stamp > "$marker"
+            echo "$stamp" > "$marker"
         else
             echo "  WARNING: wip-toolkit test-dep provisioning failed — imports may error below." >&2
         fi
@@ -448,14 +498,14 @@ _ensure_component_test_deps() {
     # the install below failed on the missing file and, the marker never
     # being written, warned on every run.
     if [[ ! -f "$dir/requirements.txt" ]]; then
-        _deps_stamp > "$marker"
+        echo "$stamp" > "$marker"
         return 0
     fi
     echo "  Provisioning $name test deps (CI recipe, one-time)..."
     if (cd "$dir" && pip install -q -r requirements.txt) \
         && (cd "$REPO_ROOT/components/registry" && pip install -q -r requirements.txt) \
         && pip install -q pytest-asyncio pytest-xdist httpx pytest-httpx; then
-        _deps_stamp > "$marker"
+        echo "$stamp" > "$marker"
     else
         echo "  WARNING: test-dep provisioning failed — imports may error below." >&2
         echo "           Manual recipe: pip install -r $dir/requirements.txt \\" >&2
