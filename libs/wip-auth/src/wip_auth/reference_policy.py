@@ -6,14 +6,17 @@ A cross-namespace reference passes two gates, each set by one side:
   ``open`` may reference any namespace; ``strict`` only itself and its
   ``allowed_external_refs``.
 - **Inbound** — the referenced (target) namespace's ``inbound_references``.
-  ``open`` accepts a reference from any writer; ``closed`` (the default)
-  only from a writer who can read it. ``wip`` is always open: it holds the
-  shared vocabularies every namespace references.
+  ``open`` accepts a reference from any writer unless the namespace is locked
+  for deletion; ``closed`` (the default) only from a writer who can read it.
+  ``wip`` is always open: it holds the shared vocabularies every namespace
+  references.
 
-Both stores' reference validators call :func:`check_reference`, so the rule
-lives in one place. Callers apply it to the references that are new in a
-write; a reference carried over unchanged from the previous version is not
-re-checked, so revoking read never breaks an existing document.
+The two stores apply these helpers directly — ``outbound_allows`` in their
+reference validators, ``inbound_open`` and ``caller_can_read`` in their
+inbound gates — and :func:`check_reference` offers both gates in one call.
+Callers apply them to the references that are new in a write; a reference
+carried over unchanged from the previous version is not re-checked, so
+revoking read never breaks an existing document.
 
 That exemption belongs to a write. A door that only selects (a filter such
 as ``template_id`` or ``extends``, a file's ``allowed_templates`` on upload
@@ -65,7 +68,11 @@ def inbound_open(target_ns: str, target_config: dict[str, Any]) -> bool:
     default every namespace has. A namespace locked for deletion is open to
     no one, whatever its setting: a reference into it would outlive the
     namespace the deletion is removing, and the caller's read (which the
-    Registry refuses everyone on a locked namespace) decides instead.
+    Registry refuses everyone on a locked namespace) decides instead. Each
+    store reads these settings through its own namespace-config cache, whose
+    entries expire after 5 s (``NAMESPACE_CACHE_TTL_SECONDS`` in both stores'
+    ``reference_validator``), so a lock closes new references within that
+    window rather than at the moment it is written.
     """
     if target_ns == WIP_NAMESPACE:
         return True

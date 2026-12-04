@@ -474,6 +474,18 @@ class TestOIDCProviderExtractIdentity:
 
         assert identity.groups == ["single-group"]
 
+    def test_a_malformed_groups_claim_reaches_the_identity_as_no_groups(self):
+        """Pinned at this call site, not only on the helper: `groups` of the
+        wrong type is no groups, so verifying such a signed token cannot fail
+        as a 500 on every request of that user."""
+        provider = OIDCProvider(issuer_url="https://auth.example.com")
+
+        assert provider._extract_identity({"sub": "user-123", "groups": 5}).groups == []
+        assert provider._extract_identity({"sub": "user-123", "groups": {"a": 1}}).groups == []
+        assert provider._extract_identity(
+            {"sub": "user-123", "groups": ["team-a", 5, None]}
+        ).groups == ["team-a"]
+
     def test_default_groups_when_none_in_claims(self):
         """Should use default_groups if no groups claim found."""
         provider = OIDCProvider(

@@ -55,7 +55,10 @@ a locked namespace's entries; its allocation routes (`/entries/register`,
 storage-object deletion goes only for a namespace locked for deletion or
 already gone. A namespace locked for deletion now refuses new references even
 when its `inbound_references` is `open`: it is open to no one while it is
-being deleted.
+being deleted. The settings that say so travel through a 5-second
+namespace-config cache at each reader (both stores' `NAMESPACE_CACHE_TTL_SECONDS`
+and `namespace_settings` in `wip_auth.resolve`), so a lock closes new references
+within 5 seconds of being written, not instantly.
 
 ### Template version events say when they cannot judge a migration, and a prefill change is not a modification
 
