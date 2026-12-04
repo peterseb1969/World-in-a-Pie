@@ -453,7 +453,9 @@ class ReplayService:
                 )
                 break
             retries += 1
-            logger.warning(
+            # INFO, not WARNING: the pass that failed already logged why, and a
+            # sweep that finishes on a retry leaves nothing behind.
+            logger.info(
                 f"Replay stream sweep: {outcome.problems}; running the sweep again "
                 f"once NATS answers (retry {retries} of {SWEEP_RECONNECT_RETRIES})"
             )

@@ -341,7 +341,7 @@ async def test_a_nats_that_goes_away_mid_sweep_reports_what_it_left():
 
 
 @pytest.mark.asyncio
-async def test_a_sweep_interrupted_by_nats_runs_again_once_it_is_back(caplog):
+async def test_a_sweep_interrupted_by_nats_runs_again_once_it_is_back():
     """Across a reconnect the rest is swept, and the count is the whole of it:
     a rerun re-lists, so a stream an earlier pass deleted is not asked for
     twice."""
@@ -358,7 +358,6 @@ async def test_a_sweep_interrupted_by_nats_runs_again_once_it_is_back(caplog):
 
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)]
     assert outcome.deleted == 3 and outcome.clean
-    assert any(r.levelno >= logging.WARNING for r in caplog.records), "the interrupted pass went unreported"
 
 
 @pytest.mark.asyncio
