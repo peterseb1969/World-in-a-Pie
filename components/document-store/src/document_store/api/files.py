@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from wip_auth import (
     PRIVILEGED_GROUPS,
     UserIdentity,
+    check_entity_permission,
     check_namespace_permission,
     is_superadmin,
     resolve_accessible_namespaces,
@@ -695,6 +696,7 @@ async def hard_delete_file(
 
     service = get_file_service()
 
+    missing = await miss_detail(raw_file_id, "file", namespace, "File not found", "file_id")
     # Check namespace permission — hard delete requires admin
     from ..models.file import File as FileModel
     file_doc = await FileModel.find_one({"file_id": file_id})
@@ -703,10 +705,8 @@ async def hard_delete_file(
         # names nothing, and is refused before the delete rather than by the
         # service — the admin check below would otherwise be skipped on its way
         # past.
-        raise HTTPException(status_code=404, detail=await miss_detail(
-            raw_file_id, "file", namespace, "File not found", "file_id",
-        ))
-    await check_namespace_permission(identity, file_doc.namespace, "admin")
+        raise HTTPException(status_code=404, detail=missing)
+    await check_entity_permission(identity, file_doc.namespace, "admin", missing)
 
     try:
         success = await service.hard_delete_file(file_id)
