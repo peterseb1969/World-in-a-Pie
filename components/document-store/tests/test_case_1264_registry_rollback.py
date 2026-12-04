@@ -232,3 +232,114 @@ async def test_one_items_outage_in_bulk_validation_is_that_items_answer(
     assert first["valid"] is True, first
     assert second["valid"] is False
     assert second["errors"][0]["code"] == "dependency_unavailable", second
+
+
+# The bulk create's planned path (two or more items) writes its rows in one
+# insert. A row it then refuses — its file reference could not be held, or
+# the insert refused it — releases the entry the batch minted for it, as the
+# per-item path does; judged per document, and never when a row of that
+# document was written or may have been stored.
+
+def _refuse_rows(monkeypatch, refusals: dict[int, dict]) -> None:
+    """The planned insert refuses the rows at these positions with these
+    write errors and inserts the rest as usual."""
+    original = DocumentService._insert_chunks
+
+    async def insert_chunks(self, namespace, planned, to_insert):
+        kept = [pos for pos in to_insert if pos not in refusals]
+        refused = await original(self, namespace, planned, kept)
+        refused.update({pos: err for pos, err in refusals.items() if pos in to_insert})
+        return refused
+
+    monkeypatch.setattr(DocumentService, "_insert_chunks", insert_chunks)
+
+
+async def _bulk(client: AsyncClient, auth_headers: dict, *titles: str) -> list[dict]:
+    response = await client.post(DOCS, headers=auth_headers, json=[_item(t) for t in titles])
+    assert response.status_code == 200, response.text
+    return response.json()["results"]
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_row_whose_file_hold_fails_releases_its_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    async def hold(self, planned):
+        return {0: RuntimeError("file went away")}
+
+    monkeypatch.setattr(DocumentService, "_hold_planned_files", hold)
+    results = await _bulk(client, auth_headers, "Unheld 1546 a", "Unheld 1546 b")
+    assert results[0]["status"] == "error" and results[1]["status"] == "created", results
+    assert len(released) == 1 and released[0][1] is True
+    assert released[0][0] != results[1]["document_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_row_the_insert_refuses_releases_its_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    _refuse_rows(monkeypatch, {0: {"code": 121, "errmsg": "Document failed validation"}})
+    results = await _bulk(client, auth_headers, "Refused 1546 a", "Refused 1546 b")
+    assert results[0]["status"] == "error" and results[1]["status"] == "created", results
+    assert len(released) == 1 and released[0][0] != results[1]["document_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_version_beside_a_written_one_keeps_the_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    """Version 1 and 2 of one new document in one batch: v1 refused, v2
+    written. The entry is v2's too."""
+    _refuse_rows(monkeypatch, {0: {"code": 121, "errmsg": "Document failed validation"}})
+    response = await client.post(DOCS, headers=auth_headers, json=[
+        _item("Twice 1546", metadata={"note": "v1"}),
+        _item("Twice 1546", metadata={"note": "v2"}),
+    ])
+    results = response.json()["results"]
+    assert results[0]["status"] == "error" and results[1]["version"] == 2, results
+    assert results[1]["status"] in ("created", "updated"), results
+    assert released == []
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_may_have_been_stored_keeps_its_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    _refuse_rows(monkeypatch, {0: {"errmsg": "connection reset; whether this document was "
+                                             "stored is unknown", "may_have_landed": True}})
+    results = await _bulk(client, auth_headers, "Unknown 1546 a", "Unknown 1546 b")
+    assert results[0]["status"] == "error", results
+    assert released == []
+
+
+@pytest.mark.asyncio
+async def test_a_duplicate_key_row_whose_retry_fails_keeps_its_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    """A duplicate key on a new document's row means another writer stored a
+    row under that entry: releasing it could orphan that row."""
+    _refuse_rows(monkeypatch, {0: {"code": 11000, "errmsg": "E11000 duplicate key"}})
+
+    async def retry_fails(self, **kwargs):
+        raise RuntimeError("retry failed")
+
+    monkeypatch.setattr(DocumentService, "_insert_with_retry", retry_fails)
+    results = await _bulk(client, auth_headers, "Dup 1546 a", "Dup 1546 b")
+    assert results[0]["status"] == "error", results
+    assert released == []
+
+
+@pytest.mark.asyncio
+async def test_an_item_repeating_a_refused_row_of_its_batch_fails_too(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    """The second item repeats the first, so it is planned as unchanged
+    against the first's row. That row was refused: nothing the second item
+    repeats is stored, so it fails with the first's failure, not unchanged."""
+    _refuse_rows(monkeypatch, {0: {"code": 121, "errmsg": "Document failed validation"}})
+    results = await _bulk(client, auth_headers, "Repeat 1546", "Repeat 1546")
+    assert [r["status"] for r in results] == ["error", "error"], results
+    assert results[1]["error_code"] == results[0]["error_code"] == "internal_error"
+    assert results[1]["error"].startswith("It repeats an item of this batch that was not written")
+    assert await Document.find({"data.title": "Repeat 1546"}).count() == 0
+    assert len(released) == 1

@@ -3513,8 +3513,8 @@ async def get_template_facets(
     distinct logical documents, version rows collapse before counting.
 
     Args:
-        namespace: Namespace to facet. Omittable only for single-namespace
-            API keys (implicit derivation).
+        namespace: Namespace to facet. Omittable when the key reads only one
+            namespace, or its scope implies one; administrators name it.
         status: Count documents in this status — 'active' (default),
             'inactive', or 'all' to disable the filter.
     """
@@ -3976,7 +3976,8 @@ async def migrate_documents(
             May be inactive (frozen) — migration validates against the target.
         to_version: Target template version. Must be active.
         dry_run: When true (default), report readiness without writing.
-        namespace: Cohort namespace. Omittable only for single-namespace API keys.
+        namespace: Cohort namespace. Omittable when the key reads only one namespace,
+            or its scope implies one; administrators name it.
 
     Returns the migrate envelope: dry_run, from/to_version, total, succeeded,
     failed, and per-document `results`.

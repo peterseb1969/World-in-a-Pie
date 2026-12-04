@@ -303,3 +303,67 @@ async def test_migrate_runs_the_reference_gates(client: AsyncClient, auth_header
     assert resp.status_code == 200, resp.text
     [item] = [r for r in resp.json()["results"] if r["document_id"] == mol["document_id"]]
     assert item["status"] == "error" and item["error_code"] == "reference_violation", item
+
+
+async def _migrate_with(client: AsyncClient, auth_headers: dict, validator, molecule_id: str) -> dict:
+    """Dry-run migrate MOLECULE v1 to a v2 with an extra field, with this
+    reference validator; the result item of the molecule created here."""
+    import copy
+
+    from .conftest import VERSIONED_TEMPLATE_OVERRIDES
+
+    mol = await _create(client, auth_headers, "MOLECULE", {"molecule_id": molecule_id, "name": "m"})
+    assert mol["status"] == "created", mol
+    tpl = next(t for t in SAMPLE_TEMPLATES.values() if t.get("value") == "MOLECULE")
+    v2 = copy.deepcopy(tpl)
+    v2["version"] = 2
+    v2["fields"].append({"name": "note", "label": "Note", "type": "string", "mandatory": False})
+    VERSIONED_TEMPLATE_OVERRIDES[(tpl["template_id"], 2)] = v2
+    try:
+        with patch("document_store.services.document_service.get_reference_validator",
+                   return_value=validator):
+            resp = await client.post(f"{API}/documents/migrate", params={"namespace": "wip"},
+                                     headers=auth_headers, json={
+                "template_id": "wip:MOLECULE", "from_version": 1, "to_version": 2, "dry_run": True,
+            })
+    finally:
+        VERSIONED_TEMPLATE_OVERRIDES.clear()
+    assert resp.status_code == 200, resp.text
+    [item] = [r for r in resp.json()["results"] if r["document_id"] == mol["document_id"]]
+    return item
+
+
+@pytest.mark.asyncio
+async def test_migrate_hands_the_stored_version_and_placements_to_the_gate(
+    client: AsyncClient, auth_headers: dict,
+):
+    """The carry-over rests on these: the stored version as ``previous`` (a
+    reference it holds is not re-checked) and validation's ``placements``."""
+    captured: dict = {}
+
+    class _Recorder(ReferenceValidator):
+        async def validate_document_references(self, **kwargs):
+            captured.update(kwargs)
+
+    item = await _migrate_with(client, auth_headers, _Recorder(), "MOL-1546r")
+    assert item["status"] != "error", item
+    assert captured["previous"].document_id == item["document_id"]
+    assert captured["previous"].version == 1
+    assert "placements" in captured
+
+
+@pytest.mark.asyncio
+async def test_migrate_refuses_the_item_when_the_gate_meets_an_outage(
+    client: AsyncClient, auth_headers: dict,
+):
+    """Isolation that cannot be checked refuses the re-pin, as the outage."""
+    from wip_auth.registry_client import RegistryUnavailableError
+
+    class _Down(ReferenceValidator):
+        async def validate_document_references(self, **kwargs):
+            raise RegistryUnavailableError("HTTP 503", "reference namespace lookup")
+
+    item = await _migrate_with(client, auth_headers, _Down(), "MOL-1546o")
+    assert item["status"] == "error", item
+    assert item["error_code"] == "registry_error", item
+    assert item["details"]["rule"] == "registry_unavailable", item

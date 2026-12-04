@@ -678,10 +678,9 @@ class ValidationService:
             return False
 
         # JSON parsing accepts NaN and ±Infinity, but no JSON response can
-        # carry them: serialising one fails (Starlette's JSONResponse refuses
-        # out-of-range floats), so a document that stored a NaN answers a read
-        # with an error instead of its value. NaN also passes every
-        # minimum/maximum check, because every comparison with it is false.
+        # carry them: a document that stored one is served with null in its
+        # place, the value lost. NaN also passes every minimum/maximum check,
+        # because every comparison with it is false.
         # Refused anywhere in the data, typed fields, untyped objects and
         # arrays alike.
         #

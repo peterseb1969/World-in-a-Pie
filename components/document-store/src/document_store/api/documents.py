@@ -398,7 +398,7 @@ async def migrate_documents(
     request: DocumentMigrateRequest = Body(...),
     namespace: str | None = Query(
         None,
-        description="Namespace of the cohort. Omittable only for single-namespace API keys.",
+        description="Namespace of the cohort. Omittable when the key reads only one namespace, or its scope implies one; administrators name it.",
     ),
     identity: UserIdentity = Depends(require_api_key),
 ):
@@ -422,7 +422,7 @@ async def migrate_documents(
     else:
         raise HTTPException(
             status_code=422,
-            detail="namespace is required (omittable only for single-namespace keys)",
+            detail="namespace is required (omittable only when the key reads one namespace or its scope implies one)",
         )
     await check_namespace_permission(identity, ns, "write")
 
@@ -479,7 +479,7 @@ async def get_template_impact_stats(
     ),
     namespace: str | None = Query(
         None,
-        description="Namespace. Omittable only for single-namespace API keys.",
+        description="Namespace. Omittable when the key reads only one namespace, or its scope implies one; administrators name it.",
     ),
     identity: UserIdentity = Depends(require_api_key),
 ):
@@ -496,7 +496,7 @@ async def get_template_impact_stats(
     else:
         raise HTTPException(
             status_code=422,
-            detail="namespace is required (omittable only for single-namespace keys)",
+            detail="namespace is required (omittable only when the key reads one namespace or its scope implies one)",
         )
 
     resolved_id = await resolve_or_404(
@@ -529,7 +529,7 @@ template's own namespace, which may differ from the queried one.
 async def get_template_facets(
     namespace: str | None = Query(
         None,
-        description="Namespace. Omittable only for single-namespace API keys.",
+        description="Namespace. Omittable when the key reads only one namespace, or its scope implies one; administrators name it.",
     ),
     status: str = Query(
         "active",
@@ -551,7 +551,7 @@ async def get_template_facets(
     else:
         raise HTTPException(
             status_code=422,
-            detail="namespace is required (omittable only for single-namespace keys)",
+            detail="namespace is required (omittable only when the key reads one namespace or its scope implies one)",
         )
 
     service = get_document_service()
