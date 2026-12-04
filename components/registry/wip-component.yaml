@@ -62,6 +62,9 @@ spec:
       # may not proxy to or take. Beside the reservations file; read per attach.
       - {name: WIP_ATTACH_POLICY_FILE, source: {from_spec: security.attach_policy_file}}
     optional:
+      # The log level, from the deployment's --log-level. Empty when the spec
+      # names none: configure_logging then keeps the service's own default.
+      - {name: WIP_LOG_LEVEL, source: {from_spec: runtime.log_level}}
       - {name: CORS_ORIGINS, source: {from_spec: network.cors_origins}}
       # JWT validation: the issuer is Dex's public URL (the tokens' iss),
       # the signing keys are fetched from Dex internally, and the accepted

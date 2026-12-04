@@ -16,6 +16,7 @@ Provenance: CASE-1089.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import pytest
@@ -213,6 +214,43 @@ async def test_live_duplicate_window_is_applied_and_dedups() -> None:
             await nc.close()
 
 
+# -- R5 against a real server ----------------------------------------------------
+
+
+def test_the_timeout_injected_elsewhere_is_what_publish_raises() -> None:
+    """The failures the injected tests raise are `nats.errors.TimeoutError` and
+    the builtin `TimeoutError`; production decides a lost publish with
+    `isinstance(e, TimeoutError)`. This holds whether or not a NATS answers, so
+    CI sees the type relation on every run."""
+    import nats.errors
+
+    assert issubclass(nats.errors.TimeoutError, TimeoutError)
+
+
+async def test_live_publish_with_no_ack_raises_a_TimeoutError() -> None:
+    """A subject something subscribes to but never answers: the real
+    `js.publish` waits out its timeout and raises, and the exception it raises is
+    one `isinstance(e, TimeoutError)` catches — which is what makes the bus
+    treat it as a lost publish (retry, no rejection count) rather than a refusal."""
+    import uuid
+
+    import nats.errors
+
+    from .test_events import _live_js
+
+    nc, js = await _live_js()
+    tag = uuid.uuid4().hex[:8]
+    subject = f"p{tag}.never.acked"
+    sub = await nc.subscribe(subject)
+    try:
+        with pytest.raises(TimeoutError) as excinfo:
+            await js.publish(subject, b"x", timeout=0.2)
+        assert isinstance(excinfo.value, nats.errors.TimeoutError)
+    finally:
+        await sub.unsubscribe()
+        await nc.close()
+
+
 # -- CASE-1265 review of 98472787 -----------------------------------------------
 
 
@@ -254,6 +292,44 @@ async def test_a_window_longer_than_the_declared_max_age_is_shortened() -> None:
     await ensure_stream(js, short, duplicate_window_seconds=3600)
     config = js.streams["T"]
     assert (config.max_age, config.duplicate_window) == (600, 600)
+
+
+def _convergence_lines(caplog) -> list[str]:  # type: ignore[no-untyped-arg]
+    return [
+        r.getMessage() for r in caplog.records
+        if r.name == "wip_auth.events" and "Converged stream" in r.getMessage()
+    ]
+
+
+async def test_the_convergence_line_names_a_window_it_shortened(caplog) -> None:
+    """The clamp to the max age moves the window even though it is not a
+    widening, so the line reports the value the stream ends at rather than
+    "unchanged"."""
+    js = FakeJS({"T": _config(
+        name="T", subjects=["t.>"], max_msgs=-1, max_bytes=-1,
+        max_age=7200, duplicate_window=3600,
+    )})
+    short = StreamSpec(name="T", subjects=("t.>",), max_age_seconds=600)
+    with caplog.at_level(logging.INFO, logger="wip_auth.events"):
+        await ensure_stream(js, short, duplicate_window_seconds=3600)
+    assert _convergence_lines(caplog) == [
+        "Converged stream T (added subjects: none, limits updated: True, "
+        "duplicate window: 600s)"
+    ]
+
+
+async def test_the_convergence_line_says_unchanged_when_the_window_stays(caplog) -> None:
+    js = FakeJS({"T": _config(
+        name="T", subjects=["t.a>"], max_msgs=-1, max_bytes=-1,
+        max_age=600, duplicate_window=600,
+    )})
+    spec = StreamSpec(name="T", subjects=("t.a>", "t.b>"), max_age_seconds=600)
+    with caplog.at_level(logging.INFO, logger="wip_auth.events"):
+        await ensure_stream(js, spec, duplicate_window_seconds=600)
+    assert _convergence_lines(caplog) == [
+        "Converged stream T (added subjects: ['t.b>'], limits updated: False, "
+        "duplicate window: unchanged)"
+    ]
 
 
 async def test_a_reconnect_during_stop_does_not_report_the_bus_connected(server: FakeServer) -> None:

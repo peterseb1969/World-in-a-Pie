@@ -6,6 +6,7 @@ Provides composite key registration, synonym management, and cross-namespace sea
 """
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -54,6 +55,9 @@ from .services.namespace_deletion import SERVICE_KEY_VARS
 # Before anything logs: uvicorn configures only its own loggers.
 configure_logging()
 
+# The startup, maintenance and shutdown lines of this process.
+logger = logging.getLogger("registry.startup")
+
 
 # Application configuration
 class Settings:
@@ -82,10 +86,10 @@ async def lifespan(app: FastAPI):
     # Startup — security check first
     check_production_security()
     require_service_keys(OUTBOUND_KEYS, service="registry")
-    print("Starting WIP Registry Service...")
+    logger.info("Starting WIP Registry Service...")
 
     # Initialize MongoDB connection
-    print(f"Connecting to MongoDB at {settings.MONGO_URI} as {mongo_identity()}...")
+    logger.info("Connecting to MongoDB at %s as %s...", settings.MONGO_URI, mongo_identity())
     client: AsyncIOMotorClient = AsyncIOMotorClient(settings.MONGO_URI, **mongo_client_options())
 
     # Initialize Beanie ODM with retry — tolerates MongoDB not being ready
@@ -95,7 +99,7 @@ async def lifespan(app: FastAPI):
         document_models=[Namespace, RegistryEntry, IdCounter, NamespaceGrant, DeletionJournal, StoredAPIKey, CompositeKeyClaim, RuntimeReservation, AppAttachment],
         description=f"MongoDB init ({settings.DATABASE_NAME})",
     )
-    print("MongoDB connection and Beanie initialization successful.")
+    logger.info("MongoDB connection and Beanie initialization successful.")
 
     # One open deletion journal per prefix, enforced by the store. Built here,
     # not by Beanie, so an install already holding two still starts (and
@@ -118,9 +122,9 @@ async def lifespan(app: FastAPI):
     # dropped, not queued), and other services' caches then expire on their
     # TTL.
     if await start_event_bus(settings.NATS_URL):
-        print("NATS cache-invalidation bus started (connecting in background)")
+        logger.info("NATS cache-invalidation bus started (connecting in background)")
     else:
-        print("NATS_URL not configured: other services' caches expire on their TTL")
+        logger.info("NATS_URL not configured: other services' caches expire on their TTL")
 
     # Resume incomplete namespace deletions in the background: off the
     # startup path (they call document-store and reporting-sync, which may not
@@ -135,9 +139,9 @@ async def lifespan(app: FastAPI):
     # documented no-op and its "initialized" message overstated what
     # happened. Only the key's presence is worth reporting here.
     if settings.MASTER_API_KEY:
-        print("MASTER_API_KEY present (auth enforced by wip-auth middleware).")
+        logger.info("MASTER_API_KEY present (auth enforced by wip-auth middleware).")
     else:
-        print("WARNING: No MASTER_API_KEY set. Auth may not work correctly.")
+        logger.warning("No MASTER_API_KEY set. Auth may not work correctly.")
 
     # Wire runtime API key management
     api_key_provider = next((p for p in providers if isinstance(p, APIKeyProvider)), None)
@@ -145,18 +149,18 @@ async def lifespan(app: FastAPI):
         shadow_task = await _start_key_management(api_key_provider)
         configure_api_key_management(api_key_provider)
     else:
-        print("WARNING: No APIKeyProvider found — runtime key management disabled.")
+        logger.warning("No APIKeyProvider found — runtime key management disabled.")
 
     yield
 
     # Shutdown
     if api_key_provider:
         shadow_task.cancel()
-    print("Shutting down WIP Registry Service...")
+    logger.info("Shutting down WIP Registry Service...")
     await get_deletion_service().stop_recovery()
     await stop_event_bus()
     app.state.mongodb_client.close()
-    print("MongoDB connection closed.")
+    logger.info("MongoDB connection closed.")
 
 
 async def _ensure_wip_namespace() -> None:
@@ -173,9 +177,9 @@ async def _ensure_wip_namespace() -> None:
             created_by="system:bootstrap",
         )
         await wip_ns.create()
-        print("Created 'wip' system namespace.")
+        logger.info("Created 'wip' system namespace.")
     else:
-        print("'wip' system namespace exists.")
+        logger.info("'wip' system namespace exists.")
 
     # Ensure default grants exist for the wip namespace
     default_grants = [
@@ -197,7 +201,7 @@ async def _ensure_wip_namespace() -> None:
                 permission=permission,
                 granted_by="system:bootstrap",
             ).create()
-            print(f"  Created grant: {subject} ({permission}) on 'wip'")
+            logger.info("Created grant: %s (%s) on 'wip'", subject, permission)
 
 
 
@@ -221,7 +225,7 @@ async def _startup_maintenance() -> None:
         await backfill_scope_read_grants()
     except Exception as e:
         # Left without its marker, so the next start runs it again.
-        print(f"WARNING: Failed to backfill runtime keys' scope read grants: {e}")
+        logger.warning("Failed to backfill runtime keys' scope read grants: %s", e)
 
     # Store each namespace's claimed `prefixed` ID prefixes and report the
     # ones it cannot claim (a prefix two namespaces already share) — configs
@@ -230,7 +234,7 @@ async def _startup_maintenance() -> None:
     try:
         await backfill_id_prefixes()
     except Exception as e:
-        print(f"WARNING: Failed to check id_config prefixes: {e}")
+        logger.warning("Failed to check id_config prefixes: %s", e)
 
     # Resolve stale pending composite-key claims (two-phase protocol):
     # pending older than the grace window are confirmed when their entry
@@ -243,25 +247,25 @@ async def _startup_maintenance() -> None:
     try:
         await reconcile_pending_claims()
     except Exception as e:
-        print(f"WARNING: Failed to reconcile pending claims: {e}")
+        logger.warning("Failed to reconcile pending claims: %s", e)
 
     # Drop the stored-object key batches of deletions whose journal was never
     # stored (an orphan nothing would ever read), and index them.
     from .services.namespace_deletion import sweep_key_batches
     try:
         if dropped := await sweep_key_batches():
-            print(f"Dropped {dropped} orphaned namespace-deletion key batch(es).")
+            logger.info("Dropped %s orphaned namespace-deletion key batch(es).", dropped)
     except Exception as e:
-        print(f"WARNING: Failed to sweep namespace-deletion key batches: {e}")
+        logger.warning("Failed to sweep namespace-deletion key batches: %s", e)
 
     # Attachments are served at their origin's root: records written while
     # they were served under /apps/<name> lose their prefix settings, once.
     from .models.attachment import drop_removed_fields
     try:
         if changed := await drop_removed_fields():
-            print(f"Dropped the /apps/<name> prefix settings from {changed} attachment(s).")
+            logger.info("Dropped the /apps/<name> prefix settings from %s attachment(s).", changed)
     except Exception as e:
-        print(f"WARNING: Failed to drop attachments' prefix settings: {e}")
+        logger.warning("Failed to drop attachments' prefix settings: %s", e)
 
 
 
@@ -311,7 +315,7 @@ async def _start_key_management(api_key_provider: APIKeyProvider) -> asyncio.Tas
     try:
         await key_import.run_pass(api_key_provider)
     except Exception as e:
-        print(f"WARNING: Key import failed; the previous import stands: {e}")
+        logger.warning("Key import failed; the previous import stands: %s", e)
     # Reservations stored before id_prefixes was kept on each record.
     from .services.reservation_store import backfill_id_prefixes
     await backfill_id_prefixes()
@@ -326,22 +330,22 @@ async def _start_key_management(api_key_provider: APIKeyProvider) -> asyncio.Tas
     ]
     for doc in runtime_docs:
         api_key_provider.add_key(key_shadowing.runtime_record(doc))
-    print(f"Loaded {len(runtime_docs)} runtime API key(s) from MongoDB.")
+    logger.info("Loaded %s runtime API key(s) from MongoDB.", len(runtime_docs))
     await _report_stored_keys_made_before_rules()
     # A legacy SHA-256 hash is unsalted by bcrypt and fast to attack: the
     # salt is not secret, so only the key's own entropy protects it.
     for doc in runtime_docs:
         if not doc.key_hash.startswith(("$2b$", "$2a$", "$2y$")):
-            print(
-                f"WARNING: API key '{doc.name}' is stored with a legacy (non-bcrypt) "
-                "hash; re-create it so it is hashed with bcrypt."
+            logger.warning(
+                "API key '%s' is stored with a legacy (non-bcrypt) hash; "
+                "re-create it so it is hashed with bcrypt.", doc.name,
             )
 
     # Before serving: a runtime key sharing a config key's plaintext must
     # be out of the provider and of /api-keys/sync from the first request.
     shadowed = await key_shadowing.reconcile(api_key_provider)
     if shadowed:
-        print(f"Withheld {len(shadowed)} runtime API key(s) shadowed by a config key.")
+        logger.info("Withheld %s runtime API key(s) shadowed by a config key.", len(shadowed))
     shadow_task = asyncio.create_task(key_import.run_loop(api_key_provider))
 
     return shadow_task
@@ -389,7 +393,7 @@ providers = setup_auth(app, public_paths=["/api/registry/health"])
 # Process-alive probe (no I/O) — the k8s liveness and startup probes' target,
 # kept apart from the dependency-checking health and readiness endpoints.
 install_liveness(app)
-print(f"Auth setup complete. Providers: {[type(p).__name__ for p in providers]}")
+logger.info("Auth setup complete. Providers: %s", [type(p).__name__ for p in providers])
 
 # Rate limiting (WIP_RATE_LIMIT) per client address on requests through the
 # proxy; internal calls and probes are exempt — see wip_auth.ratelimit. After

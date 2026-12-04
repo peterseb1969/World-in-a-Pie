@@ -43,6 +43,9 @@ class BuildInputs:
     # production-safety guards. Explicit operator intent only; never
     # derived from target.
     variant: str = "dev"
+    # Log level for the services that call wip_auth.configure_logging()
+    # (rendered as WIP_LOG_LEVEL). None leaves the var unset.
+    log_level: str | None = None
     hostname: str = "wip.local"
     tls: str = "internal"
     # None → target-aware defaults: 443 for k8s (nginx-ingress LoadBalancer),
@@ -176,6 +179,8 @@ def build_deployment(inputs: BuildInputs) -> Deployment:
     # Target + platform
     spec_dict["target"] = inputs.target
     spec_dict["variant"] = inputs.variant
+    if inputs.log_level is not None:
+        spec_dict["log_level"] = inputs.log_level
     spec_dict["platform"] = _build_platform(inputs)
 
     # Network. Target-aware port defaults when not explicitly set:

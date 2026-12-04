@@ -61,6 +61,9 @@ spec:
       # off k8s).
       - {name: WIP_TRUSTED_PROXIES, source: {from_spec: network.trusted_proxies}}
     optional:
+      # The log level, from the deployment's --log-level. Empty when the spec
+      # names none: configure_logging then keeps the service's own default.
+      - {name: WIP_LOG_LEVEL, source: {from_spec: runtime.log_level}}
       - {name: CORS_ORIGINS, source: {from_spec: network.cors_origins}}
       # JWT validation (issuer, signing keys, accepted audiences) — honored
       # in jwt_only / dual; ignored otherwise.

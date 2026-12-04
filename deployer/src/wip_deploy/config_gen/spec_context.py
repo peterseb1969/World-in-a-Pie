@@ -7,7 +7,7 @@ example, the issuer URL format evolves.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from wip_deploy.spec import Deployment
 from wip_deploy.spec.activation import is_component_active
@@ -102,6 +102,14 @@ class SpecContextSecurity:
 
 
 @dataclass(frozen=True)
+class SpecContextRuntime:
+    # WIP_LOG_LEVEL for the services that call wip_auth.configure_logging():
+    # the level the operator named, or "" when the spec names none, which each
+    # service reads as "keep my own default".
+    log_level: str = ""
+
+
+@dataclass(frozen=True)
 class SpecContext:
     """All spec-derived computed values. Flat section-nested layout
     matches the dotted paths used in manifests (`auth.issuer_url_public`,
@@ -111,6 +119,7 @@ class SpecContext:
     auth: SpecContextAuth
     features: SpecContextFeatures
     security: SpecContextSecurity
+    runtime: SpecContextRuntime = field(default_factory=SpecContextRuntime)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -146,7 +155,13 @@ def make_spec_context(
         gateway_identity_headers=",".join(GATEWAY_IDENTITY_HEADERS),
         client_identity_headers=",".join(CLIENT_IDENTITY_HEADERS),
     )
-    return SpecContext(network=net, auth=auth, features=features, security=security)
+    return SpecContext(
+        network=net,
+        auth=auth,
+        features=features,
+        security=security,
+        runtime=SpecContextRuntime(log_level=deployment.spec.log_level or ""),
+    )
 
 
 def resolve_from_spec(path: str, ctx: SpecContext) -> str:

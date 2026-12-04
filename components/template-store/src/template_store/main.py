@@ -6,6 +6,7 @@ Provides document schema definitions with field validation and inheritance.
 """
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -54,6 +55,9 @@ from .services.registry_client import configure_registry_client, get_registry_cl
 # Before anything logs: uvicorn configures only its own loggers.
 configure_logging()
 
+# The startup and shutdown lines of this process.
+logger = logging.getLogger("template_store.startup")
+
 
 # Application configuration
 class Settings:
@@ -84,10 +88,10 @@ async def lifespan(app: FastAPI):
     check_production_security()
     require_service_keys(OUTBOUND_KEYS, service="template-store")
     registry_api_key = service_api_key(*REGISTRY_KEY)
-    print("Starting WIP Template Store Service...")
+    logger.info("Starting WIP Template Store Service...")
 
     # Initialize MongoDB connection
-    print(f"Connecting to MongoDB at {settings.MONGO_URI} as {mongo_identity()}...")
+    logger.info("Connecting to MongoDB at %s as %s...", settings.MONGO_URI, mongo_identity())
     client: AsyncIOMotorClient = AsyncIOMotorClient(settings.MONGO_URI, **mongo_client_options())
 
     # Initialize Beanie ODM with retry — tolerates MongoDB not being ready
@@ -97,7 +101,7 @@ async def lifespan(app: FastAPI):
         document_models=[Template],
         description=f"MongoDB init ({settings.DATABASE_NAME})",
     )
-    print("MongoDB connection and Beanie initialization successful.")
+    logger.info("MongoDB connection and Beanie initialization successful.")
 
     # Store client in app state
     app.state.mongodb_client = client
@@ -107,39 +111,37 @@ async def lifespan(app: FastAPI):
         base_url=settings.REGISTRY_URL,
         api_key=registry_api_key
     )
-    print(f"Registry client configured for {settings.REGISTRY_URL}")
+    logger.info("Registry client configured for %s", settings.REGISTRY_URL)
 
     # Configure Def-Store client
     configure_def_store_client(
         base_url=settings.DEF_STORE_URL,
         api_key=service_api_key(*DEF_STORE_KEY)
     )
-    print(f"Def-Store client configured for {settings.DEF_STORE_URL}")
+    logger.info("Def-Store client configured for %s", settings.DEF_STORE_URL)
 
     # Check Registry health
     registry_client = get_registry_client()
     if await registry_client.health_check():
-        print("Registry service is healthy.")
+        logger.info("Registry service is healthy.")
     else:
-        print("WARNING: Registry service is not reachable. Some features may not work.")
+        logger.warning("Registry service is not reachable. Some features may not work.")
 
     # Check Def-Store health
     def_store_client = get_def_store_client()
     if await def_store_client.health_check():
-        print("Def-Store service is healthy.")
+        logger.info("Def-Store service is healthy.")
     else:
-        print("WARNING: Def-Store service is not reachable. Terminology validation may not work.")
+        logger.warning("Def-Store service is not reachable. Terminology validation may not work.")
 
     # Configure NATS client (optional - for reporting sync). Connects in the
     # background and heals itself; events wait in a retry queue meanwhile.
     if await configure_nats_client(settings.NATS_URL):
-        print(f"NATS event bus started for {settings.NATS_URL} (connecting in background)")
+        logger.info("NATS event bus started for %s (connecting in background)", settings.NATS_URL)
     else:
-        print("NATS_URL not configured. Template event publishing disabled.")
+        logger.info("NATS_URL not configured. Template event publishing disabled.")
 
     # Run startup integrity check (non-blocking, log warnings only)
-    import logging
-    logger = logging.getLogger("template_store.startup")
     try:
         logger.info("Running startup integrity check...")
         result = await check_all_templates(status_filter="active", limit=500)
@@ -190,12 +192,12 @@ async def lifespan(app: FastAPI):
         api_key=registry_api_key,
     )
     if key_sync:
-        print("Key sync started (polling Registry for runtime API keys).")
+        logger.info("Key sync started (polling Registry for runtime API keys).")
 
     yield
 
     # Shutdown
-    print("Shutting down WIP Template Store Service...")
+    logger.info("Shutting down WIP Template Store Service...")
     if key_sync:
         await key_sync.stop()
 
@@ -203,7 +205,7 @@ async def lifespan(app: FastAPI):
     await close_nats_client()
 
     app.state.mongodb_client.close()
-    print("MongoDB connection closed.")
+    logger.info("MongoDB connection closed.")
 
 
 # Create FastAPI application

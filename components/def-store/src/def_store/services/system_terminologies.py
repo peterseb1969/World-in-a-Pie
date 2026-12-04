@@ -10,6 +10,7 @@ Users can add terms to system terminologies but should not delete
 the built-in terms.
 """
 
+import logging
 from typing import Any, cast
 
 from ..models.api_models import CreateTerminologyRequest, CreateTermRequest
@@ -17,6 +18,8 @@ from ..models.term import Term
 from ..models.terminology import TerminologyMetadata
 from .system_vocabulary import find_system_terminology
 from .terminology_service import TerminologyService
+
+logger = logging.getLogger(__name__)
 
 # System terminology definitions
 # The `_` prefix indicates a system-managed terminology
@@ -293,7 +296,7 @@ async def ensure_system_terminologies() -> dict[str, Any]:
             existing = await find_system_terminology(term_def["value"])
 
             if existing:
-                print(f"  System terminology '{term_def['value']}' already exists")
+                logger.info("System terminology '%s' already exists", term_def["value"])
                 summary["terminologies_existed"] += 1
                 terminology_id = existing.terminology_id
             else:
@@ -318,7 +321,10 @@ async def ensure_system_terminologies() -> dict[str, Any]:
                     actor="system:bootstrap",
                 )
                 terminology_id = created.terminology_id
-                print(f"  Created system terminology '{term_def['value']}' with ID {terminology_id}")
+                logger.info(
+                    "Created system terminology '%s' with ID %s",
+                    term_def["value"], terminology_id,
+                )
                 summary["terminologies_created"] += 1
 
             # Process terms — also through the normal bulk create, so each term
@@ -357,7 +363,7 @@ async def ensure_system_terminologies() -> dict[str, Any]:
                 terms_created = sum(1 for r in results if r.status == "created")
                 failed = [r for r in results if r.status == "error"]
                 summary["terms_created"] += terms_created
-                print(f"  Created {terms_created} terms for '{term_def['value']}'")
+                logger.info("Created %s terms for '%s'", terms_created, term_def["value"])
                 for r in failed:
                     summary["errors"].append(
                         f"System terminology '{term_def['value']}': term "
@@ -366,7 +372,7 @@ async def ensure_system_terminologies() -> dict[str, Any]:
 
         except Exception as e:
             error_msg = f"Error processing system terminology '{term_def['value']}': {e}"
-            print(f"  ERROR: {error_msg}")
+            logger.error("%s", error_msg)
             summary["errors"].append(error_msg)
 
     return summary

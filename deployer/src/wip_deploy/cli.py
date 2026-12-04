@@ -200,6 +200,21 @@ def _variant_opt() -> typer.models.OptionInfo:
     )
 
 
+def _log_level_opt() -> typer.models.OptionInfo:
+    return _option(
+        "--log-level",
+        help=(
+            "Log level for the backend services: DEBUG | INFO | WARNING | "
+            "ERROR | CRITICAL. Injects WIP_LOG_LEVEL into the seven services "
+            "that configure logging through wip-auth (registry, def-store, "
+            "template-store, document-store, reporting-sync, ingest-gateway, "
+            "auth-gateway). Unset leaves each service at its own default "
+            "(INFO; DEBUG where its debug setting is on). Persists in the "
+            "install's state; redeploy/rebuild keep it."
+        ),
+    )
+
+
 def _api_key_opt() -> typer.models.OptionInfo:
     return _option(
         "--api-key",
@@ -740,6 +755,7 @@ def validate(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
     variant: Annotated[str, _variant_opt()] = "dev",
+    log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
     api_keys_file: Annotated[str | None, _api_keys_file_opt()] = None,
     hostname: Annotated[str | None, _hostname_opt()] = None,
@@ -789,6 +805,7 @@ def validate(
         preset=preset,
         target=target,
         variant=variant,
+        log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
         hostname=hostname,
         tls=tls,
@@ -866,6 +883,7 @@ def show_spec(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
     variant: Annotated[str, _variant_opt()] = "dev",
+    log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
     api_keys_file: Annotated[str | None, _api_keys_file_opt()] = None,
     hostname: Annotated[str | None, _hostname_opt()] = None,
@@ -917,6 +935,7 @@ def show_spec(
         preset=preset,
         target=target,
         variant=variant,
+        log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
         hostname=hostname,
         tls=tls,
@@ -967,6 +986,7 @@ def render(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
     variant: Annotated[str, _variant_opt()] = "dev",
+    log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
     api_keys_file: Annotated[str | None, _api_keys_file_opt()] = None,
     hostname: Annotated[str | None, _hostname_opt()] = None,
@@ -1027,6 +1047,7 @@ def render(
         preset=preset,
         target=target,
         variant=variant,
+        log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
         hostname=hostname,
         tls=tls,
@@ -1127,6 +1148,7 @@ def install(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
     variant: Annotated[str, _variant_opt()] = "dev",
+    log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
     api_keys_file: Annotated[str | None, _api_keys_file_opt()] = None,
     hostname: Annotated[str | None, _hostname_opt()] = None,
@@ -1251,6 +1273,7 @@ def install(
         preset=preset,
         target=target,
         variant=variant,
+        log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
         hostname=hostname,
         tls=tls,
@@ -6971,6 +6994,7 @@ def _assemble(
     preset: str,
     target: str,
     variant: str,
+    log_level: str | None,
     hostname: str,
     tls: str,
     https_port: int | None,
@@ -7113,6 +7137,7 @@ def _assemble(
         preset=preset,
         target=target,
         variant=variant,
+        log_level=log_level,
         api_keys=api_keys or [],
         hostname=hostname,
         tls=tls,

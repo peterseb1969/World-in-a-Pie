@@ -676,6 +676,7 @@ async def ensure_stream(
     config = info.config
     current = list(config.subjects or [])
     missing = [s for s in spec.subjects if s not in current]
+    window_before = float(config.duplicate_window or 0)
     limits_differ = (
         config.max_msgs != spec.max_msgs
         or config.max_bytes != spec.max_bytes
@@ -695,8 +696,12 @@ async def ensure_stream(
         # from before a shorter declared max age would refuse every update.
         config.duplicate_window = float(spec.max_age_seconds)
     await js.update_stream(config)
+    window_after = float(config.duplicate_window or 0)
     logger.info(
         "Converged stream %s (added subjects: %s, limits updated: %s, duplicate window: %s)",
         spec.name, missing or "none", limits_differ,
-        f"{window:.0f}s" if window_short else "unchanged",
+        # The value the stream ends at, whenever the update moved it: a window
+        # shortened to the max age changed too, though `window_short` is false
+        # for it.
+        "unchanged" if window_after == window_before else f"{window_after:.0f}s",
     )
