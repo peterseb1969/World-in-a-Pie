@@ -2,11 +2,13 @@
 """Release-note fragments: check them, preview the unreleased note, cut a release.
 
 Every change that needs a release note adds ONE new file under
-docs/releases/unreleased/ and never edits a shared release file. Parallel
-lanes then never touch the same file, so release notes cannot conflict on
-rebase. The 000-pre-fragments-*.md files are the exception: they take a
-correction of what they already state, one per commit, naming the case (the
-rule and its limits: docs/releases/unreleased/README.md). There is no
+docs/releases/unreleased/ and appends to no shared release file: each lane's
+note is a file of its own, which removes the append conflict. The
+000-pre-fragments-*.md files are where an entry is rewritten instead: they
+take a correction of what they already state, one per commit, naming the case.
+Nothing is appended to them, so an overlap there is two lanes correcting the
+same entry, and the lane that rebases second resolves it. The rule and its
+limits: docs/releases/unreleased/README.md. There is no
 docs/releases/unreleased.md any more; `preview` renders it on demand.
 
 A fragment is markdown with a small frontmatter block:
