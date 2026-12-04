@@ -751,10 +751,13 @@ async def test_search_registry_uses_entries_search_route() -> None:
 
 
 def _rotate(path, key: str) -> None:
-    path.write_text(key)
-    # Make the change visible to the stat signature even within one tick.
-    st = path.stat()
-    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    # A rotation that replaces the file: a new file renamed over the old one,
+    # so the inode changes even when the mtime and size do not. Rewriting in
+    # place with an mtime bump fails on a clock that stamps two writes in one
+    # tick, and "old-key" and "new-key" have the same length.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(key)
+    os.replace(tmp, path)
 
 
 def test_client_follows_a_rotated_key_file(clean_api_key_env, tmp_path) -> None:
