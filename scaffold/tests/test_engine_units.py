@@ -441,11 +441,13 @@ def test_pre_commit_gate_keeps_the_current_gate_quietly(tmp_path):
 # secret file in its own subshell, 84c7fe69 kept a NUL inside a value on gawk
 # and mawk, e683b86b stopped at a secret file it could not open, 24de13bf
 # passed a commit when none could be opened and skipped check 3 for the gate
-# itself. A clone that never edited one gets the current gate on refresh.
+# itself, 0f0276a9 took no note of a secret file or secrets folder this user
+# could not read. A clone that never edited one gets the current gate on
+# refresh.
 SHIPPED_GATE_FIXTURES = [
     "pre-commit-gate-969e63e2.sh", "pre-commit-gate-b3a5b907.sh",
     "pre-commit-gate-84c7fe69.sh", "pre-commit-gate-e683b86b.sh",
-    "pre-commit-gate-24de13bf.sh",
+    "pre-commit-gate-24de13bf.sh", "pre-commit-gate-0f0276a9.sh",
 ]
 
 

@@ -151,6 +151,17 @@ SUPERSEDED_PRE_COMMIT_GATES = {
         "opened, and did not check .githooks/pre-commit itself for credential "
         "shapes"
     ),
+    # The sixth took no note of a secret path it could not read: an unreadable
+    # file fell off the list, and a secrets folder closed to the committing user
+    # gave the listing no file at all — wip-deploy chmods a secrets folder 0700
+    # when it writes one, so a folder left by a deploy run under another uid is
+    # that shape, and a closed ~/.wip-deploy hides every install. Such a host
+    # had nothing to compare against, and the commit passed.
+    "285833ab90cb29f711849d8adf60dab73c24b0644e53bb8062abbb7db638a780": (
+        "it took no note of a secret file or secrets folder it could not read, "
+        "and passed the commit having compared nothing on a host whose secrets "
+        "were closed to the committing user"
+    ),
 }
 
 
@@ -181,7 +192,9 @@ def _pre_commit_gate(ctx: Context) -> dict[str, bytes]:
         "inside a secret's value on gawk and mawk, so a binary secret never matched "
         "(cut each line at its NUL); stopped at a secret file they could not open "
         "(skip it with a note); passed a commit when none could be opened (refuse it); "
-        "and skipped check 3 for .githooks/pre-commit (check it too)."
+        "took no note of a secret file or secrets folder this user could not read "
+        "(count them, and refuse the commit when none of them could be read); and "
+        "skipped check 3 for .githooks/pre-commit (check it too)."
     )
     return {}
 
