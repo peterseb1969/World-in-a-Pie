@@ -3404,7 +3404,8 @@ the root of its own origin, with a session of its own:
   `*.<hostname>`.
 - **App origins are the only mode:** there is no `network.app_origins` setting
   and no `--app-origins` flag to switch between modes; an install saved while
-  the setting existed moves to app origins on its next apply.
+  the setting existed is re-specified before this deployer acts on it (see
+  the CASE-1566 note), and is then served at app origins.
 - **Action required:**
   - `*.<hostname>` must resolve to the install (nothing to do for
     `localhost`), and the hostname must be dotted — `localhost` alone or an
