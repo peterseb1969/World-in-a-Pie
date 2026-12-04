@@ -1,10 +1,30 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-wip://data-model sha256:004a36c31d4d1177 reviewed:a2fb9262
-wip://conventions sha256:73699b133a1d98c7 reviewed:1b4af0f8
-docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:a2fb9262
-docs/design/ontology-support.md sha256:06666e3c8f3a3cc1 reviewed:ea985986
-docs/slash-commands/app-builder/wip-implement.md sha256:1afef1d1999621a1 reviewed:809f9059
-docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca reviewed:809f9059
+wip://data-model sha256:004a36c31d4d1177 reviewed:ad15744b
+wip://conventions § Bulk-First: 200 OK Always sha256:b4ebae4a0b03c35b reviewed:ad15744b
+wip://conventions § Timeouts: a Timed-Out Write May Still Land sha256:38a8fce824029f07 reviewed:ad15744b
+wip://conventions § Partial Updates: update_document (PATCH) sha256:7eca0220b79bc99d reviewed:ad15744b
+wip://conventions § Idempotent Bootstrap (apps installing themselves) sha256:fbbc08c98a19c090 reviewed:ad15744b
+wip://conventions § Soft Delete — Inactive Means Retired, Not Deleted sha256:be0be993b30c4ac4 reviewed:ad15744b
+wip://conventions § Identity & Versioning sha256:fd5c96e342cd8e33 reviewed:ad15744b
+wip://conventions § Namespaces & Authorization sha256:5f8e705b0c472c87 reviewed:ad15744b
+wip://conventions § Ontology Relations sha256:e0895717e79cd785 reviewed:ad15744b
+wip://conventions § Template Cache sha256:f436476d4a4669f7 reviewed:ad15744b
+wip://conventions § Deleting, Re-creating and Merging sha256:db228566fe9977b3 reviewed:ad15744b
+docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:ad15744b
+docs/design/ontology-support.md § What WIP Covers sha256:162d9dd66ec23c2d reviewed:ad15744b
+docs/design/ontology-support.md § Model: TermRelation sha256:7bfb2187525e5f5a reviewed:ad15744b
+docs/design/ontology-support.md § Relation Types sha256:bb495dedf5c7a143 reviewed:ad15744b
+docs/design/ontology-support.md § Registry Synonyms for Identity Mapping sha256:3be476d75a963ddb reviewed:ad15744b
+docs/design/ontology-support.md § Interaction with parent_term_id sha256:098d2ac7013dac3c reviewed:ad15744b
+docs/design/ontology-support.md § Relation CRUD sha256:64f7f4d55afb7d9f reviewed:ad15744b
+docs/design/ontology-support.md § Traversal Queries sha256:4f10faee9601502d reviewed:ad15744b
+docs/design/ontology-support.md § Ontology Import sha256:fc9f8c9173c20f37 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-implement.md § Before Any MCP Calls sha256:5ce7611855169a2e reviewed:ad15744b
+docs/slash-commands/app-builder/wip-implement.md § Steps — Strict Order, Using MCP Tools sha256:645952308210f554 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-implement.md § Error Handling sha256:105fdb4e38acc215 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-design-model.md § Steps sha256:0fcf6e4cf3aea868 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-design-model.md § Field Naming — Use WIP's Names sha256:6092590ffdb9293a reviewed:ad15744b
+docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868782 reviewed:ad15744b
 -->
 # WIP model card — Phase 2–3: designing and implementing the data model
 

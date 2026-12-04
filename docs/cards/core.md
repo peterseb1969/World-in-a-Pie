@@ -1,9 +1,14 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-docs/Vision.md sha256:a726d1f62faddcf3 reviewed:06668a40
-wip://ponifs sha256:ef9d388c9d7e38e9 reviewed:a2fb9262
-wip://development-guide sha256:64db1d482deb38da reviewed:1e60af64
-scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74
-docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca reviewed:809f9059
+docs/Vision.md § Philosophy sha256:400ffd7af6920a38 reviewed:ad15744b
+docs/Vision.md § Design Principles sha256:d61bdb6b08ed1b4a reviewed:ad15744b
+wip://ponifs sha256:ef9d388c9d7e38e9 reviewed:ad15744b
+wip://development-guide § The Golden Rule sha256:b4a6e8a6e88c11da reviewed:ad15744b
+wip://development-guide § Phase 2: Data Model Design sha256:be7bcfd0c15e9d97 reviewed:ad15744b
+scaffold/templates/claude-md/app.md § The Golden Rule sha256:aaab2afffa59afbe reviewed:ad15744b
+scaffold/templates/claude-md/app.md § Namespace sha256:2a76899090b68bcd reviewed:ad15744b
+scaffold/templates/claude-md/app.md § Key Identity Concepts sha256:b0801e3a8a856a69 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-design-model.md § Steps sha256:0fcf6e4cf3aea868 reviewed:ad15744b
+docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868782 reviewed:ad15744b
 -->
 # WIP core card — reread on every wake
 

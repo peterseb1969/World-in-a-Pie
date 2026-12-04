@@ -162,7 +162,7 @@ Check it before you commit. This covers docstrings, comments, release fragments,
 
 ### 4.8 Rule cards: re-stamp only what changed, in the same commit
 
-A card's (`docs/cards/*.md`) `card-sources` line records a source's hash and the commit the card was reviewed at.
+A card's (`docs/cards/*.md`) `card-sources` line records a hash and the commit the card was reviewed at: `§ <heading>` names the section of the source the hash covers — that heading down to the next heading of the same or a higher level — and a line with no `§` hashes the whole source.
 
 - **Touch a line only when its hash changed.** The card-drift test in the mcp-server suite fails and names it.
 - **Never move only the `reviewed:` commit.** The test ignores it while the hash matches.

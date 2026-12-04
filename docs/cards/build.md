@@ -1,15 +1,46 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-docs/technology-stack.md sha256:5590feb0be212b0e reviewed:ab86795d
-docs/ui-guidance.md sha256:8667dff0c17994c4 reviewed:a66e110f
-docs/WIP_DevGuardrails.md sha256:873d346663908ed7 reviewed:a1e48adc
-docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:a2fb9262
-libs/wip-client/README.md sha256:63af232d2abe3e16 reviewed:342ab3b2
-libs/wip-react/README.md sha256:06afc78d43905b4b reviewed:b0b81044
-libs/wip-proxy/README.md sha256:e63cb4241bccc1e7 reviewed:4bb50871
-docs/wip-deployable-app-contract.md sha256:8bbde5a63a111629 reviewed:19b953e4
-docs/playbooks/app-builder/build-app.md sha256:4d59d990ca82e372 reviewed:43aca6a0
-docs/playbooks/app-builder/bootstrap.md sha256:6b9cda0da7c6c00d reviewed:06668a40
-scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74
+docs/technology-stack.md § 1. Required runtime stack sha256:eaa6ca2f51fac17b reviewed:ad15744b
+docs/technology-stack.md § 2. Required @wip/* libraries sha256:d8caeb3ef776190d reviewed:ad15744b
+docs/technology-stack.md § 4. Conventions sha256:44205ba4d4568a5e reviewed:ad15744b
+docs/technology-stack.md § 5. Forbidden / discouraged choices sha256:4fb5f5515d60e95f reviewed:ad15744b
+docs/ui-guidance.md sha256:8667dff0c17994c4 reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 1: Gateway & Portal sha256:ae91ec8686757240 reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 3: App Skeleton & Container Pattern sha256:3ed087b595b6d9c5 reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 4: WIP Client Library sha256:4db7528c1f5d9baf reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 5: Data Entry Patterns sha256:04c9ce1790376f59 reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 6: Error Handling Guide sha256:58e9b613810e01d1 reviewed:ad15744b
+docs/WIP_DevGuardrails.md § Guide 7: Testing Contract sha256:9ddb27948787b2f5 reviewed:ad15744b
+docs/WIP_PoNIFs.md § 3. Document Identity — The Hash Decides sha256:03b27c013fe0718f reviewed:ad15744b
+docs/WIP_PoNIFs.md § 4. Bulk First — 200 OK Always sha256:4c50b3462cce1eb8 reviewed:ad15744b
+docs/WIP_PoNIFs.md § 8. `versioned: false` — Updates Overwrite In Place sha256:2642742202ae7174 reviewed:ad15744b
+libs/wip-client/README.md § Critical Behaviors sha256:badef0cef081cb39 reviewed:ad15744b
+libs/wip-client/README.md § Configuration sha256:c4ea7f6642379e92 reviewed:ad15744b
+libs/wip-client/README.md § Error Handling sha256:f514d8c098655e21 reviewed:ad15744b
+libs/wip-client/README.md § resolveReference sha256:175d33666b0ca225 reviewed:ad15744b
+libs/wip-client/README.md § BulkResponse Contract sha256:a6483aadeebf9614 reviewed:ad15744b
+libs/wip-react/README.md § BulkResponse: Check results[], Not HTTP Status sha256:0f4de9841a1bbe34 reviewed:ad15744b
+libs/wip-react/README.md § Provider Setup sha256:191827e685ff796c reviewed:ad15744b
+libs/wip-react/README.md § `<WipFooter>` sha256:1c6f66eee7ae089d reviewed:ad15744b
+libs/wip-react/README.md § Terminologies & Terms sha256:17e6228b45be5fba reviewed:ad15744b
+libs/wip-react/README.md § Reporting sha256:d425f02fe68aee4f reviewed:ad15744b
+libs/wip-react/README.md § Write Hooks (Mutations) sha256:efb19a7f87e6f2a5 reviewed:ad15744b
+libs/wip-react/README.md § Specialized Hooks sha256:d64ab9a00eb51db6 reviewed:ad15744b
+libs/wip-proxy/README.md § Usage sha256:0b45d9d6672efc23 reviewed:ad15744b
+libs/wip-proxy/README.md § What It Does sha256:1b3c22f3dce7534d reviewed:ad15744b
+libs/wip-proxy/README.md § Options sha256:ec8bc43a44d3795c reviewed:ad15744b
+libs/wip-proxy/README.md § `appConfigHandler(entries)` sha256:c60c9137f636122f reviewed:ad15744b
+docs/wip-deployable-app-contract.md § The contract sha256:52af9ae5b85d90d2 reviewed:ad15744b
+docs/wip-deployable-app-contract.md § Platform invariants you can rely on sha256:7e1e4f9b08ab74af reviewed:ad15744b
+docs/playbooks/app-builder/build-app.md § Before Writing Any Code sha256:12651e78c90b76ce reviewed:ad15744b
+docs/playbooks/app-builder/build-app.md § Steps sha256:f1350f43c1409a9b reviewed:ad15744b
+docs/playbooks/app-builder/build-app.md § Reminders sha256:ec1b7843a250fcb3 reviewed:ad15744b
+docs/playbooks/app-builder/bootstrap.md § Seed file structure sha256:be3f284d4597a937 reviewed:ad15744b
+docs/playbooks/app-builder/bootstrap.md § Steps sha256:d569ffabb7d1e77c reviewed:ad15744b
+scaffold/templates/claude-md/app.md § API Key sha256:1dbcbbf2b3300870 reviewed:d24bf7a6
+scaffold/templates/claude-md/app.md § Client Libraries sha256:7e4f3149e5236809 reviewed:ad15744b
+scaffold/templates/claude-md/app.md § Key Identity Concepts sha256:b0801e3a8a856a69 reviewed:ad15744b
+scaffold/templates/claude-md/app.md § Namespace Bootstrap on Launch sha256:a6f77f27ed1693ed reviewed:ad15744b
+scaffold/templates/claude-md/app.md § Dev Setup Gotchas sha256:1d82aeda34d74145 reviewed:ad15744b
 -->
 # WIP build card — Phase 4: writing the app
 
