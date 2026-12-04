@@ -10,14 +10,13 @@ has this deletion".
 """
 
 import asyncio
-import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from bson import ObjectId
-from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError
+from pymongo.errors import DuplicateKeyError, OperationFailure, ServerSelectionTimeoutError
 
 import registry.api.namespace_deletion as api_mod
 import registry.services.namespace_deletion as mod
@@ -249,7 +248,10 @@ async def test_a_deletion_taken_over_answers_409(client, auth_headers, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_existing_duplicates_leave_the_index_unbuilt_and_are_logged(client, caplog):
+async def test_existing_duplicates_fail_the_index_build(client):
+    """Two open journals of one prefix cannot be stored while the index
+    stands; planted without it, they make its build fail, as any startup
+    index build that fails does."""
     collection = DeletionJournal.get_motor_collection()
     name = ONE_OPEN_JOURNAL_INDEX.document["name"]
     await collection.drop_index(name)
@@ -257,15 +259,14 @@ async def test_existing_duplicates_leave_the_index_unbuilt_and_are_logged(client
     try:
         await DeletionJournal(namespace=prefix, status="in_progress").insert()
         await DeletionJournal(namespace=prefix, status="failed").insert()
-        with caplog.at_level(logging.CRITICAL, logger="registry.startup"):
-            groups = await ensure_one_open_journal_index()
-        assert [g["_id"] for g in groups] == [prefix]
-        assert any(name in r.getMessage() for r in caplog.records)
-        assert name not in await collection.index_information()
+        with pytest.raises(OperationFailure) as raised:
+            await ensure_one_open_journal_index()
+        assert raised.value.code == 11000
     finally:
         await DeletionJournal.find({"namespace": prefix}).delete()
-        assert await ensure_one_open_journal_index() == []
-    assert name in await collection.index_information()
+        await ensure_one_open_journal_index()
+    indexes = await collection.index_information()
+    assert name in indexes and "namespace_idx" in indexes
 
 
 @pytest.mark.asyncio

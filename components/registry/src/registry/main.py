@@ -102,8 +102,8 @@ async def lifespan(app: FastAPI):
     logger.info("MongoDB connection and Beanie initialization successful.")
 
     # One open deletion journal per prefix, enforced by the store. Built here,
-    # not by Beanie, so an install already holding two still starts (and
-    # logs them at CRITICAL).
+    # not by Beanie: it shares namespace_idx's fields, and Beanie would build
+    # only one of the two.
     # These two startup steps retry while MongoDB does not answer, as the
     # connection above does; each is safe to run again. The steps after them
     # are not wrapped in retry_mongo_step.

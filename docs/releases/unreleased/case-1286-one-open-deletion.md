@@ -11,11 +11,6 @@ packages: [wip-client]
   built when the Registry starts. Before, a `resume-delete` that landed while
   a deletion was still building its journal (or two resumes at once) could
   store a second journal and run a second deletion beside the first.
-  - **Action:** if an install already holds two open journals for one
-    namespace, the index is not built. The Registry starts anyway and logs
-    the namespaces at CRITICAL ("Index one_open_journal_per_namespace_idx not
-    built"). Finish one deletion with `resume-delete`, resolve the other, and
-    restart.
 - **`resume-delete` needs `force=true`** (400 without it) when it builds a
   journal for a namespace locked with none and the namespace has
   high-severity inbound references, as `DELETE` does.
