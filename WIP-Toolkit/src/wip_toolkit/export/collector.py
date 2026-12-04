@@ -349,15 +349,19 @@ class EntityCollector:
         shape the archive's registry_entries file needs so a server-side
         restore can re-insert identity byte-faithfully.
 
-        Per-item not_found is skipped silently (an entity without a registry
-        entry has no identity row to archive); forbidden ids raise — an
-        export that silently drops identity rows would restore into an
+        Per-item `not_found` is collected and reported in one warning, not
+        dropped: the Registry answers `not_found` for an id it never held and
+        for an id in a namespace the caller cannot read, and a namespace locked
+        for deletion reads that way to everyone — so an export racing a delete
+        would otherwise lose those identity rows quietly. `forbidden` ids raise
+        — an export that silently drops identity rows would restore into an
         unresolvable namespace, which is the exact failure this surface
         exists to prevent.
         """
         rows: list[dict[str, Any]] = []
         batch_size = 500
         forbidden: list[str] = []
+        missing: list[str] = []
         for i in range(0, len(entity_ids), batch_size):
             batch = entity_ids[i:i + batch_size]
             resp = self.client.post(
@@ -368,11 +372,24 @@ class EntityCollector:
                     rows.append(item["entry"])
                 elif item.get("status") == "forbidden":
                     forbidden.append(item.get("entry_id", "?"))
+                elif item.get("status") == "not_found":
+                    missing.append(item.get("entry_id", "?"))
         if forbidden:
             raise WIPClientError(
                 f"Registry export refused {len(forbidden)} entr(y/ies) — the "
                 "export key needs admin on every namespace the archive spans "
                 f"(first refused: {forbidden[0]})"
+            )
+        if missing:
+            console.print(
+                f"  [yellow]Warning: the Registry holds no identity row for "
+                f"{len(missing)} of {len(entity_ids)} archived entit"
+                f"{'y' if len(missing) == 1 else 'ies'} "
+                f"(first: {missing[0]}). Its namespace was unreadable when the "
+                "export asked — a namespace locked for deletion reads that way "
+                "to every key — or the entity was hard-deleted and its entry "
+                "with it. The archive restores without these rows, so they will "
+                "not resolve by their canonical ids or synonyms.[/yellow]"
             )
         return rows
 

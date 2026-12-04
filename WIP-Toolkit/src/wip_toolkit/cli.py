@@ -1435,8 +1435,9 @@ def backup(
     every entity in every status, every Registry row and referent, and every
     template version the archive needs. An inactive template version nothing
     pins is left out unless --include-inactive-templates; the job result says
-    how many were. This command starts the job, follows
-    it and saves the archive to OUTPUT_PATH. Shape it afterwards with
+    how many were. --skip-documents leaves out the documents and their
+    Registry rows. This command starts the job, follows it and saves the
+    archive to OUTPUT_PATH. Shape it afterwards with
     filter, prune, latest-only or strip-blobs. Needs admin on every
     namespace backed up. Exits 1 when the job fails or does not finish
     within --timeout.

@@ -92,7 +92,10 @@ wip-toolkit restore <archive.zip> [--mode restore|merge|fresh] [--dry-run] [--fo
 
 `backup` starts the server's backup engine for a namespace (and any
 `--also` namespaces), follows the job and downloads the archive: complete
-and restorable, every entity in every status and version. Shape it
+and restorable, every entity in every status and every template version the
+archive needs. An inactive template version nothing pins is left out unless
+`--include-inactive-templates`, and the job result says how many were;
+`--skip-documents` leaves out the documents and their Registry rows. Shape it
 afterwards with the transforms below. Needs admin on every namespace backed
 up.
 

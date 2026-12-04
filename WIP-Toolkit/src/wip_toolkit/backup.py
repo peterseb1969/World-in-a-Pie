@@ -4,8 +4,9 @@ The toolkit no longer collects a namespace itself: the document-store's
 backup engine reads the databases directly and writes a restorable archive —
 every entity in every status, and every template version the archive needs
 (an inactive version nothing pins is left out unless the request asks for
-them). This module starts that job, follows it, and downloads
-the archive it produced. Everything selective happens afterwards, offline,
+them). skip_documents leaves out the documents and their Registry entries.
+This module starts that job, follows it, and downloads the archive it
+produced. Everything selective happens afterwards, offline,
 in the transform verbs (`filter`, `prune`, `latest-only`, `strip-blobs`).
 """
 

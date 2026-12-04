@@ -152,19 +152,47 @@ async def test_a_draft_refuses_the_pair_against_any_other_status(session_mongo_c
 
 @pytest.mark.asyncio
 async def test_the_unit_fake_answers_the_leave_out_scan(tmp_path):
-    """The scan reads templates with a bare projected find; a fake that only
-    answers find().sort() made a unit run of run_backup claim a scan it never
-    saw rows for."""
+    """The scan reads templates with a bare projected find and the documents'
+    pins through an aggregation; a fake that only answers find().sort() made a
+    unit run of run_backup claim a scan it never saw rows for."""
     rows = _rows("kb")
     mongo, _ = _make_mongo_mock(
         docs_per_collection={"templates": rows},
         counts_per_collection={e: 0 for e in BACKUP_ENTITY_ORDER} | {"templates": len(rows)},
         namespace_config_doc={"prefix": "kb"},
+        aggregate_rows={"documents": [{"_id": {"t": "T1", "v": 1}}]},
     )
 
     manifest, events = await _backup(mongo, "kb", tmp_path / "unit.zip")
 
+    # The documents' pin keeps T1 v1, which nothing in the rows needed; T2 v1
+    # stays left out because its template keeps only its highest version.
     assert {(x["template_id"], x["version"])
-            for x in manifest.namespaces[0].template_versions_left_out} == {("T1", 1), ("T2", 1)}
+            for x in manifest.namespaces[0].template_versions_left_out} == {("T2", 1)}
+    assert manifest.include_all_versions is False
     (complete,) = [e for e in events if e.phase == "complete"]
-    assert complete.details["template_versions_left_out"] == 2
+    assert complete.details["template_versions_left_out"] == 1
+
+
+@pytest.mark.asyncio
+async def test_the_unit_fake_reanswers_a_collection_a_second_run_reads(tmp_path):
+    """One Mongo client serves every backup of the service, and the fake caches
+    its collection mocks, so a run after the first reads the same mocks again.
+    A cursor built when the mock is made is exhausted by then: the second run
+    would lose a pin the first run saw and leave out its template version."""
+    rows = _rows("kb")
+    mongo, _ = _make_mongo_mock(
+        docs_per_collection={"templates": rows},
+        counts_per_collection={e: 0 for e in BACKUP_ENTITY_ORDER} | {"templates": len(rows)},
+        namespace_config_doc={"prefix": "kb"},
+        aggregate_rows={"documents": [{"_id": {"t": "T1", "v": 1}}]},
+    )
+
+    first, _ = await _backup(mongo, "kb", tmp_path / "first.zip")
+    second, _ = await _backup(mongo, "kb", tmp_path / "second.zip")
+
+    def left_out(manifest):
+        return {(x["template_id"], x["version"])
+                for x in manifest.namespaces[0].template_versions_left_out}
+
+    assert left_out(first) == left_out(second) == {("T2", 1)}
