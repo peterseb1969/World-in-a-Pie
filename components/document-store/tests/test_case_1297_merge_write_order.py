@@ -12,8 +12,10 @@ stands between the steps, because a reporting problem is reported, not
 acted on.
 
 A step is recorded once it has written: a namespace with no definitions to
-write is not reported as having received them, and documents that landed are
-reported even when a step after them fails.
+write is not reported as having received them, and the documents step is
+recorded by the rows that land in it — so a later batch of that step failing,
+like a step after it, still reports them, while a step that lands no row is
+not reported at all.
 """
 
 from __future__ import annotations
@@ -22,30 +24,43 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from pymongo.errors import BulkWriteError
 
 from document_store.services.backup_engine import (
+    COLLECTION_MAP,
     DirectRestoreEngine,
     RestoreEngineError,
     _StagedMerge,
 )
 from document_store.services.merge_definitions import DefinitionsPlan
-from document_store.services.merge_plan import EntityPlan
+from document_store.services.merge_plan import Clash, EntityPlan
 
 POLICY = {"on_clash": "skip", "older_versions": "retire"}
 
 
-def _stage(tgt: str, *, definitions: bool = True) -> _StagedMerge:
+def _stage(tgt: str, *, definitions: bool = True, rows: int = 1) -> _StagedMerge:
     plan = DefinitionsPlan()
     if definitions:
         plan.to_add["terms"].append({"term_id": f"TERM-{tgt}", "value": "v"})
     return _StagedMerge(
         src=tgt, tgt=tgt, definitions=plan, remapper=MagicMock(),
-        built={"documents": EntityPlan("documents", to_insert=[{"template_id": f"T-{tgt}"}])},
+        built={"documents": EntityPlan("documents", to_insert=[
+            {"document_id": f"D{i}", "template_id": f"T-{tgt}"} for i in range(rows)
+        ])},
         doc_groups={}, streamed=None, arriving={}, wanted={},
     )
 
 
-def _engine(calls: list[tuple], *, fail_at: tuple | None = None) -> DirectRestoreEngine:
+def _engine(
+    calls: list[tuple],
+    *,
+    fail_at: tuple | None = None,
+    real_documents: bool = False,
+) -> DirectRestoreEngine:
+    """An engine whose pipeline steps are recorded, and one of which can be
+    made to fail. ``real_documents`` leaves ``_apply_merge`` alone, so the
+    documents step runs against the collection the test puts in ``_mongo``;
+    the file recount it does afterwards is stood aside."""
     eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
 
     def step(name):
@@ -54,20 +69,67 @@ def _engine(calls: list[tuple], *, fail_at: tuple | None = None) -> DirectRestor
             calls.append(call)
             if call == fail_at:
                 raise RestoreEngineError(f"{name} refused in {namespace}", details={"cause": name})
+            if name == "documents":
+                # The step got through its writes: that is what it represents.
+                eng._record_documents_landed(1)
         return record
 
     eng._apply_definitions = step("definitions")
     eng._apply_merge_definitions = step("definition rows")
-    eng._apply_merge = step("documents")
+    if not real_documents:
+        eng._apply_merge = step("documents")
     eng._release_retired_synonyms = step("synonyms")
     eng._reporting_phase_verify = step("verify")
 
     async def provenance(*args, target, **kwargs):
         calls.append(("provenance", target))
 
+    async def recount(namespace):
+        return None
+
     eng._write_restore_provenance = provenance
+    eng._recount_file_references = recount
     eng.result = {"namespaces": {"a": {}, "b": {}}}
     return eng
+
+
+class _CollectionThatLosesItsSecondBatch:
+    """A documents collection whose first insert lands and whose second fails,
+    as a lost connection or a timeout between two batches does."""
+
+    def __init__(self) -> None:
+        self.inserted: list[list[dict[str, Any]]] = []
+
+    async def insert_many(self, rows: list[dict[str, Any]], ordered: bool = False) -> None:
+        if self.inserted:
+            raise RuntimeError("connection reset by peer")
+        self.inserted.append(list(rows))
+
+
+class _CollectionHoldingOneAppendedHead:
+    """A documents collection that keeps one of the heads a failed batch of
+    overwrites tried to write, and answers the reads that error path makes."""
+
+    def __init__(self, landed: list[dict[str, Any]]) -> None:
+        self.landed = landed
+
+    async def find(self, spec: dict, projection: dict) -> Any:
+        for row in self.landed:
+            yield row
+
+    async def update_many(self, spec: dict, update: dict) -> Any:
+        return MagicMock(modified_count=1)
+
+
+class _CollectionRejectingOneRowOfTheBatch:
+    """A collection whose batch insert comes back with one row refused, as a
+    duplicate key does: with ``ordered=False`` the driver wrote the rest of the
+    batch and reports the one it did not."""
+
+    async def insert_many(self, rows: list[dict[str, Any]], ordered: bool = False) -> None:
+        raise BulkWriteError(
+            {"writeErrors": [{"index": 0, "code": 11000, "errmsg": "duplicate key"}]}
+        )
 
 
 async def _write(eng: DirectRestoreEngine, *, definitions: bool = True) -> None:
@@ -128,15 +190,141 @@ async def test_a_failure_in_a_later_namespace_names_the_earlier_one_complete():
 
 @pytest.mark.asyncio
 async def test_a_definitions_step_with_nothing_to_write_is_not_recorded():
-    """No namespace had definitions to write, so a failure in the first
-    namespace's documents comes before any write: it is the plain refusal,
-    not a partial merge."""
+    """Nothing had been written when this failure comes: no namespace had
+    definitions to write, and the first namespace's documents step fails
+    without a row landing. That is the plain refusal, not a partial merge;
+    where a row did land, the failure names the documents step."""
     calls: list[tuple] = []
     with pytest.raises(RestoreEngineError) as refused:
         await _write(_engine(calls, fail_at=("documents", "a")), definitions=False)
     assert ("definitions", "a") in calls
     assert refused.value.details == {"cause": "documents"}
     assert "already written" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_later_batch_failing_names_the_documents_that_landed():
+    """The common merge: its definitions match the target's, so the definitions
+    step writes nothing, and its documents go in batch by batch. The second
+    batch fails after the first landed, and those rows stay in the live
+    namespace — so the failure names the documents step as written."""
+    calls: list[tuple] = []
+    eng = _engine(calls, real_documents=True)
+    docs_db, docs_coll = COLLECTION_MAP["documents"]
+    documents = _CollectionThatLosesItsSecondBatch()
+    eng._mongo = {docs_db: {docs_coll: documents}}
+    with pytest.raises(RestoreEngineError) as refused:
+        await eng._write_staged_merges(
+            [_stage("a", definitions=False, rows=2), _stage("b", definitions=False, rows=2)],
+            MagicMock(), MagicMock(), MagicMock(),
+            policy=POLICY, batch_size=1, skip_documents=False,
+        )
+    err = refused.value
+    assert len(documents.inserted) == 1
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": ["documents"], "b": []}
+    assert "'a': documents, files and the remaining entries" in str(err)
+    assert "connection reset by peer" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_a_documents_step_that_lands_no_row_is_not_recorded():
+    """The other side of the same rule: a documents step with nothing to insert
+    writes no row, so a failure in a step after it does not name the documents
+    as written. A step is recorded by what landed, not by having run."""
+    calls: list[tuple] = []
+    eng = _engine(calls, fail_at=("synonyms", "a"), real_documents=True)
+    docs_db, docs_coll = COLLECTION_MAP["documents"]
+    documents = _CollectionThatLosesItsSecondBatch()
+    eng._mongo = {docs_db: {docs_coll: documents}}
+    with pytest.raises(RestoreEngineError) as refused:
+        await eng._write_staged_merges(
+            [_stage("a", rows=0), _stage("b")],
+            MagicMock(), MagicMock(), MagicMock(),
+            policy=POLICY, batch_size=1, skip_documents=False,
+        )
+    assert documents.inserted == []
+    assert refused.value.details["written"] == {
+        "a": ["definitions"], "b": ["definitions"],
+    }
+    assert "documents" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_the_rows_a_failed_overwrite_batch_left_record_the_documents():
+    """A lost connection inside one batch of appended heads: the batch raised,
+    but the head already in the namespace is a row the documents step wrote, so
+    the step is named on the way out."""
+    eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
+    written: list[str] = []
+    eng._documents_step = written
+    rows = [{"document_id": "D1", "version": 3}, {"document_id": "D2", "version": 3}]
+    collection = _CollectionHoldingOneAppendedHead([{"document_id": "D1", "version": 3}])
+
+    err = await eng._partial_overwrite_error(
+        RuntimeError("connection reset by peer"), collection, "a", rows, "retire",
+    )
+
+    assert written == ["documents"]
+    assert "1 of 2 overwriting version(s) in that batch were written" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_the_rows_a_bulk_error_left_in_a_batch_record_the_documents():
+    """A batch Mongo refused row by row still took the others: those rows are
+    the documents step's write, so the step is named as the error leaves."""
+    eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
+    written: list[str] = []
+    eng._documents_step = written
+    rows = [{"document_id": "D1"}, {"document_id": "D2"}]
+
+    with pytest.raises(RestoreEngineError) as refused:
+        await eng._insert_batch(_CollectionRejectingOneRowOfTheBatch(), rows, "documents")
+
+    assert written == ["documents"]
+    assert "Bulk insert failed for documents" in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_document_replaced_in_place_records_the_documents():
+    """A versioned:false clash the policy takes over is replaced in place, not
+    inserted: that row is one the documents step wrote, so it names the step."""
+    eng = DirectRestoreEngine(MagicMock(), None, lambda e: None)
+    written: list[str] = []
+    eng._documents_step = written
+    archive_head = {
+        "document_id": "D1", "template_id": "TPL-1", "version": 1, "status": "active",
+    }
+    target_head = {
+        "document_id": "D1", "template_id": "TPL-1", "version": 1, "revision": 1,
+        "status": "active",
+    }
+    plan = EntityPlan(
+        "documents", diffable=False,
+        clashes=[Clash(entity=archive_head, targets=[target_head])],
+    )
+    replaced: list[dict[str, Any]] = []
+
+    class _CollectionReplacingInPlace:
+        async def replace_one(self, spec: dict, row: dict[str, Any]) -> Any:
+            replaced.append(row)
+            return MagicMock(matched_count=1)
+
+    async def versioned(namespace, template_ids):
+        return {"TPL-1": False}
+
+    async def full_heads(collection, namespace, clashes):
+        return {}
+
+    eng._template_versioned_flags = versioned
+    eng._full_target_heads = full_heads
+    docs_db, docs_coll = COLLECTION_MAP["documents"]
+    eng._mongo = {docs_db: {docs_coll: _CollectionReplacingInPlace()}}
+
+    await eng._overwrite_documents("ns", plan, {}, on_clash="overwrite", batch_size=10)
+
+    assert len(replaced) == 1
+    assert written == ["documents"]
 
 
 @pytest.mark.asyncio
