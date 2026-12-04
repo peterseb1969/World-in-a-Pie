@@ -92,11 +92,11 @@ for entry in $SERVICES; do
   out="${SCHEMA_DIR}/${name}.json"
   printf "  %-20s %s ... " "$name" "${container}:${port}"
 
-  # The image must be built on the current pin: the OpenAPI document it
-  # serves comes from its own FastAPI, and the spec gates compare that
-  # document with schemas/ on the pinned versions. Fetching from an image
-  # behind the pin would rewrite a spec to something the gates then reject,
-  # looking like a route change.
+  # The image must be built on the current pin: the document it serves comes
+  # from its own FastAPI, while the spec gates build theirs at the pinned
+  # versions. Fetching from an image behind the pin would leave schemas/
+  # holding another generation's document, which the gates then disagree with
+  # on a diff no edit explains.
   if ! installed="$(podman exec "${container}" python -c "${VERSION_PROBE}" "${PIN_NAMES[@]}" 2>/dev/null)"; then
     echo "FAILED (cannot read package versions from ${container})"
     failed=$((failed + 1))
