@@ -156,6 +156,7 @@ Check it before you commit. This covers docstrings, comments, release fragments,
 - **Say what the code does now, not what was intended.** Take counts, names, versions and line numbers from a command you ran, not from memory.
 - **Fewer claims, each one checkable.** A fragment says what changed, who notices, and the **Action**. A docstring says what the function does and what it refuses. Leave out "now fully", "at every site", "guarantees", and history.
 - **Before each commit, re-read every text line you added or changed against the diff.**
+- **A wording fix needs no test.** When an item only corrects text (a docstring, a comment, a message's wording, a doc), change the text and add no test. Add a test only when the fix changes behaviour or a served contract, and then test the contract (the status, the field, the error code, the route), not the sentence. Do not assert on prose: no substring or word-order checks on docs, docstrings or messages, unless the exact text is itself the contract. Do not raise a size or line budget to make your text fit; shorten the text. Rewording a test's own docstring is fine, but it is not a test.
 
 ### 4.8 Rule cards: re-stamp only what changed, in the same commit
 
