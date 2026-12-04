@@ -2,14 +2,14 @@
 docs/technology-stack.md sha256:5590feb0be212b0e reviewed:ab86795d
 docs/ui-guidance.md sha256:8667dff0c17994c4 reviewed:a66e110f
 docs/WIP_DevGuardrails.md sha256:873d346663908ed7 reviewed:a1e48adc
-docs/WIP_PoNIFs.md sha256:5834cbc38977bdad reviewed:cdbecddf
+docs/WIP_PoNIFs.md sha256:3e29525414301d60 reviewed:fd34fb07
 libs/wip-client/README.md sha256:a84b293abfbabba5 reviewed:b0b81044
 libs/wip-react/README.md sha256:06afc78d43905b4b reviewed:b0b81044
 libs/wip-proxy/README.md sha256:e63cb4241bccc1e7 reviewed:4bb50871
-docs/wip-deployable-app-contract.md sha256:9f79ebbe20ddaf6c reviewed:35eafafd
+docs/wip-deployable-app-contract.md sha256:f7356a3989065316 reviewed:72f84c5a
 docs/playbooks/app-builder/build-app.md sha256:4d59d990ca82e372 reviewed:43aca6a0
 docs/playbooks/app-builder/bootstrap.md sha256:6b9cda0da7c6c00d reviewed:06668a40
-scaffold/templates/claude-md/app.md sha256:4160d195e4f45afd reviewed:5dad1846
+scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74
 -->
 # WIP build card — Phase 4: writing the app
 

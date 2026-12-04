@@ -921,6 +921,22 @@ def test_network_transport_accepts_any_key_the_registry_accepts(network_app) -> 
     assert client_module._caller_key_required is True
 
 
+def test_network_health_carries_the_build_block(clean_api_key_env, monkeypatch) -> None:
+    """Like every platform service, the network transports name their build:
+    the build block is read when the app is built, from the image's stamp."""
+    from starlette.testclient import TestClient
+
+    from wip_mcp import __version__
+
+    monkeypatch.setenv("WIP_BUILD_SHA", "abc1234")
+    monkeypatch.setenv("MCP_ALLOW_UNAUTHENTICATED", "1")
+    with TestClient(server_module.build_network_app("sse")) as http:
+        body = http.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["build"]["version"] == __version__
+    assert body["build"]["sha"] == "abc1234"
+
+
 @pytest.mark.asyncio
 async def test_key_check_asks_the_registry_and_remembers_only_valid_keys(monkeypatch) -> None:
     calls: list[str] = []

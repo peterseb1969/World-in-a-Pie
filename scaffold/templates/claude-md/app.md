@@ -110,6 +110,8 @@ Otherwise start with:
 
 **Context management:** When context reaches ~70-80%, the human should tell you to run `/wip-wake` or save state (DESIGN.md, memory files) before compaction hits.
 
+**Rebase before you test, and again before you push.** When the implementation is done and before the full test run, `git pull --rebase` and resolve any conflict now. A test run on a stale base proves nothing about what you will push. Before the push, pull again: if anything came in that touches what you changed or tested, run those tests again; if nothing came in, push.
+
 ## Namespace Bootstrap on Launch
 
 Every WIP-consuming app must follow the **offer-on-empty / use-on-exists** discipline at runtime. This is a **runtime** discipline (triggered at app launch, when a user is present to act), **not a setup precondition** — a namespace absent at `/wip-setup` time is expected and creates no obligation; it is created here, at bootstrap, only when there is data to put in it. Three rules:

@@ -1170,9 +1170,10 @@ async def start_validation(
 
 # The 410 for an archive that is no longer retained.
 _ARCHIVE_GONE = (
-    "Archive no longer retained. Without file storage enabled, "
-    "restore inputs are deleted when the job finishes and backup "
-    "archives are swept after the retention window."
+    "Archive no longer retained. With file storage enabled, archives stay "
+    "in the bucket until removed there (a bucket lifecycle rule or a manual "
+    "removal); without it, restore inputs are deleted when the job finishes "
+    "and backup archives are swept after the retention window."
 )
 
 

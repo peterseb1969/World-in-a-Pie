@@ -1,12 +1,14 @@
-"""An ambiguity among entities the caller cannot read answers as a miss.
+"""An ambiguity among entities hidden from the caller answers as a miss.
 
 Provenance: CASE-1414 (the class #3 asked to enumerate). An identifier several
 entities bear is answered as ambiguous, naming the candidates: their canonical
 ids, the keys that carried the value, their namespaces. Resolved by a prefix
 naming a namespace the caller cannot read, that answer confirmed the entities
 exist and gave them away, while a value nothing bears answers as a miss. Every
-door helper now drops the candidates the caller cannot read and answers an
-ambiguity left with none as the miss.
+door helper now drops the hidden candidates and answers an ambiguity left with
+none as the miss. Hidden means the caller cannot read the namespace and it is
+closed to inbound references (CASE-1541's rule; its own tests cover `wip` and
+inbound-open namespaces).
 
 Also pins SubmittedIds: a bulk error result names the ids as submitted, except
 an ambiguity's candidate list, which is the Registry's answer and stays as it
@@ -49,15 +51,20 @@ def _candidates(*namespaces: str) -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def caller(monkeypatch):
-    """An authenticated caller who can read 'open' and nothing else."""
+    """An authenticated caller who can read 'open' and nothing else; every
+    other namespace is closed to inbound references."""
     monkeypatch.setenv("REGISTRY_API_KEY", "test-key")
     clear_resolution_cache()
 
     async def permission(_identity, namespace):
         return "read" if namespace == "open" else "none"
 
+    async def settings(_namespace, **_kw):
+        return {"inbound_references": "closed"}
+
     token = set_current_identity(UserIdentity(user_id="u", username="u", auth_method="api_key"))
-    with patch("wip_auth.permissions.resolve_permission", side_effect=permission):
+    with patch("wip_auth.permissions.resolve_permission", side_effect=permission), \
+            patch("wip_auth.fastapi_helpers.namespace_settings", side_effect=settings):
         yield
     reset_current_identity(token)
     clear_resolution_cache()

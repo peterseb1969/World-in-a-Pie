@@ -194,12 +194,38 @@ def test_gate_in_a_short_circuited_assignment_is_reported():
                 raise HTTPException(404, "Thing not found")
             return await ThingService.export(thing_id)
     """, id="not-of-or-operand"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if existing is None or await can_read(identity, existing.namespace):
+                raise HTTPException(404, "Thing not found")
+            return await ThingService.export(thing_id)
+    """, id="or-operand-answering-gate-inverted"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if existing is None or is_superadmin(identity):
+                raise HTTPException(404, "Thing not found")
+            return await ThingService.export(thing_id)
+    """, id="or-operand-superadmin-inverted"),
+    pytest.param("""
+        @router.get("/{thing_id}")
+        async def get_thing(thing_id: str, identity: str = Depends(require_api_key)):
+            existing = await Thing.find_one({"thing_id": thing_id})
+            if not (existing is not None and not await can_read(identity, existing.namespace)):
+                raise HTTPException(404, "Thing not found")
+            return await ThingService.export(thing_id)
+    """, id="not-of-and-answering-gate-inverted"),
 ])
 def test_gate_in_a_later_operand_without_a_certain_exit_is_reported(body: str) -> None:
     """A gate after the first operand counts only when the test cannot come out
     false without it and the body always ends the call: with `and`, a falsy
     first operand skips the gate; a body that can fall through, or that
-    answers data, reaches the answer without it."""
+    answers data, reaches the answer without it. An answering gate (can_read,
+    is_superadmin) that came out false refused: going on past it is the
+    inverted check, not a pass."""
     violations = _permission_violations(body)
     assert [v["function"] for v in violations] == ["get_thing"]
 

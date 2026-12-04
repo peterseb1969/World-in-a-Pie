@@ -34,7 +34,10 @@ These doors now answer such an entity exactly as an unknown one:
 hidden when the caller cannot read its namespace and that namespace does not
 accept references from every writer. `wip` and a namespace with
 `inbound_references: open` stay visible, so a caller still filters its own
-documents by a shared template it cannot read. A door that fetches an entity
+documents by a shared template it cannot read. A reference a document already
+carries does not count: after a key loses read on a closed namespace, filtering
+by a template its own documents still carry answers 404, and a file update that
+keeps such an `allowed_templates` entry is refused. A door that fetches an entity
 by its id keeps the stricter rule (read on its namespace), because it shows the
 entity's contents; `wip://conventions` states both.
 

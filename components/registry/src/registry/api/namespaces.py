@@ -276,7 +276,9 @@ async def list_namespaces(
     include_archived: bool = Query(False, description="Include archived namespaces"),
     identity: UserIdentity = Depends(require_api_key)
 ) -> list[NamespaceResponse]:
-    """List namespaces the caller can access."""
+    """List namespaces the caller can read. An archived namespace is listed
+    only when ``include_archived`` is set; a namespace locked for deletion
+    only for a platform administrator, marked ``locked``."""
     # For include_archived, the $ne guards against legacy soft-deleted
     # records (a retired write path — deletion is physical removal today),
     # not a current lifecycle state. See the status field on the Namespace

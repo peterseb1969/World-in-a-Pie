@@ -76,18 +76,84 @@ async def test_place_entries_reads_entries_the_bulk_lookup_misses(httpx_mock):
     assert placed == {"id-a": "ns-a", "id-merged": "ns-c"}
 
 
-@pytest.mark.asyncio
-async def test_place_entries_refuses_when_the_registry_cannot_answer(httpx_mock):
-    from wip_auth.registry_client import RegistryError
-
+def _bulk_misses(httpx_mock):
     httpx_mock.add_response(
         url=f"{BASE}/api/registry/entries/lookup/by-id",
         json={"results": [{"index": 0, "status": "not_found"}]},
     )
-    httpx_mock.add_response(url=f"{BASE}/api/registry/entries/id-x", status_code=503)
+
+
+# The per-id read follows the bulk lookup's rule: a read the Registry did not
+# answer is the outage, a read it refused is RegistryError, and a 404 is the
+# definite answer "no entry".
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    {"status_code": 503},
+    {"status_code": 500},
+    {"status_code": 429},
+    {"content": b"<html>gateway gave up</html>"},
+    {"json": ["not", "an", "entry"]},
+], ids=["503", "500", "429", "unreadable", "not-an-object"])
+async def test_an_unanswered_per_id_read_is_an_outage(httpx_mock, answer):
+    from wip_auth.registry_client import RegistryError, RegistryUnavailableError
+
+    _bulk_misses(httpx_mock)
+    httpx_mock.add_response(url=f"{BASE}/api/registry/entries/id-x", **answer)
     client = RegistryClientBase(base_url=BASE, api_key="k")
-    with pytest.raises(RegistryError):
+    with pytest.raises(RegistryUnavailableError) as failed:
         await client.place_entries(["id-x"])
+    assert not isinstance(failed.value, RegistryError)
+    assert failed.value.operation == "entry read"
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_connection_on_the_per_id_read_is_an_outage(httpx_mock):
+    from wip_auth.registry_client import RegistryUnavailableError
+
+    _bulk_misses(httpx_mock)
+    httpx_mock.add_exception(httpx.ConnectError("connection refused"),
+                             url=f"{BASE}/api/registry/entries/id-x")
+    client = RegistryClientBase(base_url=BASE, api_key="k")
+    with pytest.raises(RegistryUnavailableError):
+        await client.place_entries(["id-x"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 403])
+async def test_a_refused_per_id_read_is_an_answer(httpx_mock, status_code):
+    from wip_auth.registry_client import RegistryError, RegistryUnavailableError
+
+    _bulk_misses(httpx_mock)
+    httpx_mock.add_response(url=f"{BASE}/api/registry/entries/id-x", status_code=status_code)
+    client = RegistryClientBase(base_url=BASE, api_key="k")
+    with pytest.raises(RegistryError) as failed:
+        await client.place_entries(["id-x"])
+    assert not isinstance(failed.value, RegistryUnavailableError)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route_missing", [False, True], ids=["candidates", "by-id-fallback"])
+async def test_an_unreadable_candidates_or_by_id_answer_is_an_outage(httpx_mock, route_missing):
+    """resolve_candidates calls every failure the outage; a 200 whose body
+    is not the answer is one too, on its own read and on the by-id fallback
+    for a Registry without the candidates route."""
+    from wip_auth.registry_client import RegistryUnavailableError
+
+    if route_missing:
+        httpx_mock.add_response(
+            url=f"{BASE}/api/registry/entries/lookup/candidates", status_code=404,
+        )
+        httpx_mock.add_response(
+            url=f"{BASE}/api/registry/entries/lookup/by-id", content=b"<html>",
+        )
+    else:
+        httpx_mock.add_response(
+            url=f"{BASE}/api/registry/entries/lookup/candidates", json={"results": "x"},
+        )
+    client = RegistryClientBase(base_url=BASE, api_key="k")
+    with pytest.raises(RegistryUnavailableError):
+        await client.resolve_candidates("ns", None, "value")
 
 
 @pytest.mark.asyncio
@@ -270,10 +336,10 @@ async def test_place_entries_reads_an_id_the_bulk_lookup_failed_on(httpx_mock):
 
 @pytest.mark.asyncio
 async def test_place_entries_refuses_when_the_failed_id_cannot_be_read_either(httpx_mock):
-    from wip_auth.registry_client import RegistryError
+    from wip_auth.registry_client import RegistryUnavailableError
 
     _answer(httpx_mock, {"index": 0, "status": "error", "error_code": "internal_error"})
     httpx_mock.add_response(url=f"{BASE}/api/registry/entries/id-a", status_code=500)
     client = RegistryClientBase(base_url=BASE, api_key="k")
-    with pytest.raises(RegistryError):
+    with pytest.raises(RegistryUnavailableError):
         await client.place_entries(["id-a"])

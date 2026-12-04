@@ -4559,6 +4559,11 @@ class TemplateService:
                 )
                 if ids else {}
             )
+        except RegistryUnavailableError as e:
+            raise RegistryUnavailableError(
+                f"Cannot check the namespaces of the template's references: {e}",
+                e.operation,
+            ) from e
         except (RegistryError, httpx.HTTPError) as e:
             raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",

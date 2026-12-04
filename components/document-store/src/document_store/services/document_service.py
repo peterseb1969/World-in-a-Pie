@@ -105,12 +105,14 @@ class _ItemOutcome(NamedTuple):
     "failed" marks a write _repair_failed_writes must settle (the document
     gets an active version back). The response's counts come from the result
     rows, not from this. pending_event is the deferred NATS event (published
-    after the loop) or None.
+    after the loop) or None. repeats is, for "unchanged", the _id of the row
+    the item repeats: one planned earlier in the batch is not stored yet.
     """
 
     result: "BulkResultItem"
     pending_event: tuple | None
     counter: str
+    repeats: Any = None
 
 
 def _synonym_failure_fields(failure: SynonymFailure) -> dict[str, Any]:
@@ -243,11 +245,12 @@ async def _retire_planned_as_read(
 
 
 def _drop_lost_successors(
-    planned: list["_PlannedWrite"], lost: set[Any],
+    planned: list["_PlannedWrite"], lost: set[Any], unwritten: dict[Any, "BulkResultItem"],
 ) -> tuple[list["_PlannedWrite"], list["_ItemOutcome"]]:
     """The planned rows still to write, and a concurrency_conflict outcome for
     each one whose predecessor another write changed meanwhile, or that
-    builds on such a row earlier in the batch (it would skip a version)."""
+    builds on such a row earlier in the batch (it would skip a version).
+    Each dropped row goes into ``unwritten`` with its outcome."""
     if not lost:
         return planned, []
     kept: list[_PlannedWrite] = []
@@ -265,6 +268,7 @@ def _drop_lost_successors(
                 None,
                 "failed",
             ))
+            unwritten[plan.document.id] = conflicts[-1].result
             continue
         kept.append(plan)
     return kept, conflicts
@@ -1021,6 +1025,37 @@ def _failed_outcome(plan: "_PlannedWrite", fields: dict[str, Any]) -> "_ItemOutc
     return _ItemOutcome(
         BulkResultItem(index=plan.item_index, status="error", **fields), None, "failed",
     )
+
+
+def _note_unwritten(
+    planned: list["_PlannedWrite"],
+    outcomes: list["_ItemOutcome"],
+    unwritten: dict[Any, "BulkResultItem"],
+) -> None:
+    """Record each planned row whose outcome failed, by its _id, with the
+    failure it was answered (rows and outcomes pair up in order)."""
+    for plan, outcome in zip(planned, outcomes, strict=True):
+        if outcome.counter == "failed":
+            unwritten[plan.document.id] = outcome.result
+
+
+def _fail_repeats_of_unwritten(
+    results: list["BulkResultItem"],
+    repeats: list[tuple[int, Any]],
+    unwritten: dict[Any, "BulkResultItem"],
+) -> None:
+    """An item answered "unchanged" because it repeats a row planned earlier
+    in its batch fails when that row was not written: nothing it repeats is
+    stored. It carries that row's failure."""
+    for pos, row in repeats:
+        cause = unwritten.get(row)
+        if cause is None:
+            continue
+        results[pos] = BulkResultItem(
+            index=results[pos].index, status="error",
+            error=f"It repeats an item of this batch that was not written: {cause.error}",
+            error_code=cause.error_code, details=cause.details,
+        )
 
 
 def _collect_outcome(
@@ -4167,6 +4202,7 @@ class DocumentService:
                     ),
                     None,
                     "unchanged",
+                    repeats=existing.id,
                 )
             if existing.id is not None and existing.id not in retiring:
                 # As it was before this write, so a failed successor insert
@@ -4215,6 +4251,8 @@ class DocumentService:
         actor: str,
         now: datetime,
         timing: dict[str, float],
+        minted: set[str],
+        unwritten: dict[Any, "BulkResultItem"],
     ) -> list["_ItemOutcome"]:
         """Write the planned rows: one update retiring the versions they
         replace, then one unordered insert per BULK_WRITE_CHUNK rows.
@@ -4223,7 +4261,11 @@ class DocumentService:
         version) is written again through _insert_with_retry, which reads the
         latest version and retries; any other refused row reports its error.
         Then each written row gets its result, event and file reference
-        counts, as on the per-item path.
+        counts, as on the per-item path. A document whose Registry entry this
+        batch minted (``minted``) and none of whose rows was stored gets that
+        entry released, as the per-item path releases it. ``unwritten``
+        receives each planned row that was not written, by its _id, with the
+        failure it was answered.
         """
         if not planned:
             return []
@@ -4234,17 +4276,46 @@ class DocumentService:
         own = {plan.document.id for plan in planned if plan.document.id is not None}
         lost = await _retire_planned_as_read(retiring, actor, now) - own if retiring else set()
         timing["4a_retire_versions"] = (time.perf_counter() - start) * 1000
-        planned, conflicts = _drop_lost_successors(planned, lost)
+        planned, conflicts = _drop_lost_successors(planned, lost, unwritten)
 
         outcomes: list[_ItemOutcome] = []
         retried: dict[Any, tuple[datetime | None, str | None]] = {}
+        uncertain: set[str] = set()
         try:
-            await self._insert_planned(namespace, planned, actor, now, timing, outcomes, retried)
+            await self._insert_planned(
+                namespace, planned, actor, now, timing, outcomes, retried, uncertain,
+            )
         finally:
             # Also when something above raised: the rows retired in 4a are
             # given back to every entity whose successor was not written.
             await self._repair_failed_writes(namespace, planned, outcomes, retiring, retried)
+        _note_unwritten(planned, outcomes, unwritten)
+        await self._release_unwritten_entries(planned, outcomes, minted, uncertain)
         return outcomes + conflicts
+
+    async def _release_unwritten_entries(
+        self,
+        planned: list["_PlannedWrite"],
+        outcomes: list["_ItemOutcome"],
+        minted: set[str],
+        uncertain: set[str],
+    ) -> None:
+        """Release the Registry entry of each document this batch minted that
+        has a refused row and no stored one. Judged per document, not per row:
+        one batch can carry a new document's version 1 and 2, and a refused v1
+        beside a written v2 keeps the entry. A document with a row that may
+        have been stored (``uncertain``: the store could not say, or another
+        writer holds the key) keeps it too, since releasing could orphan a
+        stored row."""
+        written: set[str] = set()
+        refused: set[str] = set()
+        for plan, outcome in zip(planned, outcomes, strict=True):
+            if outcome.counter == "failed":
+                refused.add(plan.document.document_id)
+            else:
+                written.add(plan.document.document_id)
+        for document_id in sorted((refused & minted) - written - uncertain):
+            await self._release_minted_entry(document_id)
 
     async def _insert_planned(
         self,
@@ -4255,10 +4326,12 @@ class DocumentService:
         timing: dict[str, float],
         outcomes: list["_ItemOutcome"],
         retried: dict[Any, tuple[datetime | None, str | None]],
+        uncertain: set[str],
     ) -> None:
         """Stage 4b-c of _write_planned: insert the planned rows and append one
         outcome per row to ``outcomes``, in order. ``retried`` receives the rows
-        a duplicate-key retry retired (_insert_with_retry)."""
+        a duplicate-key retry retired (_insert_with_retry); ``uncertain`` the
+        document ids of refused rows that may still have been stored."""
         start = time.perf_counter()
         # Each row's file references are counted before it is written
         # (_hold_file_references); a row whose file went away is not written.
@@ -4274,7 +4347,9 @@ class DocumentService:
                 continue
             err = refused.get(pos)
             if err is not None:
-                written = await self._write_refused_row(plan, err, namespace, actor, now, retried)
+                written = await self._write_refused_row(
+                    plan, err, namespace, actor, now, retried, uncertain,
+                )
                 if isinstance(written, _ItemOutcome):
                     outcomes.append(written)
                     continue
@@ -4335,12 +4410,16 @@ class DocumentService:
     async def _write_refused_row(
         self, plan: "_PlannedWrite", err: dict, namespace: str, actor: str, now: datetime,
         retried: dict[Any, tuple[datetime | None, str | None]],
+        uncertain: set[str],
     ) -> "Document | _ItemOutcome":
         """A planned row the bulk insert refused: written again through
         _insert_with_retry when a concurrent writer took its version (a
         duplicate key; ``retried`` receives the rows that retry retired), else
         its failure. Its file references were counted before the insert; a row
-        that is not written releases them."""
+        that is not written releases them. A row that may still be stored (a
+        duplicate key whose retry failed: another writer holds that key; or a
+        failed insert the store could not account for) adds its document to
+        ``uncertain``."""
         document = plan.document
         if err.get("code") == 11000:
             try:
@@ -4366,7 +4445,10 @@ class DocumentService:
                 )
             except Exception as exc:
                 fields = error_fields(exc)
+                uncertain.add(document.document_id)
         else:
+            if err.get("may_have_landed"):
+                uncertain.add(document.document_id)
             fields = {"error_code": "internal_error",
                       "error": f"Document write failed: {err.get('errmsg', err)}"}
         await self._update_file_reference_counts(document.file_references, delta=-1)
@@ -4414,7 +4496,8 @@ class DocumentService:
             )
             return {
                 offset: {"errmsg": f"{exc}; whether this document was stored "
-                                           "is unknown, read it before sending it again"}
+                                           "is unknown, read it before sending it again",
+                         "may_have_landed": True}
                 for offset in range(len(chunk))
             }
         return {
@@ -5109,9 +5192,13 @@ class DocumentService:
         # NATS events are collected and published concurrently after the loop
         # to avoid per-document ACK wait (~10ms each).
         start = time.perf_counter()
+        minted = {
+            reg["registry_id"] for reg in registry_results
+            if reg.get("status") == "created" and reg.get("registry_id")
+        }
         pending_events = await self._create_validated_items(
             validation_results, registry_results, existing_by_doc_id,
-            namespace, actor, datetime.now(UTC), continue_on_error, results, timing,
+            namespace, actor, datetime.now(UTC), continue_on_error, results, timing, minted,
         )
         timing["4_create_documents"] = (time.perf_counter() - start) * 1000
 
@@ -5121,10 +5208,6 @@ class DocumentService:
         # edge or an identity-less document, the only synonym it has). A
         # refused synonym fails that document, as it fails a single create.
         start = time.perf_counter()
-        minted = {
-            reg["registry_id"] for reg in registry_results
-            if reg.get("status") == "created" and reg.get("registry_id")
-        }
         pending_events = await self._register_batch_auto_synonyms(
             results, validation_results, namespace, actor, pending_events, minted,
         )
@@ -5284,9 +5367,11 @@ class DocumentService:
         continue_on_error: bool,
         results: list[BulkResultItem],
         timing: dict[str, float],
+        minted: set[str],
     ) -> list[tuple[EventType, dict]]:
         """Write every validated document, appending its result row; returns
-        the events to publish.
+        the events to publish. ``minted`` names the documents whose Registry
+        entry this batch created.
 
         Plain creates and new versions are planned in memory and written in
         bulk after the loop (_write_planned); everything else, and every item
@@ -5302,6 +5387,10 @@ class DocumentService:
             if continue_on_error else None
         )
         planned: list[_PlannedWrite] = []
+        planned_rows: set[Any] = set()
+        # (position in results, planned row) of each "unchanged" item that
+        # repeats a row planned earlier in this batch.
+        repeats: list[tuple[int, Any]] = []
         retiring: dict[Any, Document] = {}
 
         for idx, ((i, item, validation_result), registry_result) in enumerate(
@@ -5329,11 +5418,18 @@ class DocumentService:
                 continue
             if isinstance(outcome, _PlannedWrite):
                 planned.append(outcome)
+                planned_rows.add(outcome.document.id)
             else:
+                if outcome.repeats in planned_rows:
+                    repeats.append((len(results), outcome.repeats))
                 _collect_outcome(outcome, results, pending_events)
 
-        for outcome in await self._write_planned(planned, retiring, namespace, actor, now, timing):
+        unwritten: dict[Any, BulkResultItem] = {}
+        for outcome in await self._write_planned(
+            planned, retiring, namespace, actor, now, timing, minted, unwritten,
+        ):
             _collect_outcome(outcome, results, pending_events)
+        _fail_repeats_of_unwritten(results, repeats, unwritten)
         return pending_events
 
     async def _create_one_validated(
@@ -6036,13 +6132,9 @@ class DocumentService:
                 error_code="reference_violation",
                 details={"rule": exc.rule, "violations": exc.violations},
             )
-        except RegistryUnavailableError as exc:
-            # Isolation cannot be checked, so the re-pin is refused rather
-            # than let through unchecked.
-            return BulkResultItem(
-                index=index, status="error", document_id=doc.document_id,
-                **error_fields(exc),
-            )
+        # A gate that meets an outage (RegistryUnavailableError) refuses the
+        # re-pin rather than let it through unchecked: the error leaves here
+        # and migrate_documents answers it as the item's outage.
 
         # The re-pin carries the stored identity hash forward, so it must be the
         # hash the Registry would compute for this document under the target

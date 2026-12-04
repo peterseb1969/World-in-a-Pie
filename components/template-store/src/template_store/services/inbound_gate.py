@@ -19,6 +19,11 @@ A reference the template's previous version already held is not checked
 document create, every template write knows its previous version before it
 resolves anything, so one enforcing pass is enough.
 
+`carried` is a write's exemption only. A door that only selects, such as
+`GET /templates?extends=`, judges visibility at the time of the call, with
+no template in view: after a key loses read on a closed namespace, filtering
+by a parent its own templates still extend answers 404.
+
 A Registry that cannot be asked is a different answer from a namespace that said
 no: the gate propagates it as RegistryUnavailableError, so the write is refused
 and the batch it belongs to latches the outage instead of asking again.
@@ -130,6 +135,13 @@ class InboundGate:
             placed = await get_registry_client().lookup_entry_namespaces(
                 pending, raise_on_error=True,
             )
+        except RegistryUnavailableError as e:
+            # Already the outage: it keeps its operation and gains what the
+            # gate was checking.
+            raise RegistryUnavailableError(
+                f"Cannot check the namespaces of the template's references: {e}",
+                e.operation,
+            ) from e
         except (RegistryError, httpx.HTTPError) as e:
             # Nothing was learned about where the targets live because nothing
             # answered: that is the Registry outage, named as one so the write

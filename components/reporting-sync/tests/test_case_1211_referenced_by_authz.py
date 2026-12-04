@@ -152,3 +152,22 @@ async def test_a_registry_that_cannot_place_targets_refuses(monkeypatch):
     r = await _get(READER, f"{P}/entity/document/doc-1/references")
     assert r.status_code == 503
     assert "SECRET" not in r.text
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_outage_says_what_was_checked(monkeypatch):
+    """The outage wip-auth raises for an unanswered lookup keeps its 503 and
+    error_code, and says what the route was checking."""
+    from wip_auth.registry_client import RegistryClientBase, RegistryUnavailableError
+
+    async def outage(self, ids):
+        raise RegistryUnavailableError("HTTP 503", "entry namespace lookup")
+
+    monkeypatch.setattr(state, "search_service", _EntityWithRefs())
+    monkeypatch.setattr(RegistryClientBase, "place_entries", outage)
+    r = await _get(READER, f"{P}/entity/document/doc-1/references")
+    assert r.status_code == 503
+    body = r.json()
+    assert body["error_code"] == "registry_unavailable"
+    assert body["detail"].startswith("Cannot check where references point: ")
+    assert "SECRET" not in r.text

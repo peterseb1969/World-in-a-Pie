@@ -430,18 +430,24 @@ class TestMyNamespaces:
 
     @pytest.mark.asyncio
     async def test_my_namespaces_superadmin_sees_all(self, client: AsyncClient, auth_headers: dict):
-        """Test that superadmin (master API key) sees all active namespaces."""
+        """A superadmin's list is every namespace but one locked for deletion:
+        an archived namespace is there too, its row marked with its status."""
+        await Namespace(prefix="admin-shelved", status="archived").insert()
+        await Namespace(prefix="admin-locked", status="locked").insert()
         response = await client.get(
             "/api/registry/my/namespaces",
             headers=auth_headers,
         )
         assert response.status_code == 200
         data = response.json()
-        # Master API key is superadmin via wip-admins group, so sees all namespaces
-        prefixes = [ns["prefix"] for ns in data]
-        assert "default" in prefixes
-        assert "vendor1" in prefixes
-        assert "vendor2" in prefixes
+        listed = {ns["prefix"]: ns["status"] for ns in data}
+        # Master API key is superadmin via wip-admins group, so it sees every
+        # namespace except one locked for deletion
+        assert "default" in listed
+        assert "vendor1" in listed
+        assert "vendor2" in listed
+        assert listed["admin-shelved"] == "archived"
+        assert "admin-locked" not in listed
         # Each should have admin permission for superadmin
         for ns in data:
             assert ns["permission"] == "admin"

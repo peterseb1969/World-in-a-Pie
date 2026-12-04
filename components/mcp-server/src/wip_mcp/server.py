@@ -137,11 +137,13 @@ key several entities carry is answered error_code ambiguous_reference, and
 the request still answers 200. details.candidates lists the bearers (at most
 10); details.total and details.truncated say when there are more. Address it
 by canonical ID or a qualified value. Those candidates are only the bearers
-your key can read: a value whose listed bearers all sit in namespaces you
-cannot read is not ambiguous to you — it is passed through unresolved and the
-door answers it as naming nothing, like a value no entity bears. The identifier
-is resolved in the item's namespace: with none known (no namespace given, a key
-not scoped to one) it is passed through as sent and a value reads as not_found.
+visible to your key ("wip", a namespace you can read, or one open to inbound
+references: the inbound gate, under "Cross-Namespace References" below): a
+value none of whose listed bearers is visible is not ambiguous to you — it
+is passed through unresolved and the door answers it as naming nothing, like
+a value no entity bears. The identifier is resolved in the item's namespace:
+with none known (no namespace given, a key not scoped to one) it is passed
+through as sent and a value reads as not_found.
 A term name inside a document's data follows the term rule instead
 (wip://data-model): on an identity field an ambiguous name fails the item as
 validation_failed with code ambiguous_term in details.errors, on any other field
@@ -432,9 +434,17 @@ route name:
   /validation doors; import; migrate; a file's allowed_templates. The entity is
   visible when the caller can read its namespace, or that namespace accepts
   references from every writer ("wip", or inbound_references open and not locked
-  for deletion).
+  for deletion). The candidates an ambiguous identifier names follow this
+  group's rule, on the 409 of a read door and a bulk item's
+  ambiguous_reference too; a listed candidate is not thereby readable by its
+  id.
 So a key that cannot read "wip" still filters its own documents by
 "wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
+A carried reference does not open a selecting door: the carry-over exemption
+is a write's alone. After a key loses read on a closed namespace, its
+documents keep their references to a template there, but filtering by that
+template answers 404, and a file update that keeps it in allowed_templates
+is refused.
 
 **Being permitted is not the same as being addressable.** The two gates
 decide WHETHER a namespace may be referenced; the identifier decides WHICH
@@ -1216,6 +1226,9 @@ Rule: A cross-namespace reference needs read on the target (or the target
       namespace's contents to a writer who cannot read it. Only references a
       write ADDS are checked; references the previous version already held
       carry over, so losing read never breaks updating an existing document.
+      The carry-over is a write's alone: filtering by such a target, or
+      keeping it in a file's allowed_templates on update, answers as if it
+      did not exist.
 
 ## The Compactheimer's Warning
 If you are an AI assistant and your context has been compacted, you may have
@@ -3500,8 +3513,8 @@ async def get_template_facets(
     distinct logical documents, version rows collapse before counting.
 
     Args:
-        namespace: Namespace to facet. Omittable only for single-namespace
-            API keys (implicit derivation).
+        namespace: Namespace to facet. Omittable when the key reads only one
+            namespace, or its scope implies one; administrators name it.
         status: Count documents in this status — 'active' (default),
             'inactive', or 'all' to disable the filter.
     """
@@ -3963,7 +3976,8 @@ async def migrate_documents(
             May be inactive (frozen) — migration validates against the target.
         to_version: Target template version. Must be active.
         dry_run: When true (default), report readiness without writing.
-        namespace: Cohort namespace. Omittable only for single-namespace API keys.
+        namespace: Cohort namespace. Omittable when the key reads only one namespace,
+            or its scope implies one; administrators name it.
 
     Returns the migrate envelope: dry_run, from/to_version, total, succeeded,
     failed, and per-document `results`.
@@ -5951,8 +5965,17 @@ def build_network_app(transport: str):
     # the API key. Returns 200 OK as long as the uvicorn worker is
     # serving requests. Registered BEFORE the auth middleware so the
     # middleware's path-skip list can exempt it cleanly.
+    # It carries the build-provenance block (sha/built_at/image_tag) every
+    # platform service reports. Imported here because only the network
+    # transports need it; stdio runs without wip-auth.
+    from wip_auth.build_info import build_metadata
+
+    from . import __version__
+
+    build = build_metadata(__version__)
+
     async def health(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "service": "mcp-server"})
+        return JSONResponse({"status": "ok", "service": "mcp-server", "build": build})
 
     starlette_app.router.routes.append(Route("/health", health, methods=["GET"]))
 

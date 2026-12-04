@@ -24,8 +24,13 @@ jobs:
         run: |
           . .venv/bin/activate
           # radon is pinned like the quality audit's: its complexity counts
-          # shift across releases, and the ratchet compares counts.
-          pip install ruff shellcheck-py radon==6.0.1
+          # shift across releases, and the ratchet compares counts. ruff is
+          # pinned because a new release adds findings to lines nobody changed,
+          # and the step below lints every changed file in full. The same
+          # version is pinned in quality-audit.yaml, scripts/quality-audit.sh
+          # and scripts/setup-backend-agent.sh, so a clone's lint agrees. Bump
+          # them together, fixing what the new release finds.
+          pip install ruff==0.17.6 shellcheck-py radon==6.0.1
 
       - name: Lint base
         env:

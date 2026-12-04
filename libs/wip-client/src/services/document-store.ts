@@ -360,7 +360,8 @@ export class DocumentStoreService extends BaseService {
    * versions, identity-fields mismatch, inactive target) throw as 4xx.
    *
    * @param request Template (UUID or value/synonym), from/to versions, dry_run.
-   * @param namespace Cohort namespace. Omittable only for single-namespace keys.
+   * @param namespace Cohort namespace. Omittable when the key reads only one namespace,
+   *   or its scope implies one; administrators name it.
    */
   async migrateDocuments(
     request: DocumentMigrateRequest,

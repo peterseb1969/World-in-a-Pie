@@ -21,7 +21,8 @@ Nobody edits these versions for a fix. A version is computed from git:
 A build from content that is not yet on a published branch (develop, or
 main, which only ever receives develop) gets a suffix, so it can never take a
 number those branches will give to different content: `+dirty.<hash>` for
-uncommitted changes, `+local.<tree>` for commits not on develop. A pushed lane
+uncommitted changes to the package, `+local.<tree>` for commits to the
+package that no published branch holds. A pushed lane
 branch counts as local: two lanes that each change a package from the same
 base would otherwise both compute the same plain number for different bytes.
 A plain patch number, not a pre-release (`-dev.N`, `.devN`), because
@@ -107,6 +108,7 @@ PLATFORM_SITES = tuple(
         "components/ingest-gateway/src/ingest_gateway/__init__.py",
         "components/auth-gateway/src/auth_gateway/__init__.py",
         "components/mcp-server/pyproject.toml",
+        "components/mcp-server/src/wip_mcp/__init__.py",
         "libs/wip-auth/pyproject.toml",
         "deployer/pyproject.toml",
         "deployer/src/wip_deploy/__init__.py",
@@ -129,8 +131,17 @@ def _pattern(pkg: Package) -> re.Pattern[str]:
     return _NPM_VERSION if pkg.kind == "npm" else _PY_VERSION
 
 
+def _read(root: Path, rel: str) -> str:
+    """A tracked file's text; a file that cannot be read is a LibError, so the
+    CLI and the release cut report it as a line, not a traceback."""
+    try:
+        return (root / rel).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise LibError(f"{rel}: cannot read: {exc.strerror or exc}") from exc
+
+
 def base_version(root: Path, pkg: Package) -> str:
-    match = _pattern(pkg).search((root / pkg.manifest).read_text(encoding="utf-8"))
+    match = _pattern(pkg).search(_read(root, pkg.manifest))
     if not match:
         raise LibError(f"{pkg.manifest}: no version line")
     if not _BASE.fullmatch(match.group(2)):
@@ -314,8 +325,8 @@ def freeze(root: Path, names: list[str]) -> list[str]:
         version = compute_version(root, pkg)
         if "+" in version:
             raise LibError(f"{pkg.name}: {version} is not on develop; commit and push it first")
-        path = root / pkg.manifest
-        path.write_text(_set_version(path.read_text(encoding="utf-8"), pkg, version), encoding="utf-8")
+        text = _read(root, pkg.manifest)
+        (root / pkg.manifest).write_text(_set_version(text, pkg, version), encoding="utf-8")
         lines.append(f"{pkg.name} {version}")
     return lines
 
@@ -324,7 +335,7 @@ def platform_versions(root: Path) -> dict[str, str]:
     """The version each platform site declares."""
     found = {}
     for path, pattern in PLATFORM_SITES:
-        match = pattern.search((root / path).read_text(encoding="utf-8"))
+        match = pattern.search(_read(root, path))
         if not match:
             raise LibError(f"{path}: no version line")
         found[path] = match.group(2)
@@ -353,7 +364,7 @@ def set_platform_version(root: Path, version: str) -> None:
         raise LibError(f"platform version {version!r} is not X.Y.Z")
     texts = {}
     for path, pattern in PLATFORM_SITES:
-        text = (root / path).read_text(encoding="utf-8")
+        text = _read(root, path)
         new, n = pattern.subn(lambda m: f"{m.group(1)}{version}{m.group(3)}", text, count=1)
         if n != 1:
             raise LibError(f"{path}: no version line")

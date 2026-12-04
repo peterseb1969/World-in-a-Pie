@@ -13,9 +13,9 @@ started and how to run any that could not. A restore the process was still
 running when it ended (a pod restart, an OOM kill) gets the same at the next
 startup, where it was only marked failed before. The write that marks
 such a job failed is retried as well, and covers a job still `pending` (its
-first write was lost too), so no job is left looking alive with no run
-behind it. A backup's failure message no longer claims follow-ups it never
-owed.
+first write was lost too), so a job whose run has ended is not left looking
+alive, and one whose process ended is marked failed at the next startup. A
+backup's failure message no longer claims follow-ups it never owed.
 
 ### Restore from a retained job: an expired archive is a 410, and a failed job creation leaves no archive copy
 

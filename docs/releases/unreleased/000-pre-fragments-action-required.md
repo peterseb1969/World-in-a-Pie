@@ -3113,10 +3113,8 @@ origin, and old `/apps/<name>/` URLs answer 404, with no redirect.
 - **Hostnames:** an install that serves apps (or runs the app edge) needs a
   dotted hostname; a dotless one (`localhost`) or an IP address is refused.
   The dev target's default hostname is now `wip.localhost`.
-- **Saved installs:** the deployer-state format is version 3. Loading a
-  version 2 state drops `network.app_origins`; an install saved with `path`
-  moves to app origins on its next apply. `wip-deploy install` and
-  `redeploy` no longer take `--app-origins`.
+- **Saved installs:** `wip-deploy install` and `redeploy` no longer take
+  `--app-origins`.
 - **Dex:** an app with its own OIDC client gets redirect URIs on its own
   origin (`https://<label>.<hostname>/<path>`).
 - **The auth gateway:** `WIP_APP_ORIGINS` is gone. A handoff without a usable
@@ -3227,7 +3225,9 @@ version of every document on `from_version`. It now gets 403, as it does when
 it names the namespace. The shared namespace filter behind it
 (`resolve_namespace_filter` in wip-auth) asked for write or admin without a
 namespace now keeps only the namespaces that meet the requirement, and
-answers 503 when the Registry cannot say. Keys with write are unaffected.
+answers 503 when the Registry cannot say. A key with write that names the
+namespace is unaffected; one that leaves it out must read only that namespace
+or have its scope imply it, else it gets 422.
 
 ### A canonical id resolves only as its own entity type
 
@@ -3286,11 +3286,10 @@ unknown `<label>.<hostname>`, whether anyone attached an app or not.
   (one with an app enabled, or running the app edge) fails spec validation
   with such a hostname: `install` refuses it, and the verbs of a saved
   install read its spec first and refuse there, naming the hostname and why.
-  There is no other mode to fall back to — `install` and `redeploy` take no
-  `--app-origins`, and loading an install saved before this change drops
-  `network.app_origins` from its spec (deployer-state version 3). The remedy
-  is the hostname: re-install with `--hostname wip.localhost`, since every
-  `*.localhost` resolves to this machine. The dev target defaults to it.
+  There is no other mode to fall back to: `install` and `redeploy` take no
+  `--app-origins`. The remedy is the hostname: re-install with
+  `--hostname wip.localhost`, since every `*.localhost` resolves to this
+  machine. The dev target defaults to it.
 - **`wip_session` is `Secure`** whenever WIP's public URL is https (every
   install the deployer renders). Before, browsers stored it without the
   flag.

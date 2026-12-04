@@ -139,12 +139,15 @@ def _walk_route_paths(routes: Any, prefix: str = ""):
 
 
 def api_route_methods(app: Any) -> set[tuple[str, str]]:
-    """Every (METHOD, path template) an app serves, schema-hidden routes
-    included.
+    """Every (METHOD, path template) of an app's FastAPI routes, schema-hidden
+    ones included.
 
-    For completeness gates: ``app.openapi()`` leaves out a route registered
-    with ``include_in_schema=False`` (``/livez``, a service root), so a gate
-    built from it lets such a route skip whatever it guards. Paths are the
+    A route added with Starlette's ``add_route`` — FastAPI's own ``/docs``,
+    ``/redoc``, ``/openapi.json`` — is not an ``APIRoute``, so it is not in
+    the set. For completeness gates over FastAPI routes: ``app.openapi()``
+    leaves out a route registered with ``include_in_schema=False``
+    (``/livez``, a service root), so a gate built from it lets such a route
+    skip whatever it guards. Paths are the
     OpenAPI templates (``/api/x/items/{item_id}``). Raises when no route under
     an ``include_router`` is found, or when a path the schema lists is
     missing: either means this walk no longer matches FastAPI's routing shape,

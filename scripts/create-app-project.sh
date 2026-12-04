@@ -26,8 +26,11 @@
 #
 # Set-up-in-place (populated dir) refreshes everything propagatable from the gene
 #   pool: slash commands, slash-command playbooks, reference docs, client
-#   libraries (tarballs + READMEs), wip-toolkit wheel, and regenerates .mcp.json
-#   with the current WIP installation path. It is idempotent.
+#   libraries (tarballs + READMEs), wip-toolkit wheel, and the `wip` server in
+#   .mcp.json, set to the current WIP installation path; MCP servers and other
+#   keys the app added to .mcp.json are kept, and a .mcp.json that cannot be
+#   read or parsed is left as it is, with the scaffold's version written to
+#   .mcp.json.refresh. It is idempotent.
 #   Does NOT touch: CLAUDE.md (would clobber app-specific customisation — a fresh
 #   render is written to CLAUDE.md.refresh unless --force-claude-md),
 #   .claude/settings.local.json (never touched), bootstrap templates, or git
@@ -575,7 +578,7 @@ fi
 # --- Generate .mcp.json ---
 
 if $REFRESH_MODE; then
-    echo "1. Regenerating .mcp.json..."
+    echo "1. Updating the wip server in .mcp.json..."
 else
     echo "4. Generating .mcp.json..."
 fi

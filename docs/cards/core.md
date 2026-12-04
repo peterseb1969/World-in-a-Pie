@@ -1,8 +1,8 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 docs/Vision.md sha256:a726d1f62faddcf3 reviewed:06668a40
-wip://ponifs sha256:5a63bcd38ae1c4f9 reviewed:57e75bd9
+wip://ponifs sha256:4a5d0dd7ef14352f reviewed:fd34fb07
 wip://development-guide sha256:64db1d482deb38da reviewed:1e60af64
-scaffold/templates/claude-md/app.md sha256:4160d195e4f45afd reviewed:5dad1846
+scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74
 docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca reviewed:809f9059
 -->
 # WIP core card — reread on every wake
@@ -49,7 +49,8 @@ calls run with an admin key that spans namespaces: always pass `namespace=` expl
 8. A template with versioned: false (typically an edge type) overwrites in place — no history;
    its version stays 1, so send the document's `revision` as `if_match`, never its version.
 9. Another namespace is closed by default: referencing it needs read on it, and a refusal
-   reads as "not found". References a document already holds carry over.
+   reads as "not found". References a document already holds carry over for its
+   writes, not for filters.
 
 ## WIP's principles, in one line each
 Prefer deactivation over deletion · references must resolve, and any synonym works like
