@@ -3113,10 +3113,8 @@ origin, and old `/apps/<name>/` URLs answer 404, with no redirect.
 - **Hostnames:** an install that serves apps (or runs the app edge) needs a
   dotted hostname; a dotless one (`localhost`) or an IP address is refused.
   The dev target's default hostname is now `wip.localhost`.
-- **Saved installs:** the deployer-state format is version 3. Loading a
-  version 2 state drops `network.app_origins`; an install saved with `path`
-  moves to app origins on its next apply. `wip-deploy install` and
-  `redeploy` no longer take `--app-origins`.
+- **Saved installs:** `wip-deploy install` and `redeploy` no longer take
+  `--app-origins`.
 - **Dex:** an app with its own OIDC client gets redirect URIs on its own
   origin (`https://<label>.<hostname>/<path>`).
 - **The auth gateway:** `WIP_APP_ORIGINS` is gone. A handoff without a usable
