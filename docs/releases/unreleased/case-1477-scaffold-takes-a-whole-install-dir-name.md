@@ -27,9 +27,11 @@ The app's `.env` carries the same resolved path: the scaffold writes it on creat
 and on a refresh only when the file is absent, so a re-run leaves a wrong line in it
 — and outside the deployer that line names the key file the app runs with. Check
 `WIP_API_KEY_FILE` in the app's `.mcp.json` and in its `.env`. If either names
-another install, delete `.env` and re-run with
+another install, set the `WIP_API_KEY_FILE=` line in `.env` to your install's key
+file by hand (a re-run does not rewrite an existing `.env`, and deleting the file
+to have it recreated also drops any other line you added to it), then re-run with
 `WIP_API_KEY_FILE_OVERRIDE=$HOME/.wip-deploy/<your install>/secrets/api-key`:
 `create-app-project.sh` reads the override ahead of the preserve and the detection
-and writes both files from it, and `setup-backend-agent.sh`, on a local target,
+and builds `.mcp.json` from it, and `setup-backend-agent.sh`, on a local target,
 reads it after `WIP_INSTALL` and re-binds the clone when the path starts at
 `$HOME/.wip-deploy/` and ends at `/secrets/api-key`.
