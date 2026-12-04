@@ -477,8 +477,8 @@ async def get_term(
         # lands here rather than on the framework's trailing-slash redirect to
         # `/terms/search`. Without terminology= it names no term, so it gets
         # that redirect; with terminology= it is an opaque value like any other.
-        # The location is relative: behind the TLS edge the service sees plain
-        # http, so an absolute URL would send the client to the wrong scheme.
+        # The location is relative, so the client resolves it against the URL it
+        # asked for: it needs no forwarded header to carry the right scheme.
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(request.url.path.rstrip("/") + query, status_code=307)
     raw_id = term_id
