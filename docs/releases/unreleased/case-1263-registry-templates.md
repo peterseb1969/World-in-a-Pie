@@ -49,7 +49,10 @@ stores' operator doors, which name the group instead of asking a namespace —
 reporting-sync's raw SQL on its reader pool, the integrity scans, namespace
 storage-object deletion. A namespace locked for deletion now refuses new
 references even when its `inbound_references` is `open`: it is open to no one
-while it is being deleted.
+while it is being deleted. The settings that say so travel through a 5-second
+namespace-config cache at each reader (both stores' `NAMESPACE_CACHE_TTL_SECONDS`
+and `namespace_settings` in `wip_auth.resolve`), so a lock closes new references
+within 5 seconds of being written, not instantly.
 
 ### Template version events say when they cannot judge a migration, and a prefill change is not a modification
 

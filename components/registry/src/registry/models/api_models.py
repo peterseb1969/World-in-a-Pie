@@ -53,7 +53,8 @@ class NamespaceCreate(StrictModel):
         description=(
             "Inbound references. 'closed' accepts a reference from another "
             "namespace only when the writing key can read this one; 'open' "
-            "accepts it from any writer. 'wip' is always open."
+            "accepts it from any writer unless the namespace is locked for "
+            "deletion. 'wip' is always open."
         ),
     )
     id_config: IdConfigWrite | None = Field(

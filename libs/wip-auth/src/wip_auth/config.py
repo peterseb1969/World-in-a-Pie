@@ -394,10 +394,12 @@ def _warn_declared_grants(keys: list[APIKeyRecord], logger: logging.Logger) -> N
     """Warn, at load time, about each key that declares grants: this
     loader does not apply them. Every permission is the Registry's answer.
     The Registry answers from the grants it holds (those it imported from
-    the install's key file, or that were set through its API), and, for a
-    key it loads as a config key itself, from that key's declared grants
-    (_config_key_permission in the Registry). So whether these declarations
-    count depends on what the Registry loads, not on this service."""
+    the install's key file, or that were set through its API) — except for a
+    key it loads as a config key of its own that declares grants: there the
+    declaration answers before any grant row (`_config_key_permission` in the
+    Registry), so a grant set through the Registry's API on that key decides
+    nothing. So whether these declarations count depends on what the Registry
+    loads, not on this service."""
     for key in keys:
         if key.grants:
             logger.warning(
@@ -405,7 +407,9 @@ def _warn_declared_grants(keys: list[APIKeyRecord], logger: logging.Logger) -> N
                 "config, which does not apply them. Permissions come from the "
                 "Registry: they count only where the Registry holds them, as "
                 "grants imported from the key file or set through its API, or "
-                "as the declared grants of a key it loads in its own config.",
+                "as the declared grants of a key it loads in its own config — "
+                "and for such a config key the declaration answers before any "
+                "grant row, so an API grant on it decides nothing.",
                 key.name,
                 ", ".join(f"{ns}={perm}" for ns, perm in sorted(key.grants.items())),
             )

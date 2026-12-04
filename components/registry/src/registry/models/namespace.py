@@ -106,8 +106,9 @@ class Namespace(Document):
         description=(
             "Inbound references. 'closed' accepts a reference from another "
             "namespace only when the writing key can read this namespace; "
-            "'open' accepts it from any writer. The 'wip' namespace is always "
-            "open. A namespace stored before the field existed reads as closed."
+            "'open' accepts it from any writer unless this namespace is "
+            "locked for deletion. The 'wip' namespace is always open. A "
+            "namespace stored before the field existed reads as closed."
         ),
     )
     id_config: dict[str, Any] = Field(
