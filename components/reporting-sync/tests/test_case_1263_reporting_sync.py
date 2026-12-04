@@ -358,3 +358,24 @@ async def test_the_catalog_says_which_tables_a_view_reads(pg_pool):
             assert await _tables_a_view_reads(conn, schema, "doc_x") == {"doc_x__v2"}
         finally:
             await conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+@pytest.mark.asyncio
+async def test_a_shared_template_writing_to_an_owned_table_is_counted_by_the_owned_row(monkeypatch):
+    """Its documents land in the owned template's tables, so the owned row's
+    expected count covers them; it is no row of its own. Same value, a
+    table_name naming the owned table, or an unreadable same-value template."""
+    _with_transport(monkeypatch, _store(
+        [{"template_id": "t-same", "template_value": "ORDER", "template_namespace": "wip", "document_count": 3},
+         {"template_id": "t-named", "template_value": "OTHER", "template_namespace": "b", "document_count": 2},
+         {"template_id": "t-down", "template_value": "ORDER", "template_namespace": "c", "document_count": 1}],
+        {"t-same": (200, {"template_id": "t-same", "namespace": "wip", "value": "ORDER"}),
+         "t-named": (200, {"template_id": "t-named", "namespace": "b", "value": "OTHER",
+                           "reporting": {"table_name": "doc_order"}}),
+         "t-down": (503, {})},
+    ))
+    owned = [{"template_id": "t-own", "value": "ORDER"}]
+    foreign, unreadable = await parity._fetch_foreign_templates(NS, owned)
+    assert foreign == []
+    assert owned[0]["_count_template_ids"] == ["t-own", "t-same", "t-named", "t-down"]
+    assert len(unreadable) == 1

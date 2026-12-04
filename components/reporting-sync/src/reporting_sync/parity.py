@@ -285,10 +285,11 @@ async def _fetch_foreign_templates(
     Document Store's template facets name them (live documents, each
     template's own namespace). Each is read at its latest version, resolved,
     and grouped by the table it writes to (_base_table). One writing to an
-    owned template's table is left out: the owned template defines it.
-    Foreign templates writing to the same table (two namespaces' ORDER) are
-    checked once, and the count covers the documents of all of them
-    (``_count_template_ids``). A template that cannot be read is a row with
+    owned template's table is no row of its own: the owned template defines
+    the table, and its row's count covers the foreign documents too (the
+    owned dict gains ``_count_template_ids``). Foreign templates writing to
+    the same table (two namespaces' ORDER) are checked once, and the count
+    covers the documents of all of them. A template that cannot be read is a row with
     the reason; its documents are counted under doc_<its value>, the table
     it writes to unless it names another. A facet listing that fails raises
     (the caller reports the sweep as not done)."""
@@ -307,19 +308,29 @@ async def _fetch_foreign_templates(
         ]
         failed: list[TemplateParity] = []
         by_table = await _group_by_table(
-            client, facets, {_base_table(t) for t in owned}, failed,
+            client, facets, {_base_table(t): t for t in owned}, failed,
         )
     return list(by_table.values()), failed
 
 
+def _count_under(holder: dict[str, Any], template_id: str) -> None:
+    """Count ``template_id``'s documents in ``holder``'s row: they land in its
+    tables. An owned template starts from its own id."""
+    ids = holder.setdefault(
+        "_count_template_ids", [holder.get("id") or holder.get("template_id")],
+    )
+    ids.append(template_id)
+
+
 async def _group_by_table(
-    client: httpx.AsyncClient, facets: list[dict[str, Any]], owned_tables: set[str],
-    failed: list[TemplateParity],
+    client: httpx.AsyncClient, facets: list[dict[str, Any]],
+    owned_by_table: dict[str, dict[str, Any]], failed: list[TemplateParity],
 ) -> dict[str, dict[str, Any]]:
     """Each facet's template, read, one per table it writes to; the first
     read carries ``_count_template_ids`` for every template sharing that
     table, the unreadable ones counted under doc_<their value>. A template
-    writing to an owned table is left out."""
+    writing to an owned table is not a row of its own: the owned row counts
+    its documents."""
     by_table: dict[str, dict[str, Any]] = {}
     unread: list[tuple[str, str]] = []
     for facet in facets:
@@ -330,15 +341,15 @@ async def _group_by_table(
                 unread.append((f"doc_{value}", facet["template_id"]))
             continue
         table = _base_table(item)
-        if table in owned_tables:
-            continue
-        if table in by_table:
-            by_table[table]["_count_template_ids"].append(facet["template_id"])
-        else:
+        holder = owned_by_table.get(table) or by_table.get(table)
+        if holder is None:
             by_table[table] = item
+        else:
+            _count_under(holder, facet["template_id"])
     for table, template_id in unread:
-        if table in by_table:
-            by_table[table]["_count_template_ids"].append(template_id)
+        holder = owned_by_table.get(table) or by_table.get(table)
+        if holder is not None:
+            _count_under(holder, template_id)
     return by_table
 
 
@@ -1131,8 +1142,8 @@ async def _template_counts(
     if "all_versions" in strategy:
         row.counts_comparable = False
         return
-    # Same-valued foreign templates share these tables: count all their
-    # documents (see _fetch_foreign_templates).
+    # Templates writing to the same tables (owned or shared) are counted
+    # together: count all their documents (see _group_by_table).
     template_ids = template.get("_count_template_ids") or [
         template.get("id") or template.get("template_id") or row.template_value
     ]
