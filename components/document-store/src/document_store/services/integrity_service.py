@@ -34,8 +34,8 @@ Checks, by what owns the data:
   template's `identity_fields`. Nothing else in the platform would ever notice
   a hash that stopped matching its content — which is exactly what a botched
   ID re-mint produces.
-- **mandatory fields**: in each document's current version, every field the
-  pinned template version declares mandatory has a value, nested objects and array items included (each
+- **mandatory fields**: in each document's head row, when active, every field
+  the pinned template version declares mandatory has a value, nested objects and array items included (each
   against its own pinned template version). A document written once is
   never validated again, so a document placed on a version it does not
   satisfy — by a restore, or by a merge's re-pinning under an older rule —
@@ -686,10 +686,17 @@ def _report_missing_version(document: Document, issues: list[IntegrityIssue]) ->
 
 async def check_pinned_schema(
     document: Document, issues: list[IntegrityIssue], check_identity: bool = True,
+    is_head: bool = True,
 ) -> None:
     """The checks that read the document's pinned template version: its
     identity hash (when asked) and its mandatory fields. The version is
-    fetched once for both."""
+    fetched once for both.
+
+    `is_head` says whether this row is the document's highest version. A scan
+    of many rows knows that, and the mandatory half needs it: the check is
+    about the write that follows, and only the head row is what that write
+    starts from. A caller with one document in hand has no other row to
+    compare against, hence the default."""
     shape = await _identity_shape_for(document.template_id, document.template_version)
     if shape is _MISSING:
         _report_missing_version(document, issues)
@@ -703,7 +710,7 @@ async def check_pinned_schema(
         return
     if check_identity:
         check_identity_hash(document, shape, issues)
-    if document.status == DocumentStatus.ACTIVE:
+    if is_head and document.status == DocumentStatus.ACTIVE:
         await check_mandatory_fields(document, shape[1], issues)
 
 
@@ -813,10 +820,12 @@ async def check_mandatory_fields(
     and object array items are walked against their own pinned template
     version, as validation walks them.
 
-    Only a document's current version is checked (an active row). A
-    superseded version is history, written once and never changed, so a
-    repaired document would otherwise be reported for ever; a deleted
-    document has no next write to fail.
+    Only the document's head row is checked, when it is active. A superseded
+    version is history, written once and never changed, so a repaired document
+    would otherwise be reported for ever; a deleted document has no next write
+    to fail. Active is not the same as head: a merge restore with
+    `older_versions: keep` leaves several active rows for one document, and
+    only the highest of them is what the next write starts from.
     """
     await _walk_mandatory(
         document, document.data or {}, fields, "",
@@ -1102,18 +1111,49 @@ def _document_query(
     return query
 
 
+async def _head_versions(batch: list[Document]) -> dict[tuple[str, str], int]:
+    """Each batch document's head version: {(namespace, document_id): highest
+    version stored for it}.
+
+    The read covers the whole collection, keyed only on the batch's ids, as
+    `find_duplicate_document_ids` does. Maxing over the scan's own rows would
+    name an older row the head whenever `status_filter`, `template_id_filter`
+    or `limit` leaves the true head out of what was scanned.
+
+    One aggregate per batch, keyed on ids alone: every row's mandatory-field
+    decision needs the head, so the batch answers it once for all of them.
+    """
+    ids = {document.document_id for document in batch}
+    if not ids:
+        return {}
+    heads: dict[tuple[str, str], int] = {}
+    async for row in Document.get_motor_collection().aggregate([
+        {"$match": {"document_id": {"$in": list(ids)}}},
+        {"$group": {
+            "_id": {"ns": "$namespace", "doc": "$document_id"},
+            "top": {"$max": "$version"},
+        }},
+    ]):
+        heads[(row["_id"]["ns"], row["_id"]["doc"])] = row["top"]
+    return heads
+
+
 async def _check_document_batch(
     batch: list[Document], check_term_refs: bool, check_identity: bool,
     duplicate_ids: set[str],
 ) -> list[IntegrityIssue]:
     """Run every check over one batch; returns its issues."""
     issues: list[IntegrityIssue] = []
+    heads = await _head_versions(batch)
     for document in batch:
         await check_template_reference(document.template_id, document, issues)
         if check_term_refs and document.term_references:
             for field_path, term_id in extract_term_ids(document.term_references):
                 await check_term_reference(term_id, document, field_path, issues)
-        await check_pinned_schema(document, issues, check_identity)
+        await check_pinned_schema(
+            document, issues, check_identity,
+            is_head=heads.get((document.namespace, document.document_id)) == document.version,
+        )
     await check_batch_references(batch, issues)
     issues += await find_duplicate_document_ids(batch, duplicate_ids)
     return issues

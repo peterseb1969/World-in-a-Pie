@@ -709,3 +709,71 @@ class TestMandatoryFields:
         result = await check_all_documents(namespace=NAMESPACE)
 
         assert result.status == "healthy"
+
+    @pytest.mark.asyncio
+    async def test_several_active_rows_of_one_document_are_checked_once(self, db):
+        """A merge restore with `older_versions: keep` leaves one document with
+        several active rows on purpose. Being active does not make a row the
+        document's head, and only the head is what the next PATCH starts from."""
+        db["template_store"].get_template = _schemas({(TEMPLATE_ID, 1): [
+            PATIENT_ID, {"name": "status", "type": "string", "mandatory": True},
+        ]})
+        await _document("D1", version=1)
+        await _document("D1", data={"patient_id": "P-1", "status": "open"}, version=2)
+
+        result = await check_all_documents(namespace=NAMESPACE)
+
+        assert result.status == "healthy"
+        assert result.issues == []
+        assert result.summary.mandatory_fields_missing == 0
+
+    @pytest.mark.asyncio
+    async def test_the_finding_carries_the_head_row(self, db):
+        db["template_store"].get_template = _schemas({(TEMPLATE_ID, 1): [
+            PATIENT_ID, {"name": "status", "type": "string", "mandatory": True},
+        ]})
+        await _document("D1", data={"patient_id": "P-1", "status": "open"}, version=1)
+        await _document("D1", version=2)
+
+        result = await check_all_documents(namespace=NAMESPACE)
+
+        assert [(i.type, i.document_id, i.version, i.field_path) for i in result.issues] == [
+            ("mandatory_field_missing", "D1", 2, "status"),
+        ]
+        assert result.summary.mandatory_fields_missing == 1
+
+    @pytest.mark.asyncio
+    async def test_a_row_whose_head_the_scan_does_not_reach_is_not_checked(self, db):
+        """The head comes from the collection, not from the rows in reach: a
+        `status_filter`, a `template_id_filter` or a `limit` can leave the head
+        out of the scan, and maxing over what it did scan would then name an
+        older row the head. Here the head is inactive — a deleted document has
+        no next write to fail — so its older active row is not checked either."""
+        db["template_store"].get_template = _schemas({(TEMPLATE_ID, 1): [
+            PATIENT_ID, {"name": "status", "type": "string", "mandatory": True},
+        ]})
+        await _document("D1", version=1)
+        await _document("D1", status="inactive", version=2)
+
+        result = await check_all_documents(namespace=NAMESPACE, status_filter="active")
+
+        assert result.summary.documents_checked == 1
+        assert result.issues == []
+
+    @pytest.mark.asyncio
+    async def test_the_head_is_per_namespace(self, db):
+        """A document is (namespace, document_id): another namespace holding the
+        same id at a higher version is that document's head, not this one's."""
+        db["template_store"].get_template = _schemas({(TEMPLATE_ID, 1): [
+            PATIENT_ID, {"name": "status", "type": "string", "mandatory": True},
+        ]})
+        await _document("D1", namespace=OTHER_NAMESPACE, version=2,
+                       data={"patient_id": "P-1", "status": "open"})
+        await _document("D1", version=1)
+
+        result = await check_all_documents(namespace=NAMESPACE)
+
+        assert [(i.type, i.version, i.field_path) for i in result.issues
+                if i.type == "mandatory_field_missing"] == [
+            ("mandatory_field_missing", 1, "status"),
+        ]
