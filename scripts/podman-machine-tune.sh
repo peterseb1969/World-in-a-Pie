@@ -88,7 +88,7 @@ on_host() {
 # user outside the systemd-journal and adm groups sees only their own
 # entries, and journalctl says so on stderr alone, so a count would read as a
 # quiet host. Systemd (PID 1) always has entries, so seeing none is the proxy
-# for such a host: the journal is then read with sudo, or, without sudo,
+# for such a user: the journal is then read with sudo, or, without sudo,
 # nothing is counted. The refusal names those two observations rather than a
 # cause: sudo -n failing also covers no sudoers entry, or no sudo at all.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
