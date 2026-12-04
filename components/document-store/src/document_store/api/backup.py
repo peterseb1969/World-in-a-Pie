@@ -1266,7 +1266,7 @@ def _is_fresh_restore(job: BackupJob) -> bool:
 @router.get(
     "/jobs/{job_id}",
     response_model=BackupJobSnapshot,
-    summary="Get the current state of a backup/restore job",
+    summary="Get the current state of a job (backup, restore, validation or import)",
 )
 async def get_job(
     job_id: str,
@@ -1328,7 +1328,7 @@ async def list_restore_provenance(
 @router.get(
     "/jobs",
     response_model=list[BackupJobSnapshot],
-    summary="List recent backup/restore jobs",
+    summary="List recent jobs (backup, restore, validation, import)",
 )
 async def list_jobs(
     namespace: str | None = Query(
@@ -1715,7 +1715,7 @@ async def restore_from_job(
 @router.delete(
     "/jobs/{job_id}",
     status_code=204,
-    summary="Delete a backup/restore job and its archive file",
+    summary="Delete a job (backup, restore, validation or import) and its archive, if any",
 )
 async def delete_job(
     job_id: str,

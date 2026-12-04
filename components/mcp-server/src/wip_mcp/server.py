@@ -702,8 +702,9 @@ A template defines a document schema — like a form definition.
   accept plain strings; the source_ref/target_ref enforcement constraint is
   derived from the declaration when the template is served, never stored.
   Document writes get extra validation (the source must be in the edge's
-  own namespace, the target passes the cross-namespace reference gates,
-  archived endpoints are rejected), and two query endpoints become available:
+  own namespace, the target passes the cross-namespace reference gates; a
+  soft-deleted endpoint is accepted with a warning, as for any reference),
+  and two query endpoints become available:
   /documents/{id}/relationships and /traverse. usage is immutable after
   creation.
 - versioned: true (default) | false. With versioned: false, document updates
@@ -1158,7 +1159,7 @@ WIP has two conceptually distinct schemas that share a storage representation:
 (`usage: 'relationship'`). They live in the same `templates` collection and
 flow through the same APIs, but document-store treats edge-type writes
 differently: the source must live in the edge's own namespace (the target
-may be anywhere the reference gates allow), not-archived validation, lazy Mongo
+may be anywhere the reference gates allow), lazy Mongo
 indexes on data.source_ref / data.target_ref, two query endpoints
 (/relationships, /traverse), and reporting-sync columns
 (source_ref_id / target_ref_id). The MCP tool `create_edge_type` exists
@@ -3061,8 +3062,9 @@ async def create_edge_type(
     EMPLOYEE_MANAGES (EMPLOYEE → EMPLOYEE), ORDER_CONTAINS (ORDER → PRODUCT),
     EXPERIMENT_INPUT (EXPERIMENT → MOLECULE).
 
-    Documents created against an edge type get extra validation
-    (cross-namespace and archived-endpoint rejected) plus dedicated query
+    Documents created against an edge type get extra validation (the source
+    must be in the edge's own namespace; the target passes the reference
+    gates like any reference) plus dedicated query
     endpoints (`get_document_relationships`, `traverse_documents`) and Postgres
     reporting columns (`source_ref_id`, `target_ref_id`).
 
@@ -5554,10 +5556,13 @@ async def validate_namespace(
 
 @mcp.tool()
 async def get_backup_job(job_id: str) -> str:
-    """Get the current state of a backup or restore job.
+    """Get the current state of a job: a backup, a restore, a namespace
+    validation or a CSV/XLSX document import (its `kind`).
 
     Returns a BackupJobSnapshot with status, phase, percent, message, and
-    archive_size (when complete). Poll this to track progress.
+    archive_size (a completed backup). Poll this to track progress. A
+    validation's findings and an import's row report are in `result` (an
+    import's carries the counts written so far while it runs).
 
     A completed restore or merge is not proof that reporting caught up:
     read result.reporting_verification.status — verified, failed (reporting
@@ -5580,7 +5585,7 @@ async def list_backup_jobs(
     status: str | None = None,
     limit: int = 50,
 ) -> str:
-    """List recent backup/restore jobs, optionally filtered.
+    """List recent jobs (backup, restore, validation, import), optionally filtered.
 
     Args:
         namespace: Filter by namespace.
@@ -5617,10 +5622,11 @@ async def download_backup_archive(job_id: str, dest_path: str) -> str:
 
 @mcp.tool()
 async def delete_backup_job(job_id: str) -> str:
-    """Delete a backup or restore job and its archive file.
+    """Delete a job (backup, restore, validation or import) and its archive
+    file, when it has one.
 
-    Cannot delete a running job. Removes the MongoDB record and the archive
-    file from disk.
+    Cannot delete a pending or running job. Removes the MongoDB record and
+    the archive, wherever it is stored.
     """
     try:
         data = await get_client().delete_backup_job(job_id)

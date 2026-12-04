@@ -160,7 +160,7 @@ An entity can have multiple WIP IDs. This is not a bug or an edge case — it's 
 
 ### 7. Edge Types Are Stored as Templates
 
-**The feature:** WIP has two conceptually distinct schemas that share a storage representation: **entity templates** (the default — `usage: "entity"`) and **edge types** (`usage: "relationship"`). Both live in the same `templates` collection and flow through the same APIs, but document-store treats edge-type writes differently — extra cross-namespace and not-archived validation, lazy MongoDB indexes on `data.source_ref` / `data.target_ref`, two query endpoints (`/relationships`, `/traverse`), and reporting-sync columns (`source_ref_id` / `target_ref_id`). The MCP tool `create_edge_type` exists specifically to surface this distinction at the agent-facing API ingress.
+**The feature:** WIP has two conceptually distinct schemas that share a storage representation: **entity templates** (the default — `usage: "entity"`) and **edge types** (`usage: "relationship"`). Both live in the same `templates` collection and flow through the same APIs, but document-store treats edge-type writes differently — extra namespace validation (the source must be in the edge's own namespace), lazy MongoDB indexes on `data.source_ref` / `data.target_ref`, two query endpoints (`/relationships`, `/traverse`), and reporting-sync columns (`source_ref_id` / `target_ref_id`). The MCP tool `create_edge_type` exists specifically to surface this distinction at the agent-facing API ingress.
 
 The contract that makes an edge type *be* an edge type:
 

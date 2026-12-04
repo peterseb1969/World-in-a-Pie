@@ -1,6 +1,6 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 docs/Vision.md sha256:a726d1f62faddcf3 reviewed:06668a40
-wip://ponifs sha256:4a5d0dd7ef14352f reviewed:fd34fb07
+wip://ponifs sha256:ef9d388c9d7e38e9 reviewed:a2fb9262
 wip://development-guide sha256:64db1d482deb38da reviewed:1e60af64
 scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74
 docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca reviewed:809f9059

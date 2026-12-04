@@ -253,7 +253,7 @@ A field-level type hint that triggers format-specific validation and reporting b
 `wip-deploy install --preset standard --target compose --hostname <X>` is the canonical installer. Generates manifests + `.env`, brings the stack up. Replaces the legacy `scripts/setup.sh` + `scripts/setup-wip.sh` pair (retired and deleted, commit `69f7036`). See [WIP Guide](wip-guide.md).
 
 ### Status
-Lifecycle state of an entity. Values for documents: `active`, `inactive`, `archived`. Values for terms: `active`, `deprecated` (with reason and optional replacement), `inactive` (soft-delete). Values for templates: `draft`, `active`, `inactive`.
+Lifecycle state of an entity. Values for documents: `active`, `inactive`. Values for terms: `active`, `deprecated` (with reason and optional replacement), `inactive` (soft-delete). Values for templates: `draft`, `active`, `inactive`.
 
 ### Sync
 The process of copying document data to PostgreSQL. Driven by NATS events (real-time) or batch API calls (recovery).

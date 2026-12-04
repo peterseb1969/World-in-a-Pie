@@ -15,8 +15,5 @@ and must be checked before it is retried. `import_documents_csv`,
 through `list_backup_jobs`). An error with an empty message is named by its
 type.
 
-`import_documents_csv` now always previews the file and waits in proportion
-to its row count (assumed 20 rows/s, plus a margin). A file it would wait for
-longer than 300 s is refused before anything is written, naming the row
-count one call takes, so split it. Making the import a job the agent polls is
-tracked separately.
+How `import_documents_csv` waits for a long import is described with the
+import job (CASE-1326).

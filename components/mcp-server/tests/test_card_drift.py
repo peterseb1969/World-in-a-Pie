@@ -43,8 +43,9 @@ SERVER_PATH = "components/mcp-server/src/wip_mcp/server.py"
 CARD_BUDGETS = {
     "core.md": 8_000,
     "model.md": 10_000,
-    # At 10_000 the card could not carry the primary hex, SEED_DIR and the
-    # @wip/react version floor beside the PoNIF pins.
+    # At 10_000 the card could not carry these five together: the primary
+    # hex, the SEED_DIR default, the @wip/react version floor, the G4 to
+    # PoNIF #4 cross-reference and useUpdateDocuments.
     # At 10_200 G6 could not name both the long reporting calls and the
     # @wip/react hooks that wrap them, which is the retry rule an app builder
     # actually applies.
