@@ -2013,9 +2013,10 @@ def _parity_rows(parity: dict[str, Any]) -> int:
 
 def _parity_expected(parity: dict[str, Any]) -> int:
     """The document rows reporting expects for the namespace. The term tables
-    are not in it: their counts are in terms and closure rows, not documents,
-    and an all_versions template contributes nothing (both of its counts are
-    null)."""
+    are not in it: their counts are not in documents — rows for terminologies,
+    terms, relations and the reflexive closure, terms that have name rows for
+    ``term_names`` — and an all_versions template contributes nothing (both of
+    its counts are null)."""
     return sum(
         int(t.get("expected_documents") or 0) for t in parity.get("templates") or []
     )
@@ -3088,8 +3089,9 @@ class DirectRestoreEngine:
         await self._release_retired_synonyms(tgt)
 
         # Reporting is verified after the data is in, and never halts it: the
-        # verdict reporting-sync gives is recorded on the job with a warning
-        # naming the re-sync to run (operator ruling: a restore protects the
+        # verdict reporting-sync answers with is recorded on the job with a
+        # warning naming the re-sync to run, while a verdict recorded without
+        # asking carries no warning (operator ruling: a restore protects the
         # documents; the tables are derived from them).
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         await self._write_restore_provenance(
@@ -8396,10 +8398,13 @@ class DirectRestoreEngine:
         Nothing here halts the restore: the documents are what a restore
         protects, and the tables are derived from them, so a namespace whose
         reporting tables were missing for the whole restore ends up complete
-        once the batch sync lands. A ``failed`` or ``unverified`` verdict is
-        therefore a warning naming the re-sync to run, never a halt that leaves
-        the namespace half-written. The gate that can refuse a job is the
-        precondition before any write, not this phase.
+        once the batch sync lands. A ``failed`` or ``unverified`` verdict
+        reporting-sync answers with is therefore a warning naming the re-sync
+        to run, never a halt that leaves the namespace half-written — and so is
+        an outage, which warns once for the run. The verdicts this phase
+        records without an answer to record stay silent: documents skipped, no
+        reporting-sync to ask, an answer carrying no verdict. The gate that can
+        refuse a job is the precondition before any write, not this phase.
 
         The wait is for the sync to settle, not for a green answer: it lasts
         while reporting-sync says the namespace is still syncing, which it stops
@@ -8458,7 +8463,8 @@ class DirectRestoreEngine:
                     "phase_reporting_parity",
                     f"[{namespace}] reporting catching up: {doc_rows} of "
                     f"{_parity_expected(parity)} document rows, "
-                    f"{term_rows} term-table rows",
+                    f"{term_rows} on the term tables (rows, plus terms with "
+                    "name rows)",
                 )
             if now - last_change >= self._REPORTING_SYNC_STALL_S:
                 return _waited_out(

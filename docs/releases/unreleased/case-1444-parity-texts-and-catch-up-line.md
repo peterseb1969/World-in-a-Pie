@@ -17,9 +17,11 @@ verifies — and `@wip/client`'s `NamespaceParityResult.verdict` now says so, wi
 
 A restore's reporting catch-up line summed the document tables and the term
 tables in its numerator against an expectation held only in documents, so it
-could report "1200 of 1000 rows". Each surface is now named in its own units:
+could report "1200 of 1000 rows". The two surfaces are now reported apart, and
+the term-table figure names what it sums — rows of terminologies, terms,
+relations and the reflexive closure, plus the terms that have name rows:
 
-    [kb] reporting catching up: 1000 of 1000 document rows, 200 term-table rows
+    [kb] reporting catching up: 1000 of 1000 document rows, 200 on the term tables (rows, plus terms with name rows)
 
 What keeps the wait alive is unchanged: rows landing on either surface counts as
 progress.
