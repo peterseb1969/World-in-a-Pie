@@ -71,25 +71,30 @@ This is configured in `podman-compose.yml` via the `API_KEY` environment variabl
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/def-store/terminologies` | List all terminologies |
-| POST | `/api/def-store/terminologies` | Create a terminology |
-| GET | `/api/def-store/terminologies/{id}` | Get terminology by ID |
-| GET | `/api/def-store/terminologies/by-value/{value}` | Get terminology by value |
-| PUT | `/api/def-store/terminologies/{id}` | Update terminology |
-| DELETE | `/api/def-store/terminologies/{id}` | Delete terminology (soft-delete) |
+| GET | `/api/def-store/terminologies` | List terminologies |
+| POST | `/api/def-store/terminologies` | Create terminologies (bulk) |
+| PUT | `/api/def-store/terminologies` | Update terminologies (bulk) |
+| DELETE | `/api/def-store/terminologies` | Delete terminologies (bulk) |
+| GET | `/api/def-store/terminologies/{terminology_id}` | Get a terminology |
+| GET | `/api/def-store/terminologies/by-value/{value}` | Get a terminology by value |
+| GET | `/api/def-store/terminologies/{terminology_id}/dependencies` | Get terminology dependencies |
+| POST | `/api/def-store/terminologies/{terminology_id}/reconcile` | Reconcile a terminology against a full desired term set |
+| POST | `/api/def-store/terminologies/{terminology_id}/restore` | Restore a terminology |
 
 ### Terms
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/def-store/terminologies/{terminology_id}/terms` | List terms in terminology |
-| POST | `/api/def-store/terminologies/{terminology_id}/terms` | Create a term |
-| GET | `/api/def-store/terminologies/{terminology_id}/terms/{term_id}` | Get term by ID |
-| GET | `/api/def-store/terminologies/{terminology_id}/terms/by-value/{value}` | Get term by value |
-| PUT | `/api/def-store/terminologies/{terminology_id}/terms/{term_id}` | Update term |
-| DELETE | `/api/def-store/terminologies/{terminology_id}/terms/{term_id}` | Delete term (hard-delete, mutable terminologies only) |
-| POST | `/api/def-store/terms/{terminology_id}/validate` | Validate a value |
-| POST | `/api/def-store/terms/{terminology_id}/bulk` | Create terms in bulk |
+| GET | `/api/def-store/terminologies/{terminology_id}/terms` | List terms in a terminology |
+| POST | `/api/def-store/terminologies/{terminology_id}/terms` | Create terms (bulk) |
+| GET | `/api/def-store/terms/search` | Ranked term search (typeahead) |
+| GET | `/api/def-store/terms/{term_id}` | Get a term by its id, `ns:terminology:value`, or (with `?terminology=`) its raw value; a value containing `/` is sent percent-encoded |
+| PUT | `/api/def-store/terms` | Update terms (bulk) |
+| DELETE | `/api/def-store/terms` | Delete terms (bulk) |
+| POST | `/api/def-store/terms/deprecate` | Deprecate terms |
+| POST | `/api/def-store/terms/merge` | Merge terms (absorb one term into another) |
+| POST | `/api/def-store/validate` | Validate a value |
+| POST | `/api/def-store/validate/bulk` | Validate multiple values |
 
 ### Import/Export
 
@@ -104,11 +109,24 @@ This is configured in `podman-compose.yml` via the `API_KEY` environment variabl
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/def-store/ontology/relationships` | Create term relationships (bulk) |
-| GET | `/api/def-store/ontology/relationships` | List relationships for a term |
-| DELETE | `/api/def-store/ontology/relationships` | Delete relationships (bulk) |
-| GET | `/api/def-store/ontology/terms/{id}/ancestors` | Traverse ancestors |
-| GET | `/api/def-store/ontology/terms/{id}/descendants` | Traverse descendants |
+| POST | `/api/def-store/ontology/term-relations` | Create term relations (bulk) |
+| GET | `/api/def-store/ontology/term-relations` | List relations for a term |
+| DELETE | `/api/def-store/ontology/term-relations` | Delete term relations (bulk) |
+| GET | `/api/def-store/ontology/terms/{term_id}/ancestors` | Get ancestors of a term |
+| GET | `/api/def-store/ontology/terms/{term_id}/descendants` | Get descendants of a term |
+| GET | `/api/def-store/ontology/terms/{term_id}/parents` | Get direct parents of a term |
+| GET | `/api/def-store/ontology/terms/{term_id}/children` | Get direct children of a term |
+
+The `{term_id}` of these routes and of `GET /terms/{term_id}` and
+`GET /audit/terms/{term_id}` may be a value containing `/`.
+
+### Audit
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/def-store/audit` | Get recent audit log entries |
+| GET | `/api/def-store/audit/terminologies/{terminology_id}` | Get audit log for a terminology |
+| GET | `/api/def-store/audit/terms/{term_id}` | Get audit log for a term |
 
 ## Example Usage
 

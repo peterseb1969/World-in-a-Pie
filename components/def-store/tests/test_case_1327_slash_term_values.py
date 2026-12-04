@@ -114,3 +114,34 @@ async def test_the_audit_door_takes_a_slash_value(client: AsyncClient, auth_head
         assert resp.status_code == 200, (value, resp.text)
         assert resp.json()["total"] >= 1, value
         assert {e["term_id"] for e in resp.json()["items"]} == {term_id}, value
+
+
+@pytest.mark.asyncio
+async def test_the_search_route_with_a_trailing_slash_redirects(client: AsyncClient, auth_headers: dict):
+    """The path converter takes `/terms/search/` as a term id; without
+    terminology= it names no term and redirects to the search route."""
+    resp = await client.get(f"{API}/terms/search/", params={"q": "x", **NS}, headers=auth_headers)
+    assert resp.status_code == 307
+    assert resp.headers["location"] == f"{API}/terms/search?q=x&namespace=wip"
+
+
+@pytest.mark.asyncio
+async def test_search_slash_under_a_terminology_stays_a_value(client: AsyncClient, auth_headers: dict):
+    await _world(client, auth_headers)
+    resp = await client.get(
+        f"{API}/terms/search/", params={**NS, "terminology": TERMINOLOGY}, headers=auth_headers,
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/terms/deprecate/"), ("POST", "/terms/merge/"), ("PUT", "/terms/"), ("DELETE", "/terms/"),
+])
+@pytest.mark.asyncio
+async def test_a_write_route_with_a_trailing_slash_answers_405(
+    client: AsyncClient, auth_headers: dict, method: str, path: str,
+):
+    """Accepted as is: the GET-only term route matches these paths, so the
+    framework answers 405 instead of redirecting. No caller sends them."""
+    resp = await client.request(method, f"{API}{path}", headers=auth_headers)
+    assert resp.status_code == 405

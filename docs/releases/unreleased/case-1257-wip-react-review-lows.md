@@ -10,9 +10,9 @@ packages: [wip-client, wip-react]
   path (template values, term, document, file and job ids, key and view
   names, namespace prefixes) is percent-encoded. Before, a template value like
   `FOO#2` was sent as `FOO` (`#` starts a fragment) and `A?B` as `A` with a
-  query string. A value containing `/` is sent encoded too, but the services
-  still read `%2F` as a path separator, so such a value cannot be read by
-  value yet.
+  query string. A value containing `/` is sent encoded too. Def-store's term
+  routes and reporting-sync's term and entity reference routes read it whole
+  (CASE-1327); any other path parameter still splits it at the `/`.
 - **`uploadFile` honours `filename` for a `File`.** It was used only for a
   bare `Blob`; a `File` was always stored under its own name.
 - **`useQueryDocuments` runs any query the server takes.** A query filtered

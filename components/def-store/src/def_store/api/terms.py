@@ -3,7 +3,8 @@
 import math
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 
 from wip_auth import (
     AmbiguousItems,
@@ -456,6 +457,7 @@ async def search_terms(
     summary="Get a term by ID"
 )
 async def get_term(
+    request: Request,
     term_id: str,
     namespace: str | None = Query(None, description="Namespace for synonym resolution"),
     terminology: str | None = Query(
@@ -467,9 +469,18 @@ async def get_term(
                     "contain ':' (OBO ids like GO:0000278).",
     ),
     identity: UserIdentity = Depends(require_api_key)
-) -> TermResponse:
+) -> TermResponse | RedirectResponse:
     """Get a term by canonical UUID, fully qualified 'ns:terminology:value',
     or — with terminology= — the opaque raw value (never colon-parsed)."""
+    if terminology is None and term_id == "search/":
+        # The path converter takes any rest of the path, so `/terms/search/`
+        # lands here rather than on the framework's trailing-slash redirect to
+        # `/terms/search`. Without terminology= it names no term, so it gets
+        # that redirect; with terminology= it is an opaque value like any other.
+        # The location is relative: behind the TLS edge the service sees plain
+        # http, so an absolute URL would send the client to the wrong scheme.
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(request.url.path.rstrip("/") + query, status_code=307)
     raw_id = term_id
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted
