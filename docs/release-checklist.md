@@ -28,7 +28,11 @@ done
 ```
 
 - [ ] All component test suites pass
-- [ ] WIP Console builds without errors: `cd ui/wip-console && npm run build`
+
+  No UI build runs here: the Vue console left this repo with wip-deploy v2
+  (`ui/` no longer exists) and the React console is covered by ESLint/ts checks
+  in its own repo — the same reason `scripts/quality-audit.sh` retired its
+  vue-tsc step. §6 still checks the console at runtime.
 
 ## 3. Security
 
@@ -86,7 +90,7 @@ done
 
 - [ ] `podman-compose` used everywhere (not `docker-compose`) — exception: design docs for future features
 - [ ] API field names match current code (`value`/`label`, not old `code`/`name`)
-- [ ] Tool count matches reality (verify with `grep -cE '^@mcp\.tool\(\)' components/mcp-server/src/wip_mcp/server.py` — currently 101)
+- [ ] Tool count matches reality (verify with `grep -cE '^@mcp\.tool\(\)' components/mcp-server/src/wip_mcp/server.py` — 108 as of this writing)
 - [ ] PoNIF count matches reality (9 PoNIFs in `wip://ponifs`)
 - [ ] Service count and port assignments consistent across all docs (Registry 8001, Def-Store 8002, Template-Store 8003, Document-Store 8004, Reporting-Sync 8005, Ingest-Gateway 8006)
 

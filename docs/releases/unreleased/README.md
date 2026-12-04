@@ -1,14 +1,16 @@
 # Unreleased changes — one file per entry
 
 Every change on `develop` that the next release note must carry adds **one new
-file** here. Nobody edits a shared release file: parallel lanes then never touch
-the same file, and release notes stop conflicting on rebase. CI
+file** here. Nobody edits a shared release file, so parallel lanes write their
+notes to different files and adding a note does not conflict on rebase. CI
 (`scripts/release-notes.py check`) refuses a malformed fragment and refuses a
 recreated `docs/releases/unreleased.md`.
 
 A change that alters a documented rule corrects the unreleased fragments that
-state it, in the same commit, so the note and the rule it describes never
-disagree on `develop`.
+state it, in the same commit. That is the rule a lane follows, not a guarantee:
+`release-notes.py check` validates a fragment's form — its frontmatter, section
+and headings — so it cannot tell whether the change behind a fragment left
+another fragment still stating the old rule.
 
 ## A fragment
 
