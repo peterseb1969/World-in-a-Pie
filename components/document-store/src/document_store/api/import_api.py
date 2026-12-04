@@ -84,11 +84,14 @@ def _unusable(message: str, **extra: Any) -> HTTPException:
 
 
 def _parse_mapping(column_mapping: str) -> dict[str, Any]:
-    """The column mapping; 422 when it is not a JSON object."""
+    """The column mapping; 422 when it is not a JSON object, including one
+    nested deeper than the decoder's recursion limit."""
     try:
         mapping = json.loads(column_mapping)
     except json.JSONDecodeError as e:
         raise _unusable(f"Invalid column_mapping JSON: {e}") from None
+    except RecursionError:
+        raise _unusable("column_mapping is nested too deeply") from None
     if not isinstance(mapping, dict):
         raise _unusable("column_mapping must be a JSON object")
     return mapping

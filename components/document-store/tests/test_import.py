@@ -215,6 +215,24 @@ async def test_import_bad_json_mapping(client: AsyncClient, auth_headers: dict):
 
 
 @pytest.mark.asyncio
+async def test_import_deeply_nested_mapping_is_refused(client: AsyncClient, auth_headers: dict):
+    """A column_mapping nested past the decoder's recursion limit is a 422,
+    not a server error."""
+    csv_bytes = _make_csv(["a"], [["1"]])
+    response = await client.post(
+        "/api/document-store/import",
+        headers=auth_headers,
+        files={"file": ("data.csv", csv_bytes, "text/csv")},
+        data={
+            "template_id": "PERSON",
+            "column_mapping": "[" * 100_000,
+            "namespace": "wip",
+        },
+    )
+    assert _refusal(response) == "column_mapping is nested too deeply"
+
+
+@pytest.mark.asyncio
 async def test_preview_xlsx(client: AsyncClient, auth_headers: dict):
     """Preview an XLSX file — returns format, headers, and sample rows."""
     xlsx_bytes = _make_xlsx(
