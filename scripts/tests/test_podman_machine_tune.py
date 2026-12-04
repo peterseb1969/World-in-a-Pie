@@ -17,7 +17,8 @@ user manager only when told; `show` reads back the drop-in written) and
   a read that fails gets them removed again, a read of other values fails the
   run and keeps them, and a warning on stderr changes neither.
 - --journal-max takes digits and one unit letter only, and the cap is checked
-  by asking journald's configuration what it now reads.
+  by asking journald's configuration what it now reads. The header that --help
+  prints recommends a cap only for a host short of disk.
 """
 
 from __future__ import annotations
@@ -137,6 +138,11 @@ class TestMeasureReadsTheSystemJournal:
         proc, _, _ = _run(tmp_path, "--measure", STUB_SYSTEM_VISIBLE="0")
         assert proc.returncode == 3
         assert "cannot read the system journal" in proc.stderr
+        # what the probe saw; it cannot tell a missing group from a sudo that
+        # grants nothing
+        assert "sees no systemd (PID 1) entries" in proc.stderr
+        assert "sudo does not run without a password" in proc.stderr
+        assert "sudo needs a password" not in proc.stderr
         assert "journal lines in the last 10 minutes" not in proc.stdout
 
     def test_with_journal_max_it_is_refused_before_anything_runs(self, tmp_path):
@@ -243,3 +249,24 @@ class TestTheJournalCap:
         assert "--journal-max takes a whole number" in proc.stderr
         assert not log.exists()  # refused before anything ran on the host
         assert not (tmp_path / "x").exists()  # the quoted value's command never ran
+
+
+class TestTheUsageText:
+    def _help(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30
+        )
+
+    def test_help_prints_the_whole_header_and_stops_before_the_code(self):
+        proc = self._help()
+        assert proc.returncode == 0, proc.stderr
+        assert "Keep a podman host" in proc.stdout
+        assert "on Linux, on this host." in proc.stdout  # the header's last line
+        assert "set -euo pipefail" not in proc.stdout
+
+    def test_the_header_recommends_no_cap(self):
+        # the journal keeps its default size once these sources are quiet, so
+        # the usage text sends an operator to a cap only for short disk
+        proc = self._help()
+        assert "Size it from --measure" not in proc.stdout
+        assert "Where disk is" in proc.stdout
