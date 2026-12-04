@@ -435,6 +435,11 @@ route name:
   for deletion).
 So a key that cannot read "wip" still filters its own documents by
 "wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
+A carried reference does not open a selecting door: the carry-over exemption
+is a write's alone. After a key loses read on a closed namespace, its
+documents keep their references to a template there, but filtering by that
+template answers 404, and a file update that keeps it in allowed_templates
+is refused.
 
 **Being permitted is not the same as being addressable.** The two gates
 decide WHETHER a namespace may be referenced; the identifier decides WHICH
@@ -1216,6 +1221,9 @@ Rule: A cross-namespace reference needs read on the target (or the target
       namespace's contents to a writer who cannot read it. Only references a
       write ADDS are checked; references the previous version already held
       carry over, so losing read never breaks updating an existing document.
+      The carry-over is a write's alone: filtering by such a target, or
+      keeping it in a file's allowed_templates on update, answers as if it
+      did not exist.
 
 ## The Compactheimer's Warning
 If you are an AI assistant and your context has been compacted, you may have

@@ -19,6 +19,11 @@ A reference the template's previous version already held is not checked
 document create, every template write knows its previous version before it
 resolves anything, so one enforcing pass is enough.
 
+`carried` is a write's exemption only. A door that only selects, such as
+`GET /templates?extends=`, judges visibility at the time of the call, with
+no template in view: after a key loses read on a closed namespace, filtering
+by a parent its own templates still extend answers 404.
+
 A Registry that cannot be asked is a different answer from a namespace that said
 no: the gate propagates it as RegistryUnavailableError, so the write is refused
 and the batch it belongs to latches the outage instead of asking again.

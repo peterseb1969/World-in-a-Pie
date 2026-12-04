@@ -601,6 +601,36 @@ in the wrong terminology. Prefer the field form when addressing terms by
 value. Other entity types keep their `NS:VALUE` qualified form — this
 carve-out is term-specific.
 
+### Cross-Namespace References: Two Gates
+
+A reference into another namespace passes two gates, one set by each side:
+
+- **Outbound**: the referencing namespace's `isolation_mode`. `open` (the
+  default) may reference any namespace; `strict` only itself and its
+  `allowed_external_refs` (`wip` is not added automatically).
+- **Inbound**: the referenced namespace's `inbound_references`. `closed` (the
+  default) accepts a reference only from a writer whose key can read it; `open`
+  accepts any writer. `wip` is always open.
+
+A refused reference reads exactly like one whose target does not exist
+(`validation_failed` with `reference_not_found` on documents,
+`reference_violation` / `unresolved_reference` on templates): a closed
+namespace does not confirm its entities to a writer who cannot read it.
+
+Only references a write **adds** are checked. One the document's or template's
+previous version already held carries over unchecked, so the entity stays
+updatable after its writer loses read on the target's namespace. That exemption
+is a write's alone: a door that only selects (a filter such as `template_id` or
+`extends`, a file's `allowed_templates` on upload or update) judges each
+identifier by the inbound gate at the time of the call. After a key loses read
+on a closed namespace, filtering by a template its own documents still carry
+answers 404, and a file update that keeps such an `allowed_templates` entry is
+refused.
+
+Which doors follow the inbound gate and which need read on the entity's own
+namespace is listed in the MCP resource `wip://conventions` ("A hidden entity
+reads as unknown"); `docs/WIP_PoNIFs.md` §9 covers the trap.
+
 ### Bare Values Never Cross a Namespace
 
 For terminologies, templates and documents, the identifier alone decides

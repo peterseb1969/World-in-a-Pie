@@ -14,6 +14,13 @@ Both stores' reference validators call :func:`check_reference`, so the rule
 lives in one place. Callers apply it to the references that are new in a
 write; a reference carried over unchanged from the previous version is not
 re-checked, so revoking read never breaks an existing document.
+
+That exemption belongs to a write. A door that only selects (a filter such
+as ``template_id`` or ``extends``, a file's ``allowed_templates`` on upload
+or update) judges each identifier by the inbound gate at the time of the
+call, with no document in view: after a key loses read on a closed
+namespace, a filter by a template its own documents still carry answers
+404, and a file update that keeps such an entry is refused.
 """
 
 from __future__ import annotations
