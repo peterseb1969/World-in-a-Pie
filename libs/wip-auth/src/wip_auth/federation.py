@@ -4,9 +4,11 @@ Dex can federate logins from external identity providers (its
 connectors). Their users' groups come from the provider, so two rules
 apply to them and to nobody else:
 
-- **Reserved groups stay local.** wip-admins and wip-services bypass
-  namespace authorization; only the install's own Dex users and API keys
-  hold them. A federated login never keeps them, whatever its provider
+- **Reserved groups stay local.** wip-admins is admin on every namespace
+  (one locked for deletion excepted), and wip-services passes the platform's
+  own gates, so a login holding either
+  would act for the platform; only the install's own Dex users and API keys
+  keep them. A federated login never keeps them, whatever its provider
   sends.
 - **Group mappings add groups.** The deployment maps federated users to
   WIP groups by exact email or by email domain, since most providers send

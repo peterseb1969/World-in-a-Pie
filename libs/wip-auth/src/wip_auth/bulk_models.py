@@ -50,6 +50,8 @@ class BulkResultItemBase(BaseModel):
             "cross_namespace_reference, invalid_state, invalid_request, "
             "registry_error, synonym_conflict, registry_entry_not_removed, "
             "cross_namespace_relationship, "
+            "template_not_found (the template-store holds no template the "
+            "request names; an import refuses its file with it), "
             "ambiguous_reference (an identifier the item names is borne by "
             "several entities; details.field, details.candidates), "
             "dependency_unavailable (a service or store the item needed could "

@@ -78,17 +78,21 @@ _MAX_LISTED_ERRORS = 50
 
 
 def _unusable(message: str, **extra: Any) -> HTTPException:
-    """The answer to an upload that cannot be imported: 422, never a 200 that
-    a caller would read as an (empty) result."""
-    return HTTPException(status_code=422, detail={"message": message, **extra} if extra else message)
+    """The answer to an upload that cannot be imported: 422 with the message
+    under ``detail.message`` and whatever else the refusal carries beside it,
+    never a 200 that a caller would read as an (empty) result."""
+    return HTTPException(status_code=422, detail={"message": message, **extra})
 
 
 def _parse_mapping(column_mapping: str) -> dict[str, Any]:
-    """The column mapping; 422 when it is not a JSON object."""
+    """The column mapping; 422 when it is not a JSON object, including one
+    nested deeper than the decoder's recursion limit."""
     try:
         mapping = json.loads(column_mapping)
     except json.JSONDecodeError as e:
         raise _unusable(f"Invalid column_mapping JSON: {e}") from None
+    except RecursionError:
+        raise _unusable("column_mapping is nested too deeply") from None
     if not isinstance(mapping, dict):
         raise _unusable("column_mapping must be a JSON object")
     return mapping
@@ -102,14 +106,13 @@ def _parse_failure(e: Exception) -> HTTPException:
     return _unusable(str(e) if isinstance(e, ValueError) else f"Failed to parse file: {e}")
 
 
-async def _field_types(template_id: str) -> dict[str, str]:
-    """Each field's type in the template's latest version, as validation will
-    use it: a cell is converted to its field's type before its row is validated.
+async def _template_for_import(template_id: str) -> dict[str, Any]:
+    """The template the import reads its field types from.
 
     A template-store that cannot answer is an outage (503,
     dependency_unavailable); a template it refuses to serve (e.g. a parent it
-    cannot resolve) makes the whole file unusable (422, its code), one answer
-    for one cause rather than the same error on every row."""
+    cannot resolve) or does not hold makes the whole file unusable (422, its
+    code), one answer for one cause rather than the same error on every row."""
     try:
         template = await get_template_store_client().get_template(template_id=template_id)
     except TemplateStoreError as e:
@@ -119,9 +122,26 @@ async def _field_types(template_id: str) -> dict[str, str]:
             f"Template {template_id!r} cannot be used: {e}",
             error_code=e.code or "template_error",
         ) from e
+    if template is None:
+        # The Registry named this template and the store that holds it has no
+        # such record: without its fields every cell would be read as text and
+        # every row would fail on the template, so the file is refused here.
+        raise _unusable(
+            f"Template {template_id!r} not found in the template-store",
+            error_code="template_not_found",
+        )
+    return template
+
+
+async def _field_types(template_id: str) -> dict[str, str]:
+    """Each field's type in the template's latest version, as validation will
+    use it: a cell is converted to its field's type before its row is validated.
+
+    A template with no fields gives no types, and its cells are read as text."""
+    template = await _template_for_import(template_id)
     return {
         str(f["name"]): str(f["type"])
-        for f in (template or {}).get("fields") or []
+        for f in template.get("fields") or []
         if isinstance(f, dict) and f.get("name") and f.get("type")
     }
 
@@ -457,11 +477,14 @@ async def import_documents(
     Term fields: use human-readable values in the file (e.g., "United Kingdom").
     WIP resolves them to term_ids automatically.
 
-    Cells are converted to their field's type before validation: number and
-    integer fields take numerals, boolean fields true/false, yes/no or 1/0
-    (any case), date fields YYYY-MM-DD (an XLSX date cell works as is),
-    datetime fields ISO 8601. A cell that cannot be read as its field's type
-    fails its row, reported in ``errors`` like a validation failure.
+    Cells are converted to their field's type before validation: number fields
+    take numerals written with ASCII digits (`-2.5`, `1e3`), integer fields
+    ASCII digits with an optional sign (`-42`) — a text cell with a decimal
+    point or an exponent fails an integer field's row, while an XLSX cell
+    holding a whole number (`30.0`) reads as one. Boolean fields true/false,
+    yes/no or 1/0 (any case), date fields YYYY-MM-DD (an XLSX date cell works
+    as is), datetime fields ISO 8601. A cell that cannot be read as its field's
+    type fails its row, reported in ``errors`` like a validation failure.
 
     The answer is 202 and the job: the rows are written in the background,
     one create per row, which for a large file is minutes of work no caller

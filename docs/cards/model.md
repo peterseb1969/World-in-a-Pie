@@ -1,7 +1,7 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 wip://data-model sha256:7dcd6ecce0ba72cd reviewed:8dca5042
-wip://conventions sha256:3375dee46ca6d1a0 reviewed:a6359ffd
-docs/WIP_PoNIFs.md sha256:5834cbc38977bdad reviewed:57e75bd9
+wip://conventions sha256:73699b133a1d98c7 reviewed:1b4af0f8
+docs/WIP_PoNIFs.md sha256:3e29525414301d60 reviewed:fd34fb07
 docs/design/ontology-support.md sha256:06666e3c8f3a3cc1 reviewed:ea985986
 docs/slash-commands/app-builder/wip-implement.md sha256:1afef1d1999621a1 reviewed:809f9059
 docs/slash-commands/app-builder/wip-design-model.md sha256:88c3300b894dc3ca reviewed:809f9059

@@ -49,7 +49,7 @@ from wip_auth.cache_events import subscribe_cache_invalidation
 from wip_auth.csv_cells import escape_cell
 from wip_auth.events import WIP_EVENTS_STREAM, EventBus, StreamSpec
 from wip_auth.ratelimit import setup_rate_limiting
-from wip_auth.registry_client import RegistryError
+from wip_auth.registry_client import RegistryError, RegistryUnavailableError
 from wip_auth.security import check_production_security
 from wip_auth.startup import retry_until_done
 
@@ -2476,6 +2476,12 @@ async def _hide_unreadable_targets(entity: Any, readable: set[str]) -> None:
         return
     try:
         placed = await RegistryClientBase().place_entries(ids)
+    except RegistryUnavailableError as e:
+        # The outage keeps its class (setup_auth answers it 503 with
+        # error_code registry_unavailable) and gains what was being checked.
+        raise RegistryUnavailableError(
+            f"Cannot check where references point: {e}", e.operation,
+        ) from e
     except (RegistryError, httpx.HTTPError) as e:
         raise HTTPException(
             status_code=503, detail=f"Cannot check where references point: {e}",

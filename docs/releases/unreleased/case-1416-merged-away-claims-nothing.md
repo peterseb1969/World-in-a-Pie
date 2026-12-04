@@ -19,16 +19,15 @@ was then removed as the losing duplicate. Fixed in one place:
   entry's hash empty. The writes outside the rule either give an entry its
   first key — register and reserve set the hash as the entry is built, and
   activation sets it on a reserved entry, which no merge can have touched — or
-  clear the field outright: the merge retiring the merged-away entry, and the
-  hash repair run by `admin_merged_away_hashes --repair`. A test scans the
-  services and the libraries for a literal write of the field — an assignment,
-  a copied dict, a `$set`, an `update()` keyword or a `setattr` naming it —
-  and fails unless the value clears the field, carries an existing hash over,
-  or comes from the rule. A field name held in a variable is invisible to it.
+  clear the field outright: the merge retiring the merged-away entry. A test
+  scans the services and the libraries for a literal write of the field — an
+  assignment, a copied dict, a `$set`, an `update()` keyword or a `setattr`
+  naming it — and fails unless the value clears the field, carries an existing
+  hash over, or comes from the rule. A field name held in a variable is
+  invisible to it.
 - **Claims follow the merge.** The claim backfill, the claim reconcile and a
   restore's claim rebuild give no primary claim to an entry with `merged_into`,
-  whatever its hash says (`claims_primary_key`). An entry whose hash a past
-  run stamped back is therefore already inert.
+  whatever its hash says (`claims_primary_key`).
 - **A re-key moves the survivor's copy.** When the identity migration re-keys a
   merged-away document, `/rekey-identity` moves P's copy of D's key to the new
   identity hash, with its claim, and updates D's recorded key while leaving its
@@ -40,7 +39,4 @@ was then removed as the losing duplicate. Fixed in one place:
   write of D's identity after a migration computed a key that nothing claimed,
   and created a new document instead of resolving to P.
 
-**Action:** none required. To find, and optionally clear, hashes that earlier
-runs left on merged-away entries (they claim nothing either way), run inside
-the Registry container `python -m registry.admin_merged_away_hashes`, adding
-`--repair` to clear them.
+**Action:** none required.

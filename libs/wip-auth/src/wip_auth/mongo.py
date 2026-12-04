@@ -30,12 +30,17 @@ from typing import Any
 SERVER_SELECTION_TIMEOUT_MS = 2000
 CONNECT_TIMEOUT_MS = 2000
 
-# A probe's ping answers within this — under the 5 s probe budget (the
-# deployer's HealthcheckSpec.timeout_seconds default; test_mongo_probe_budget
-# pins the two together), with room for the probe's other checks. Server selection bounds only finding a
+# A probe's ping answers within this. Server selection bounds only finding a
 # server; a selected server that accepts the connection and then does not
 # answer is bounded here.
 PING_TIMEOUT_S = 2.5
+
+# A probe's one read after the ping (registry /health reads its stored keys)
+# answers within this. Ping and read together stay under the probe budget:
+# HealthcheckSpec.timeout_seconds in the deployer (5 s by default) and in
+# every component manifest whose healthcheck asks an endpoint, as
+# test_mongo_probe_budget checks.
+PROBE_READ_TIMEOUT_S = 1.5
 
 
 def mongo_credentials() -> dict[str, Any]:

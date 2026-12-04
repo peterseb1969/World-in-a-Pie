@@ -16,10 +16,12 @@ secret file in one pass and diffs each staged file once: the same commits take
 - The credential-shape check now also covers an added line that itself starts
   with `++`. Such a line used to be skipped as if it were the diff's file
   header.
-- A secret file containing a NUL byte now contributes what precedes its first
-  NUL, with BSD awk, gawk and mawk. BusyBox awk drops the NUL instead, so such
-  a secret is not matched there. wip-deploy writes its secrets as text.
+- A secret file containing a NUL byte now contributes each line cut at its
+  first NUL, the lines joined, with BSD awk, gawk and mawk. BusyBox awk ends a
+  line at the NUL and reads the rest as the next line, so there the value is
+  the file without its NUL and does not match the part before it. wip-deploy
+  writes its secrets as text.
 
-A scaffold refresh replaces a `.githooks/pre-commit` that is still this or the
-earlier shipped gate byte for byte, and says so. A hook the app has changed is
+A scaffold refresh replaces a `.githooks/pre-commit` that is still any earlier
+shipped gate byte for byte, and says so. A hook the app has changed is
 kept, with a warning naming what the shipped gate now does differently.

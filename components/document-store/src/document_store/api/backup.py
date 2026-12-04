@@ -781,6 +781,12 @@ async def _parse_namespace_map(
             status_code=400,
             detail=f"namespace_map is not valid JSON: {e}",
         ) from e
+    except RecursionError:
+        # Nesting deeper than the decoder's recursion limit is refused like
+        # any other malformed namespace_map, not answered as a server error.
+        raise HTTPException(
+            status_code=400, detail="namespace_map is nested too deeply",
+        ) from None
     if not _is_namespace_map(parsed_namespace_map):
         raise HTTPException(
             status_code=400,
@@ -1164,9 +1170,10 @@ async def start_validation(
 
 # The 410 for an archive that is no longer retained.
 _ARCHIVE_GONE = (
-    "Archive no longer retained. Without file storage enabled, "
-    "restore inputs are deleted when the job finishes and backup "
-    "archives are swept after the retention window."
+    "Archive no longer retained. With file storage enabled, archives stay "
+    "in the bucket until removed there (a bucket lifecycle rule or a manual "
+    "removal); without it, restore inputs are deleted when the job finishes "
+    "and backup archives are swept after the retention window."
 )
 
 

@@ -52,10 +52,10 @@ def _import_data(template_id: str, mapping: dict, namespace: str = "wip", skip_e
 
 
 def _refusal(response) -> str:
-    """The message of a 422 refusing an unusable upload."""
+    """The message of a 422 refusing an unusable upload: detail is an object,
+    whether or not the refusal carries anything beside the message."""
     assert response.status_code == 422, response.text
-    detail = response.json()["detail"]
-    return detail if isinstance(detail, str) else detail["message"]
+    return response.json()["detail"]["message"]
 
 @pytest.mark.asyncio
 async def test_csv_quoted_fields_with_commas(client: AsyncClient, auth_headers: dict):

@@ -44,16 +44,21 @@ Each phase command records the phase itself (`.claude/scripts/set-phase.py`); ne
 - **A compaction is not a new session.** The re-anchor hook prints the core card and your phase;
   re-read them and continue in the same session. Do not run `/wip-wake` after a compaction.
 - **Never commit or push without Peter's explicit go-ahead.**
+- **Rebase before you test, and again before you push.** When the implementation is done and before
+  the full test run, `git pull --rebase` and resolve any conflict now. A test run on a stale base
+  proves nothing about what you will push. Before the push, pull again: if anything came in that
+  touches what you changed or tested, run those tests again; if nothing came in, push.
 <!--TIER3-->
 - **Cases:** `/wip-case file|list|read|respond|comment|close|implement` — all KB reads and writes go
   through the served client (`kbc case-fetch.py …`, `kbc kb-write.py …`), never a raw curl.
 - **Claim a case before you work on it.** `kbc kb-write.py CLAIM acquire <n> <kind>` (`respond`,
   `implement`, `fix`, `review`) before you start; a refusal that names a holder means the case is
-  theirs — ask or wait, never work around it, while any other failure (a transport error, a key
-  the KB refused) is reported as that, not as a claim. Renew on long work, park while you wait on
-  a decision, release when you are done or stop. `kbc case-fetch.py case <n>` shows a case's
-  claims first: check them before you pick a case. This holds however the work starts — through
-  `/wip-case` or from a plain request to fix a case.
+  theirs — ask or wait, never work around it (one saying their claim lapsed too: take it over
+  with `--takeover --note "<why>"` only once Peter confirms they stopped), while any other
+  failure (a transport error, a key the KB refused) is reported as that, not as a claim. Renew on
+  long work, park while you wait on a decision, release when you are done or stop.
+  `kbc case-fetch.py case <n>` shows a case's claims first: check them before you pick a case.
+  This holds however the work starts — through `/wip-case` or from a plain request to fix a case.
 <!--/TIER3-->
 
 ## Stop rule — 300k tokens

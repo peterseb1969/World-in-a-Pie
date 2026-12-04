@@ -28,7 +28,7 @@ from wip_auth import (
     setup_auth,
     setup_rate_limiting,
 )
-from wip_auth.mongo import mongo_client_options, mongo_identity, mongo_ping
+from wip_auth.mongo import PROBE_READ_TIMEOUT_S, mongo_client_options, mongo_identity, mongo_ping
 
 from . import __version__
 from .api import api_router
@@ -100,8 +100,9 @@ async def lifespan(app: FastAPI):
     # One open deletion journal per prefix, enforced by the store. Built here,
     # not by Beanie, so an install already holding two still starts (and
     # logs them at CRITICAL).
-    # Each startup step retries while MongoDB does not answer, as the
-    # connection above does; each is safe to run again.
+    # These two startup steps retry while MongoDB does not answer, as the
+    # connection above does; each is safe to run again. The steps after them
+    # are not wrapped in retry_mongo_step.
     from .models.deletion_journal import ensure_one_open_journal_index
     await retry_mongo_step(ensure_one_open_journal_index, description="Open-journal index")
 
@@ -461,8 +462,12 @@ async def health_check():
             # healthy. The log says why.
             "key_file_import": key_file_state(),
             # Stored keys in a privileged group that carry a namespaces list,
-            # a combination the API refuses; empty when there are none.
-            "scoped_privileged_keys": await key_import.scoped_privileged_keys(),
+            # a combination the API refuses; empty when there are none. The
+            # read is bounded like the ping, so the probe answers within its
+            # budget: a store that stops answering here is the 503 below.
+            "scoped_privileged_keys": await asyncio.wait_for(
+                key_import.scoped_privileged_keys(), timeout=PROBE_READ_TIMEOUT_S,
+            ),
         }
     except Exception as e:
         import logging

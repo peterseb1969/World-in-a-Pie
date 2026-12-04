@@ -21,8 +21,8 @@ USER appuser
 
 # HTTP streamable transport for containerized deployment
 # Build provenance (CASE-526) — stamped at build time via --build-arg; defaults
-# to 'dev' for unstamped/local builds. Surfaced on the service root endpoint's
-# `build` block (where wip-auth is available) + as OCI image labels for
+# to 'dev' for unstamped/local builds. Surfaced in the `build` block of the
+# network transports' /health payload + as OCI image labels for
 # `skopeo`/`podman inspect`.
 ARG WIP_BUILD_SHA=dev
 ARG WIP_BUILD_STAMP=dev

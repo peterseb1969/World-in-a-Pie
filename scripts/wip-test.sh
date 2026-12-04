@@ -199,19 +199,13 @@ _host_port() {
 # Their logs go to a size-capped file, not the host journal: the test MongoDB
 # logs every collection create and drop, the suites drop collections all the
 # time, and on a podman machine that was most of the VM's journal. The file
-# still answers `podman logs` after a failed run. A container left from
-# before, still logging to the journal, is created again.
+# still answers `podman logs` after a failed run.
 _TEST_LOG_DRIVER="json-file"
 case "$(basename "$CONTAINER_CLI")" in podman*) _TEST_LOG_DRIVER="k8s-file" ;; esac
 _start_container() {
     local name="$1"
     shift
     echo "  Starting $name..."
-    local driver
-    driver=$("$CONTAINER_CLI" inspect --format '{{.HostConfig.LogConfig.Type}}' "$name" 2>/dev/null || true)
-    if [ -n "$driver" ] && [ "$driver" != "$_TEST_LOG_DRIVER" ]; then
-        "$CONTAINER_CLI" rm -f "$name" >/dev/null 2>&1 || true
-    fi
     "$CONTAINER_CLI" start "$name" >/dev/null 2>&1 || \
         "$CONTAINER_CLI" run -d --name "$name" --label "wip.test.clone=$REPO_ROOT" \
             --log-driver "$_TEST_LOG_DRIVER" --log-opt max-size=10m "$@" >/dev/null
@@ -352,7 +346,7 @@ if [[ $# -lt 1 ]]; then
     echo "       $0 --down   (remove this clone's test containers)" >&2
     echo "" >&2
     echo "Components: registry, def-store, template-store, document-store," >&2
-    echo "            reporting-sync, ingest-gateway, mcp-server" >&2
+    echo "            reporting-sync, ingest-gateway, mcp-server, auth-gateway, app-edge" >&2
     echo "Libraries:  wip-auth, wip-archive" >&2
     echo "Tools:      deployer, agent-scripts, scripts, scaffold, wip-toolkit (or WIP-Toolkit)" >&2
     echo "Special:    all (run everything)" >&2

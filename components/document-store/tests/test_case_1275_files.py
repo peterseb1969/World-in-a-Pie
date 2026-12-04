@@ -4,14 +4,16 @@ Provenance: CASE-1275 (eecee8d0 R1, R2, and the R5/R6 lows).
 
 - A row stored before restrictions held canonical ids — or restored from an
   older archive — used to match no template at all, refusing the very template
-  the entry named. Enforcement now resolves what is stored and writes the
-  repaired list back.
+  the entry named. Enforcement now resolves what is stored on every use, and
+  writes nothing back: the validation doors are dry runs.
 - Re-uploading stored bytes returns that file; if it carries a different
   restriction from the one asked for, the upload says so instead of reporting
   success.
 - The candidate what-if door no longer refuses restricted files for a
   placeholder template id: a definition of a brand-new template has no
-  canonical id to compare against, and says the check was not made.
+  canonical id to compare against, and says the check was not made. It asks
+  the template store only when the data holds a file value, and a template
+  the caller may not reference answers as a placeholder does.
 """
 
 from unittest.mock import patch
@@ -60,8 +62,9 @@ async def test_a_row_that_still_holds_a_template_value_is_enforced_by_its_file(
     result = await _validate(file_client, auth_headers, legacy.file_id)
 
     assert [e["code"] for e in result["errors"]] == []
+    # A dry run persists nothing: the row keeps the spelling it holds.
     stored = await File.find_one({"file_id": legacy.file_id})
-    assert stored.allowed_templates == [_person_id()]
+    assert stored.allowed_templates == ["PERSON"]
 
 
 @pytest.mark.asyncio
@@ -139,34 +142,32 @@ async def test_an_entry_naming_several_templates_is_reported_as_ambiguous(auth_h
 
 
 @pytest.mark.asyncio
-async def test_the_repaired_list_is_written_from_the_registry_not_the_cache(
+async def test_a_row_holding_values_is_enforced_by_its_resolved_id_and_left_unchanged(
     file_client  # noqa: F811
 ):
-    """The read may answer from the cache; the write-back may not. A cached
-    answer that has gone stale (the name now belongs to another template)
-    must not be pinned into the row."""
+    """Reading the restriction resolves what the row holds and writes nothing
+    back: the validation doors that read it are dry runs."""
     from unittest.mock import AsyncMock
 
     import document_store.services.file_service as mod
 
     legacy = await _insert_file(allowed_templates=["PERSON"])
-    calls: list[bool] = []
 
     async def fake_resolve(wanted, entity_type, namespace, *, bypass_cache=False, strict=True):
-        calls.append(bypass_cache)
-        return {"PERSON": "fresh-id" if bypass_cache else "stale-cached-id"}
+        return {"PERSON": "resolved-id"}
 
     with patch.object(mod, "resolve_entity_ids", new=AsyncMock(side_effect=fake_resolve)):
-        ids = await mod.stored_allowed_templates(legacy)
+        assert await mod.stored_allowed_templates(legacy) == ["resolved-id"]
+        assert await mod._restriction_refusal(legacy, "resolved-id", True) is None
+        assert await mod._restriction_refusal(legacy, "other-id", True) is not None
 
-    assert calls == [False, True]
-    assert ids == ["fresh-id"]
     stored = await File.find_one({"file_id": legacy.file_id})
-    assert stored.allowed_templates == ["fresh-id"]
+    assert stored.allowed_templates == ["PERSON"]
+    assert legacy.allowed_templates == ["PERSON"]
 
 
 @pytest.mark.asyncio
-async def test_a_row_already_holding_ids_is_not_resolved_again(file_client):  # noqa: F811
+async def test_a_row_already_holding_ids_is_resolved_once(file_client):  # noqa: F811
     from unittest.mock import AsyncMock
 
     import document_store.services.file_service as mod
@@ -181,6 +182,75 @@ async def test_a_row_already_holding_ids_is_not_resolved_again(file_client):  # 
         assert await mod.stored_allowed_templates(current) == [_person_id()]
 
     assert resolver.await_count == 1
+
+
+# ── The candidate door asks about its template only for a file value ────
+
+
+def _candidate_with_text(template_id: str) -> dict:
+    definition = _candidate(template_id)
+    definition["fields"] = [*definition["fields"], {"name": "s", "label": "s", "type": "string"}]
+    return definition
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_without_file_values_does_not_ask_the_template_store(
+    file_client, auth_headers  # noqa: F811
+):
+    """A template-store outage cannot fail a candidate whose documents hold no
+    file: whether its template_id names a stored template matters only to a
+    file's restriction."""
+    from unittest.mock import AsyncMock
+
+    from document_store.services import validation_service as mod
+    from document_store.services.template_store_client import TemplateStoreError
+
+    store = AsyncMock()
+    store.get_template_resolved = AsyncMock(side_effect=TemplateStoreError("down", unavailable=True))
+    with (
+        patch.object(mod, "get_template_store_client", return_value=store),
+        patch("document_store.services.file_storage_client.is_file_storage_enabled",
+              return_value=True),
+    ):
+        resp = await file_client.post(CANDIDATE, headers=auth_headers, json={
+            "namespace": "wip",
+            "template_definition": _candidate_with_text(_person_id()),
+            "documents": [{"s": "x"}],
+        })
+
+    assert resp.status_code == 200, resp.text
+    validation = resp.json()["results"][0]["validation"]
+    assert validation["errors"] == []
+    assert not any("allowed_templates" in w for w in validation["warnings"])
+    store.get_template_resolved.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_template_the_caller_may_not_reference_answers_as_a_placeholder(
+    file_client, auth_headers  # noqa: F811
+):
+    """A candidate declaring the id of a template in a namespace the inbound
+    gate refuses gets the placeholder's answer: no comparison, the same
+    warning, so whether the warning appears says nothing about the id."""
+    from document_store.services import validation_service as mod
+
+    restricted = await _insert_file(allowed_templates=["some-other-template-id"])
+
+    checked = await _validate(file_client, auth_headers, restricted.file_id)
+    assert [e["code"] for e in checked["errors"]] == ["invalid_file"]
+
+    async def refuses(namespace, entity_id):
+        return entity_id == _person_id()
+
+    with patch.object(mod, "gate_refuses", new=refuses):
+        hidden = await _validate(file_client, auth_headers, restricted.file_id)
+    placeholder = await _validate(
+        file_client, auth_headers, restricted.file_id, template_id="candidate",
+    )
+
+    assert hidden["errors"] == placeholder["errors"] == []
+    assert hidden["warnings"] == placeholder["warnings"]
+    assert any("allowed_templates" in w for w in hidden["warnings"]), hidden["warnings"]
 
 
 # ── The upload route's answers (CASE-1519) ──────────────────────────────

@@ -22,7 +22,8 @@ any library holds content not yet on develop. CI refuses a tree whose platform
 components disagree (`scripts/lib_artifacts.py platform`).
 
 A library build from a branch other than develop, even a pushed one, now
-carries a `+local.<tree>` suffix. Two pushed lanes that each changed a library
+carries a `+local.<tree>` suffix when that branch has commits changing the
+library that develop does not hold. Two pushed lanes that each changed a library
 used to get the same plain version for different content.
 
 **Action:** anything that compares a service's reported version against the

@@ -221,6 +221,16 @@ def test_the_refusal_offers_the_capture_step_before_the_removal() -> None:
     )
 
 
+def test_the_named_commands_are_ordered_as_they_are_meant_to_run() -> None:
+    """The capture leads and the grants follow, as in CASE-1424's sequence: the
+    list reads the reference the removal is about to drop, and `app-namespace
+    add` needs the app re-added. Printed last, the capture read as a step for
+    after the removal, when the app has no reference left to list."""
+    assert [_argv_of(c)[0] for c in _named_commands(owned=("kb",))] == [
+        "app-namespace list", "remove-app", "add-app", "app-namespace add",
+    ]
+
+
 def test_the_re_add_is_named_without_the_flag() -> None:
     """The second command carries no `--privileged` — it is the call that leaves
     the app ungranted — and the refusal says why the sequence is needed."""
@@ -266,6 +276,19 @@ def test_the_re_add_carries_the_source_binding_that_is_about_to_be_lost() -> Non
         f"`wip-deploy add-app foo --app-source {checkout} --name pi-a`"
         in _stale_grant_message(target="dev", app_source=checkout)
     )
+
+
+def test_a_checkout_path_with_a_space_survives_the_advice_it_is_printed_into() -> None:
+    """`dev.app_sources` holds any path the operator pointed at, spaces included,
+    and the advice is text they copy out of a terminal: unquoted, the re-add
+    splits into two arguments and `add-app` takes the second as a positional."""
+    checkout = Path("/home/op/src/my foo")
+    re_add = next(
+        c for c in _main_sequence(target="dev", app_source=checkout)
+        if c.split()[1] == "add-app"
+    )
+    argv = shlex.split(re_add)
+    assert argv[argv.index("--app-source") + 1] == str(checkout), re_add
 
 
 def test_the_re_add_carries_the_registry_opt_in_and_its_tag() -> None:
@@ -379,6 +402,39 @@ def test_a_failure_at_the_default_dir_adds_no_install_dir_line(tmp_path: Path, m
     assert result.exit_code == 1, result.output
     assert "grant is stale" in result.output
     assert "--install-dir" not in result.output
+
+
+def test_a_failure_from_install_names_its_own_directory(tmp_path: Path, monkeypatch: Any) -> None:
+    """`install` builds the spec it validates, so it is the verb that first meets
+    a refusal spelling its fixes with `--name <install>` — and on `--install-dir`
+    that name points at `~/.wip-deploy/<install>/`, which is not this install."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    elsewhere = tmp_path / "srv" / "wip"
+    result = runner.invoke(
+        typer_app,
+        [
+            "install", "--name", "fresh", "--install-dir", str(elsewhere),
+            "--hostname", "wip.localhost", "--auth-mode", "api-key-only",
+            "--no-auth-gateway", "--app", "song", "--privileged-app", "song",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "grant is stale" in result.output
+    assert f"`--install-dir {elsewhere}`" in result.output
+
+
+def test_the_correction_quotes_a_path_it_cannot_predict(tmp_path: Path, monkeypatch: Any) -> None:
+    """The install directory is operator-chosen, so the command this line spells
+    out has to arrive at the shell as typed: unquoted, a space in the path makes
+    the corrected command name two arguments."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    elsewhere = _stale_song_install(tmp_path / "srv" / "my install")
+    result = runner.invoke(
+        typer_app, ["add-app", "song", "--tag", "20261113d",
+                   "--install-dir", str(elsewhere)],
+    )
+    assert result.exit_code == 1, result.output
+    assert f"`--install-dir {shlex.quote(str(elsewhere))}`" in result.output
 
 
 def test_add_app_without_the_flag_keeps_an_existing_grant(tmp_path: Path) -> None:

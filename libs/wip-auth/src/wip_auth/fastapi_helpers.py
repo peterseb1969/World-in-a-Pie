@@ -44,29 +44,45 @@ logger = logging.getLogger(__name__)
 _Response = typing.TypeVar("_Response")
 
 
+async def _namespace_visible(identity: Any, namespace: str, *, bypass_cache: bool = False) -> bool:
+    """Whether an entity in ``namespace`` is visible to the caller: the
+    namespace is ``wip``, one the caller can read, or one that accepts
+    references from every writer (inbound_references open). The one rule
+    entity_visible and _visible_ambiguity both apply, and the one the stores'
+    inbound gate applies to the candidates of an ambiguous reference."""
+    from .permissions import can_read
+    from .reference_policy import WIP_NAMESPACE, inbound_open
+
+    if namespace == WIP_NAMESPACE or await can_read(identity, namespace):
+        return True
+    settings = await namespace_settings(namespace, bypass_cache=bypass_cache)
+    return settings is not None and inbound_open(namespace, settings)
+
+
 async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityError | None:
-    """``error`` narrowed to the candidates the caller may read; None when it
-    may read none of them.
+    """``error`` narrowed to the candidates visible to the caller; None when
+    none of them is.
 
     An ambiguity names its candidates: their canonical ids, the keys that
-    carried the value, their namespaces. For candidates in a namespace the
-    caller cannot read, that answer would confirm the entities exist and give
-    them away, while a value nothing bears answers as a miss. So hidden
-    candidates are dropped, and an ambiguity left with none is a miss. With
-    no identity in context (an internal call) the error is kept whole.
+    carried the value, their namespaces. For candidates in a namespace closed
+    to the caller, that answer would confirm the entities exist and give them
+    away, while a value nothing bears answers as a miss. So a candidate is kept
+    only when it is visible (_namespace_visible: ``wip``, a namespace the caller
+    can read, or one open to inbound references, the rule the stores' reference
+    doors apply), and an ambiguity left with none is a miss. A candidate with
+    no namespace is dropped. With no identity in context (an internal call)
+    the error is kept whole.
     """
-    from .permissions import can_read
-
     identity = get_current_identity()
     if identity is None:
         return error
-    readable: dict[str | None, bool] = {}
+    visible: dict[str | None, bool] = {}
     kept = []
     for candidate in error.candidates:
         namespace = candidate.get("namespace")
-        if namespace not in readable:
-            readable[namespace] = namespace is not None and await can_read(identity, namespace)
-        if readable[namespace]:
+        if namespace not in visible:
+            visible[namespace] = namespace is not None and await _namespace_visible(identity, namespace)
+        if visible[namespace]:
             kept.append(candidate)
     if not kept:
         return None
@@ -75,6 +91,18 @@ async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityErro
     return AmbiguousEntityError(
         error.identifier, error.entity_type, kept, len(kept), truncated=error.truncated,
     )
+
+
+def _hidden_bearers_phrase(truncated: bool) -> str:
+    """Why a hidden ambiguity leaves a miss, sized to what the Registry listed.
+
+    The caller may read none of the candidates. With a complete list that means
+    every bearer of the value is hidden; with one the cap cut short it means
+    only the listed bearers are, since a readable one may sit past the cap.
+    """
+    if truncated:
+        return "every bearer the Registry listed is hidden from the caller and the list stops at its cap"
+    return "every entity bearing it is hidden from the caller"
 
 
 def _ambiguous_409(e: AmbiguousEntityError) -> HTTPException:
@@ -206,13 +234,13 @@ async def resolve_or_404(
 
     Raises:
         HTTPException(404): When the identifier cannot be resolved, or when it
-            names several entities and the caller can read none of their
-            namespaces: an ambiguity among entities the caller may not see
-            answers as the miss it must read as, because naming its candidates
-            would confirm they exist.
-        HTTPException(409): When the identifier names several entities and the
-            caller can read at least one of them; the detail carries those
-            candidates.
+            names several entities none of which is visible to the caller
+            (visible as ``readable`` defines it): an ambiguity among entities
+            the caller may not see answers as the miss it must read as,
+            because naming its candidates would confirm they exist.
+        HTTPException(409): When the identifier names several entities and at
+            least one of them is visible to the caller; the detail carries the
+            visible candidates.
         RegistryUnavailableError: When the Registry does not answer —
             setup_auth's handler answers 503.
         HTTPException(422): When ``strict`` and the identifier is a non-UUID
@@ -299,10 +327,10 @@ async def _resolve_visible(
     raw_id: str, entity_type: str, namespace: str, bypass_cache: bool,
     readable: bool = False,
 ) -> str:
-    """resolve_entity_id, with an ambiguity among entities the caller cannot
-    read raised as the miss it must read as (see _visible_ambiguity), and,
-    when ``readable``, an entity the caller cannot read raised as that miss
-    too."""
+    """resolve_entity_id, with an ambiguity among entities hidden from the
+    caller raised as the miss it must read as (see _visible_ambiguity), and,
+    when ``readable``, an entity hidden from the caller (see entity_visible)
+    raised as that miss too."""
     try:
         resolved = await resolve_entity_id(raw_id, entity_type, namespace, bypass_cache=bypass_cache)
     except AmbiguousEntityError as e:
@@ -327,19 +355,13 @@ async def entity_visible(entity_id: str, entity_type: str, *, bypass_cache: bool
     _visible_ambiguity. An id whose entry the Registry no longer holds is not
     visible: it names nothing.
     """
-    from .permissions import can_read
-    from .reference_policy import WIP_NAMESPACE, inbound_open
-
     identity = get_current_identity()
     if identity is None:
         return True
     home = await entity_namespace(entity_id, entity_type, bypass_cache=bypass_cache)
     if home is None:
         return False
-    if home == WIP_NAMESPACE or await can_read(identity, home):
-        return True
-    settings = await namespace_settings(home, bypass_cache=bypass_cache)
-    return settings is not None and inbound_open(home, settings)
+    return await _namespace_visible(identity, home, bypass_cache=bypass_cache)
 
 
 async def _resolution_namespace(
@@ -519,9 +541,9 @@ async def resolve_bulk_ids(
     picked, and is returned: the items it was found on, by their position in
     ``items``. The door holds those items out of its write and answers each
     as ambiguous, naming the candidates (``AmbiguousItems``); passed on, the
-    store would report the value as not found. Candidates in a namespace the
-    caller cannot read are dropped from that list, and an ambiguity left with
-    none is not returned at all: the item is passed on unresolved and logged,
+    store would report the value as not found. Candidates hidden from the
+    caller (see _visible_ambiguity) are dropped from that list, and an
+    ambiguity left with none is not returned at all: the item is passed on unresolved and logged,
     the miss it must read as, since naming those candidates would confirm the
     entities exist.
 
@@ -630,7 +652,7 @@ async def _resolve_string_door(
     namespace. Non-strict — a miss leaves the item's id untouched (the
     downstream service reports it per item in the BulkResponse), fallback
     door included. Returns the ambiguous items by index; an ambiguity among
-    entities the caller cannot read is not one of them, but a miss, logged as
+    entities hidden from the caller is not one of them, but a miss, logged as
     such."""
     ids_by_ns: dict[str, list[str]] = {}
     for _index, _item, raw_id, item_ns in string_door:
@@ -653,7 +675,7 @@ async def _resolve_string_door(
         if resolved is not None:
             write_back(item, resolved)
         elif (error := ambiguous_by_ns[item_ns].get(raw_id)) is not None:
-            # An ambiguity among entities the caller cannot read is a miss.
+            # An ambiguity among entities hidden from the caller is a miss.
             key = (item_ns, raw_id)
             if key not in visible_by_key:
                 visible_by_key[key] = await _visible_ambiguity(error)
@@ -662,9 +684,8 @@ async def _resolve_string_door(
             elif key not in warned:
                 warned.add(key)
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         elif (item_ns, raw_id) not in warned:
             warned.add((item_ns, raw_id))
@@ -685,7 +706,7 @@ async def _resolve_field_door(
     has no batch Registry endpoint yet. If a profile ever shows it hot on a
     bulk path, batching it is a Registry endpoint addition, not a loop
     change. Returns the ambiguous items by index, an ambiguity among entities
-    the caller cannot read excluded and logged as the miss it is."""
+    hidden from the caller excluded and logged as the miss it is."""
     ambiguous: dict[int, AmbiguousEntityError] = {}
     for index, item, raw_id, item_ns, item_terminology in field_door:
         try:
@@ -696,15 +717,14 @@ async def _resolve_field_door(
         except AmbiguousEntityError as error:
             # A subclass of the miss: caught first, so it is reported as
             # ambiguous rather than passed on as a value nothing bears —
-            # unless the caller can read none of the candidates, when it is
-            # the miss it must read as.
+            # unless none of the candidates is visible to the caller, when it
+            # is the miss it must read as.
             if (visible := await _visible_ambiguity(error)) is not None:
                 ambiguous[index] = visible
             else:
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         except EntityNotFoundError:
             logger.warning(
@@ -811,9 +831,9 @@ class SubmittedIds:
     submitted spelling back in every error result, whatever its code: in each
     string field holding a resolved id and inside the error text. An item
     that succeeded keeps the canonical id: the caller wrote that entity. The
-    candidate list an ambiguity carries under ``details`` is the one part of
-    the answer that is not the caller's own text, and is left as the Registry
-    reported it.
+    candidate rows an ambiguity carries, at any depth of the answer, are the
+    one part of it that is not the caller's own text: they keep the ids the
+    Registry reported.
 
     Take it before resolving, over the request's own item list, and pass the
     final response (after AmbiguousItems.answer, when the door uses it): a
@@ -851,25 +871,9 @@ def _replace_in_result(result: Any, resolved: str, submitted: str) -> None:
     submitted spelling."""
     for name in type(result).model_fields:
         value = getattr(result, name)
-        rewrite = _replace_in_details if name == "details" else _replace_in_value
-        replaced = rewrite(value, resolved, submitted)
+        replaced = _replace_in_value(value, resolved, submitted)
         if replaced is not value:
             setattr(result, name, replaced)
-
-
-def _replace_in_details(details: Any, resolved: str, submitted: str) -> Any:
-    """``details`` rewritten at any depth like any other value, except under its
-    ``candidates`` key. Those rows are the Registry's answer about the entities
-    an identifier could name — never text this caller wrote — so substituting a
-    canonical id inside one would put a submitted spelling where nothing was
-    submitted, and hand back a candidate list no longer matching the Registry."""
-    if not isinstance(details, dict):
-        return _replace_in_value(details, resolved, submitted)
-    items = {
-        key: (value if key == "candidates" else _replace_in_value(value, resolved, submitted))
-        for key, value in details.items()
-    }
-    return items if any(items[key] is not details[key] for key in details) else details
 
 
 def _replace_in_value(value: Any, resolved: str, submitted: str) -> Any:
@@ -885,7 +889,19 @@ def _replace_in_value(value: Any, resolved: str, submitted: str) -> Any:
 
 
 def _replace_in_dict(value: dict, resolved: str, submitted: str) -> dict:
-    items = {k: _replace_in_value(v, resolved, submitted) for k, v in value.items()}
+    """``value`` rewritten at any depth like any other dict, except under a
+    ``candidates`` key, at whatever depth that key sits. Those rows are the
+    Registry's answer about the entities an identifier could name — never text
+    this caller wrote — so substituting a canonical id inside one would put a
+    submitted spelling where nothing was submitted, and hand back a candidate
+    list no longer matching the Registry. Stores nest their per-field
+    validation errors under ``details.errors[]``, and each of those rows carries
+    its own ``candidates``, so the exception cannot stop at the top of
+    ``details``."""
+    items = {
+        k: (v if k == "candidates" else _replace_in_value(v, resolved, submitted))
+        for k, v in value.items()
+    }
     return items if any(items[k] is not value[k] for k in value) else value
 
 

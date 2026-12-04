@@ -4,9 +4,9 @@ CASE-386 added `check_namespace_permission` to the 11 template-store
 endpoints that previously skipped it (sibling of CASE-384's def-store /
 document-store work). These tests verify two things per endpoint:
 
-1. Admin-passthrough — admin keys bypass via the superadmin short-circuit,
-   so the new gates must be transparent to admin callers (regression
-   protection: we didn't break the happy path).
+1. Admin-passthrough — a gate asks the Registry, and the Registry answers an
+   administrator admin, so the new gates must be transparent to admin callers
+   (regression protection: we didn't break the happy path).
 2. Gate-wiring — the endpoint actually calls into the auth layer. We patch
    `wip_auth.permissions.resolve_permission` to answer "none" everywhere; a
    wired door asks about the template's namespace and reveals nothing of it.
@@ -101,8 +101,9 @@ _IDS = [label for label, _ in SPECS]
 @pytest.mark.parametrize("label,call", SPECS, ids=_IDS)
 @pytest.mark.asyncio
 async def test_admin_passthrough(label, call, client: AsyncClient, auth_headers: dict):
-    """Admin keys bypass the new gate (superadmin short-circuit) — every
-    patched endpoint still returns 200 for an admin caller."""
+    """Admin keys pass the new gate — the Registry answers an administrator
+    admin — so every endpoint CASE-386 gated still returns 200 for an admin
+    caller."""
     value = f"CASE386_ADMIN_{label.upper()}"
     tid = await _seed(client, auth_headers, value)
 
@@ -117,9 +118,9 @@ async def test_gate_is_wired(label, call, client: AsyncClient, auth_headers: dic
     for a caller who cannot see it reveals nothing of the template.
 
     `wip_auth.permissions.resolve_permission` — the one place every gate
-    asks — is patched to answer "none" for every namespace (so the admin
-    short-circuit does not hide a missing gate). A wired door then answers
-    as for an id that names nothing: a 404, an empty list, a not_found
+    asks — is patched to answer "none" for every namespace, so an
+    administrator's own standing cannot hide a missing gate. A wired door then
+    answers as for an id that names nothing: a 404, an empty list, a not_found
     validation or a per-item error, never the template itself.
     """
     value = f"CASE386_WIRED_{label.upper()}"

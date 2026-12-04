@@ -80,7 +80,11 @@ class DefStoreClient:
                 if response.status_code == 404:
                     return None
 
-                if response.status_code == 409:
+                if response.status_code in (400, 409):
+                    # Two answers, one meaning: 409 from the shared identifier
+                    # resolver, 400 from a def-store value lookup that matched
+                    # the same value in several namespaces. Both are Def-Store
+                    # answering that it cannot pick a referent, not an outage.
                     raise DefStoreAmbiguousError(
                         _ambiguity_message(response), _ambiguity_candidates(response),
                     )
@@ -221,11 +225,11 @@ class DefStoreError(Exception):
 
 
 class DefStoreAmbiguousError(DefStoreError):
-    """Def-Store answered, with 409: the identifier names several
-    terminologies. An answer about the reference, not a failure to fetch it;
-    the message carries Def-Store's candidates, and ``candidates`` the
-    structured list (entry_id, namespace, …) a caller filters by what the
-    writer may reference."""
+    """Def-Store answered, with 409 (or 400 on a value lookup): the
+    identifier names several terminologies. An answer about the reference, not
+    a failure to fetch it. The message is Def-Store's own explanation;
+    ``candidates`` is the structured list (entry_id, namespace, …) a caller
+    filters by what the writer may reference, which only the 409 sends."""
 
     def __init__(self, message: str = "", candidates: list[dict[str, Any]] | None = None) -> None:
         super().__init__(message)
@@ -233,7 +237,8 @@ class DefStoreAmbiguousError(DefStoreError):
 
 
 def _ambiguity_candidates(response: httpx.Response) -> list[dict[str, Any]]:
-    """The candidates of def-store's 409, as the shared resolver sends them."""
+    """The candidates of def-store's 409, as the shared resolver sends them.
+    Its 400 carries no list, only the namespaces inside the message."""
     try:
         detail = response.json().get("detail")
     except ValueError:
@@ -244,7 +249,8 @@ def _ambiguity_candidates(response: httpx.Response) -> list[dict[str, Any]]:
 
 
 def _ambiguity_message(response: httpx.Response) -> str:
-    """Def-Store's own explanation of a 409, which names the candidates."""
+    """Def-Store's own explanation of an ambiguity answer, which names what it
+    matched: the entities on a 409, the namespaces on a 400."""
     try:
         detail = response.json().get("detail")
     except ValueError:

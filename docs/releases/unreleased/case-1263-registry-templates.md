@@ -43,13 +43,25 @@ deletion, and a service key (`wip-services`) reads only what its grants give
 it, like any other key, so a service key that references into a closed
 namespace needs a read grant there. That is the gate a store applies to a
 reference it is about to write. Beyond that gate either group reaches across
-every namespace with no grant asked, one locked for deletion excepted: at the
-Registry's own entry and synonym doors, read **and** write, and at the
-stores' operator doors, which name the group instead of asking a namespace —
-reporting-sync's raw SQL on its reader pool, the integrity scans, namespace
-storage-object deletion. A namespace locked for deletion now refuses new
-references even when its `inbound_references` is `open`: it is open to no one
-while it is being deleted.
+every namespace with no grant asked: at the Registry's resolution, search and
+synonym doors, read **and** write, a namespace locked for deletion excepted;
+and at the stores' operator doors, which name the group instead of asking a
+grant — reporting-sync's raw SQL on its reader pool, the integrity scans,
+namespace storage-object deletion. Those lists are gated differently in other
+ways too: the Registry's entry mutation routes (`/activate`, `PUT` and
+`DELETE /entries`) ask a privileged key and no namespace status, so they reach
+a locked namespace's entries; its allocation routes (`/entries/register`,
+`/provision`, `/reserve`) run only where the namespace is active; and
+storage-object deletion goes only for a namespace locked for deletion or
+already gone. A namespace locked for deletion now refuses new references even
+when its `inbound_references` is `open`: it is open to no one while it is
+being deleted. The lock does not close new references instantly: the settings
+that say so travel through a 5-second namespace-config cache at each reader
+(both stores' `NAMESPACE_CACHE_TTL_SECONDS` and `namespace_settings` in
+`wip_auth.resolve`), and a writer whose read permission on the namespace is
+cached keeps passing the gate until the Registry's announcement of the lock
+drops that cache, or until its 30-second lifetime ends where the announcement
+does not arrive.
 
 ### Template version events say when they cannot judge a migration, and a prefill change is not a modification
 

@@ -23,5 +23,7 @@ jobs:
           # (scripts/check-types.sh, MYPY_VERSION): its step 6 here refuses a
           # tree checked by another mypy, so the two pins have to move
           # together.
-          pip install ruff mypy==2.4.0 vulture radon==6.0.1 shellcheck-py
+          # ruff is pinned to the lint job's version (test.yaml): a new release
+          # moves the ruff count the audit compares with its baseline.
+          pip install ruff==0.17.6 mypy==2.4.0 vulture radon==6.0.1 shellcheck-py
           ./scripts/quality-audit.sh --quick --ci

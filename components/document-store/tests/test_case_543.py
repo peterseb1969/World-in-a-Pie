@@ -822,6 +822,9 @@ class TestArchiveStoreReviewFixes:
             headers=auth_headers, json={},
         )
         assert resp.status_code == 410, resp.text
+        # The bucket keeps archives until removed there: the answer names
+        # that, not only the local-mode retention.
+        assert "stay in the bucket until removed there" in resp.json()["detail"]
 
     @pytest.mark.asyncio
     async def test_a_cleanup_that_cannot_even_sign_its_request_does_not_mask_the_failure(

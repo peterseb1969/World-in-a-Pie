@@ -6,10 +6,13 @@
 #      .claude/kb.json, anything under a secrets/ directory, private keys).
 #      .gitignore alone does not stop `git add -f` or a file that was tracked
 #      before it was ignored.
-#   2. The literal value of any secret on this machine: every file under
-#      ~/.wip-deploy/*/secrets/ plus every key file the local config names
-#      (*_FILE entries in .env, kb_api_key_file in .claude/kb.json). Catches a
-#      real key pasted anywhere, whatever its shape.
+#   2. The literal value of any secret on this machine: each readable file
+#      under ~/.wip-deploy/*/secrets/ (not .DS_Store or *.crt) plus each key
+#      file the local config names (*_FILE entries in .env, kb_api_key_file in
+#      .claude/kb.json), whose value is 12 characters or longer. Catches a
+#      real key pasted anywhere, whatever its shape. A listed file that can no
+#      longer be opened is skipped with a note; when none can be opened, the
+#      commit is refused.
 #   3. Shapes of known credentials (Anthropic keys, private-key blocks), and
 #      gitleaks when it is installed.
 #
@@ -77,18 +80,22 @@ fi
 # itself; gawk and mawk keep the NUL and the rest inside the value, which then
 # never matches a staged line, so a binary secret file went unchecked on Linux.
 # Cutting it here makes the value the same on BSD awk, gawk and mawk. BusyBox
-# awk drops the NUL instead, so such a secret is not matched there.
+# awk ends the line at the NUL and reads the rest as the next line, so there
+# the value is the file without its NUL, which does not match the part before.
 # A file that can no longer be opened (removed or made unreadable after the
 # list was built) is skipped and counted: every awk stops at an operand it
-# cannot open, and the values of the files before it were lost with it. Any
-# other awk failure refuses the commit rather than check a partial list.
+# cannot open, and the values of the files before it were lost with it. Its
+# operand is emptied, which POSIX awk skips. When none can be opened, or awk
+# fails in any other way, the commit is refused rather than checked against
+# nothing or a partial list.
 if [ "${#key_files[@]}" -gt 0 ]; then
   awk 'BEGIN { nul = sprintf("%c", 0)
                for (n = 1; n < ARGC; n++)
-                 if ((getline probe < ARGV[n]) < 0) { skipped++; delete ARGV[n] }
+                 if ((getline probe < ARGV[n]) < 0) { skipped++; ARGV[n] = "" }
                  else { close(ARGV[n]); kept++ }
-               # With every operand gone awk would read stdin.
-               if (!kept) exit }
+               # Nothing to check against; with every operand gone awk would
+               # also read stdin. A non-zero exit refuses the commit.
+               if (!kept) exit 2 }
        function flush() { if (length(v) >= 12) print v; v = "" }
        FNR == 1 && NR > 1 { flush() }
        { if (nul != "" && (i = index($0, nul)) > 0) $0 = substr($0, 1, i - 1)
@@ -96,7 +103,7 @@ if [ "${#key_files[@]}" -gt 0 ]; then
        END { flush()
              if (skipped) printf "pre-commit: note: %d secret file(s) could not be read and were not checked\n", skipped > "/dev/stderr" }' \
     "${key_files[@]}" >> "$vals" \
-    || report "this host's secret files could not be read (awk failed), so check 2 cannot run"
+    || report "this host's secret files could not be read (none could be opened, or awk failed), so check 2 cannot run"
 fi
 
 # Checks 2 and 3 read the same added lines: one diff per staged file. Only
@@ -110,8 +117,8 @@ for f in "${staged[@]}"; do
     report "$f contains the value of a secret from this machine (value not shown)"
   fi
 
-  # 3. Known credential shapes
-  [ "$f" = ".githooks/pre-commit" ] && continue
+  # 3. Known credential shapes. The gate itself is checked too: neither
+  # pattern matches its own text, and an app extends this file.
   if grep -qE 'sk-ant-[A-Za-z0-9_-]{20,}' <<< "$added"; then
     report "$f contains what looks like an Anthropic API key"
   fi

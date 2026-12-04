@@ -118,3 +118,24 @@ async def test_an_import_with_an_overlong_numeral_fails_only_that_row(client: As
     assert body["succeeded"] == 1 and body["failed"] == 1, body
     [error] = body["errors"]
     assert error["row"] == 2 and "too long" in error["error"], error
+
+
+@pytest.mark.asyncio
+async def test_a_stored_non_finite_number_reads_back_as_null(client: AsyncClient, auth_headers):  # noqa: F811
+    """Why NaN and Infinity are refused on the way in: no JSON answer can
+    carry them, and a stored one comes back as null, its value lost. Planted
+    directly, since every write door refuses it."""
+    from document_store.models.document import Document
+
+    created = await client.post("/api/document-store/documents", headers=auth_headers, json=[
+        {"template_id": "CHAPTER_Q", "namespace": "wip", "data": {"title": "Non-finite 1546"}},
+    ])
+    document_id = created.json()["results"][0]["document_id"]
+    await Document.get_motor_collection().update_many(
+        {"document_id": document_id},
+        {"$set": {"data.n": float("nan"), "metadata.custom.m": float("inf")}},
+    )
+    read = await client.get(f"/api/document-store/documents/{document_id}", headers=auth_headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["data"]["n"] is None
+    assert read.json()["metadata"]["custom"]["m"] is None

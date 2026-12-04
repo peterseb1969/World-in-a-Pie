@@ -163,11 +163,13 @@ async def stored_allowed_templates(file_doc: File) -> list[str] | None:
     A row written by a current upload or PATCH holds ids; one stored before
     that, or restored from an older archive, can still hold values. Comparing
     such a row against a document's canonical id by spelling would refuse the
-    very template the entry names, so the entries are resolved here as well —
-    through the Registry, in the file's namespace — and the repaired list is
-    written back, conditional on the list it replaces. The startup conversion
-    is a single background task; this is what makes a row that missed it
-    enforce what it means the first time it is used.
+    very template the entry names, so the entries are resolved on every use —
+    through the Registry, in the file's namespace — and never written back:
+    the validation stage that reads this is shared by the dry-run validation
+    doors, which persist nothing, and converting a stored row is the startup
+    conversion's job. Inside a request that may write, the Registry is asked
+    every time (a write never reads the resolve cache); outside one, a cached
+    answer may serve.
 
     An entry that resolves to nothing keeps its spelling: it then matches no
     template, so the file stays restricted instead of opening up. A Registry
@@ -177,29 +179,17 @@ async def stored_allowed_templates(file_doc: File) -> list[str] | None:
     wanted = [e.strip() for e in entries or [] if e and e.strip()]
     if not wanted:
         return None
-    ids = await _allowed_template_ids(file_doc, wanted, bypass_cache=False)
-    if ids != entries:
-        # The list is about to be persisted, and a write never takes its ids
-        # from the cache: a stale entry would pin a dead id into the row. A
-        # row that already holds ids matches its cached answer and skips this.
-        ids = await _allowed_template_ids(file_doc, wanted, bypass_cache=True)
-    if ids != entries:
-        await File.find(
-            {"file_id": file_doc.file_id, "allowed_templates": entries}
-        ).set({"allowed_templates": ids})
-        file_doc.allowed_templates = ids
-    return ids
+    return await _allowed_template_ids(file_doc, wanted)
 
 
 async def _allowed_template_ids(
-    file_doc: File, wanted: list[str], *, bypass_cache: bool,
+    file_doc: File, wanted: list[str],
 ) -> list[str]:
     """``wanted`` as canonical template ids in the file's namespace; an entry
     that resolves to nothing keeps its spelling."""
     try:
         resolved = await resolve_entity_ids(
-            wanted, "template", file_doc.namespace,
-            bypass_cache=bypass_cache, strict=False,
+            wanted, "template", file_doc.namespace, strict=False,
         )
     except RegistryUnavailableError as e:
         raise dependency_unavailable(

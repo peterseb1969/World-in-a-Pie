@@ -1,10 +1,11 @@
 """A successful health probe writes no access line.
 
-Container healthchecks ask /ready or /health every few seconds, and
-uvicorn's access log wrote a line for each: in the podman machine that was
-over a thousand journal lines per 10 minutes across one install's services,
-burying the real requests. A probe that fails is still logged, and so is
-every other request, deeper health paths included.
+Container healthchecks ask /ready or /health every few seconds (the k8s
+liveness probe asks /livez), and uvicorn's access log wrote a line for
+each: in the podman machine that was over a thousand journal lines per
+10 minutes across one install's services, burying the real requests. A
+probe that fails is still logged, and so is every other request, deeper
+health paths included.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ def _access(method: str, path: str, status: int) -> logging.LogRecord:
 
 @pytest.mark.parametrize("path", [
     "/ready", "/health", "/health/", "/api/registry/ready", "/api/mcp/health",
-    "/health?verbose=1",
+    "/health?verbose=1", "/livez", "/api/registry/livez",
 ])
 def test_a_successful_probe_is_dropped(path):
     assert HealthProbeFilter().filter(_access("GET", path, 200)) is False
@@ -41,6 +42,8 @@ def test_a_successful_probe_is_dropped(path):
     ("GET", "/api/registry/entries/ready", 200),
     ("GET", "/api/registry/namespaces", 200),
     ("GET", "/readyz", 200),
+    ("GET", "/livez", 503),
+    ("GET", "/livez/x", 200),
 ])
 def test_everything_else_is_logged(method, path, status):
     assert HealthProbeFilter().filter(_access(method, path, status)) is True
