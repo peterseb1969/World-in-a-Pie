@@ -28,7 +28,7 @@ from wip_auth import (
     setup_auth,
     setup_rate_limiting,
 )
-from wip_auth.mongo import mongo_client_options, mongo_identity, mongo_ping
+from wip_auth.mongo import PROBE_READ_TIMEOUT_S, mongo_client_options, mongo_identity, mongo_ping
 
 from . import __version__
 from .api import api_router
@@ -461,8 +461,12 @@ async def health_check():
             # healthy. The log says why.
             "key_file_import": key_file_state(),
             # Stored keys in a privileged group that carry a namespaces list,
-            # a combination the API refuses; empty when there are none.
-            "scoped_privileged_keys": await key_import.scoped_privileged_keys(),
+            # a combination the API refuses; empty when there are none. The
+            # read is bounded like the ping, so the probe answers within its
+            # budget: a store that stops answering here is the 503 below.
+            "scoped_privileged_keys": await asyncio.wait_for(
+                key_import.scoped_privileged_keys(), timeout=PROBE_READ_TIMEOUT_S,
+            ),
         }
     except Exception as e:
         import logging

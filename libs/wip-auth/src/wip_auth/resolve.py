@@ -692,7 +692,9 @@ async def entity_namespace(
     Resolution names an entity, not where it lives: a canonical id is
     verified wherever it lives, so a door that must not answer for an entity
     in a namespace its caller cannot read asks this. Only an exact entry_id
-    match counts. Cached like a resolution, on reads only. Raises
+    match counts. Cached like a resolution: only a read is answered from the
+    cache, while every lookup that succeeds refreshes it, a write's included,
+    unless the cache epoch moved during the lookup (cache_epoch). Raises
     RegistryUnavailableError when the Registry does not answer.
     """
     if _cache_readable(bypass_cache):
@@ -739,15 +741,20 @@ def _exact_entry_namespace(results: list[dict[str, Any]], entry_id: str) -> str 
 
 async def namespace_settings(prefix: str, *, bypass_cache: bool = False) -> dict[str, Any] | None:
     """The namespace's Registry record (its reference settings among them),
-    or None when it does not exist. Cached for 5 seconds on reads, like the
-    stores' own namespace-config caches. Raises RegistryUnavailableError when
-    the Registry does not answer: a namespace is never taken as missing, or
-    as open, from a failed lookup.
+    or None when it does not exist. Cached for 5 seconds, like the stores'
+    own namespace-config caches: only a read is answered from the cache,
+    while every lookup that succeeds refreshes it, a write's included, unless
+    the cache epoch moved during the lookup (a clear_resolution_cache or
+    forget_resolutions call), so a namespace flushed mid-lookup is not cached
+    again from the answer read before the flush.
+    Raises RegistryUnavailableError when the Registry does not answer: a
+    namespace is never taken as missing, or as open, from a failed lookup.
     """
     if _cache_readable(bypass_cache):
         cached = _settings_by_prefix.get(prefix)
         if cached is not None and time.monotonic() <= cached[1]:
             return cached[0]
+    epoch = cache_epoch()
     try:
         client = _get_resolve_client()
         response = await client.get(
@@ -763,7 +770,8 @@ async def namespace_settings(prefix: str, *, bypass_cache: bool = False) -> dict
         raise registry_unavailable_from("namespace settings", response)
     else:
         settings = cast(dict[str, Any], response.json())
-    _settings_by_prefix[prefix] = (settings, time.monotonic() + _SETTINGS_TTL)
+    if epoch == _cache_epoch:
+        _settings_by_prefix[prefix] = (settings, time.monotonic() + _SETTINGS_TTL)
     return settings
 
 
