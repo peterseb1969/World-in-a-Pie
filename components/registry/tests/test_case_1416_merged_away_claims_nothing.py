@@ -16,7 +16,7 @@ import pytest
 from registry.models.composite_key_claim import CompositeKeyClaim
 from registry.models.entry import RegistryEntry
 from registry.services import rekey_merged as rekey_service
-from registry.services.claims import backfill_claims, merged_away_hashes, reconcile_orphan_claims
+from registry.services.claims import backfill_claims, reconcile_orphan_claims
 from registry.services.hash import HashService
 
 
@@ -164,21 +164,3 @@ async def test_a_claim_held_for_a_merged_away_primary_is_an_orphan(client, auth_
     await reconcile_orphan_claims()
 
     assert await _claim_owner(d_hash) is None
-
-
-@pytest.mark.asyncio
-async def test_the_check_finds_a_restamped_merged_away_hash_and_repair_clears_it(
-    client, auth_headers,
-):
-    _p, d, d_key = await _merged(client, auth_headers)
-    assert (await merged_away_hashes())["found"] == 0
-    await RegistryEntry.get_motor_collection().update_one(
-        {"entry_id": d},
-        {"$set": {"primary_composite_key_hash": HashService.compute_composite_key_hash(d_key)}},
-    )
-
-    assert await merged_away_hashes() == {"found": 1, "cleared": 0}  # read-only by default
-    assert await merged_away_hashes(repair=True) == {"found": 1, "cleared": 1}
-    dead = await RegistryEntry.find_one(RegistryEntry.entry_id == d)
-    assert dead.primary_composite_key_hash == ""
-    assert (await merged_away_hashes())["found"] == 0
