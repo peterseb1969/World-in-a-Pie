@@ -9,7 +9,7 @@ Generated from:
   schemas/registry.json  version 2.1.0  sha256 62d6644ef49fecae
   schemas/def-store.json  version 2.1.0  sha256 2941a2e84a768efb
   schemas/template-store.json  version 2.1.0  sha256 3308221bf7da7d40
-  schemas/document-store.json  version 2.1.0  sha256 1ab8d6be6b529565
+  schemas/document-store.json  version 2.1.0  sha256 2436bd5ec0394ade
   schemas/reporting-sync.json  version 2.1.0  sha256 36af80a67c3d76b8
 """
 
