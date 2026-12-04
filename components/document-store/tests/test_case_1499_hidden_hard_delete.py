@@ -56,8 +56,8 @@ async def test_a_hidden_file_answers_as_a_missing_one(file_client: AsyncClient):
 async def test_a_reader_without_admin_on_a_visible_file_is_still_refused(
     file_client: AsyncClient,  # noqa: F811
 ):
-    """The gate the miss hides is not loosened: 'wip' is readable by MULTI_NS,
-    which holds write there, so the admin requirement still answers 403."""
+    """The gate the miss hides is not loosened: MULTI_NS reads 'wip' but does
+    not administer it, so the admin requirement still answers 403."""
     file_id = str(uuid.uuid4())
     await File(
         namespace="wip", file_id=file_id, filename="visible.pdf",
