@@ -20,10 +20,16 @@ space or a comma in it is still cut there.
 
 **Action:** if you installed with `--install-dir` and the last path component is not
 a name `--name` would accept, a pre-fix run may have recorded the wrong install —
-and a plain re-run keeps it: `create-app-project.sh` preserves a readable
-`WIP_API_KEY_FILE` already in the app's `.mcp.json`, and `setup-backend-agent.sh`
+and a plain re-run keeps it: `create-app-project.sh` keeps the `WIP_API_KEY_FILE`
+already in the app's `.mcp.json` when that path exists, and `setup-backend-agent.sh`
 re-reads the install bound in `.claude/wip-install`, both ahead of any detection.
-Check `WIP_API_KEY_FILE` in the app's `.mcp.json`. If it names another install,
-re-run with `WIP_API_KEY_FILE_OVERRIDE=$HOME/.wip-deploy/<your install>/secrets/api-key`,
-which both scaffolds read first (and which re-binds the backend clone when the path
-is under `~/.wip-deploy/`).
+The app's `.env` carries the same resolved path: the scaffold writes it on create,
+and on a refresh only when the file is absent, so a re-run leaves a wrong line in it
+— and outside the deployer that line names the key file the app runs with. Check
+`WIP_API_KEY_FILE` in the app's `.mcp.json` and in its `.env`. If either names
+another install, delete `.env` and re-run with
+`WIP_API_KEY_FILE_OVERRIDE=$HOME/.wip-deploy/<your install>/secrets/api-key`:
+`create-app-project.sh` reads the override ahead of the preserve and the detection
+and writes both files from it, and `setup-backend-agent.sh`, on a local target,
+reads it after `WIP_INSTALL` and re-binds the clone when the path is exactly
+`$HOME/.wip-deploy/<install>/secrets/api-key`.
