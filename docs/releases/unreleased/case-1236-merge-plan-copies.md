@@ -13,8 +13,11 @@ counted as a clash in the plan and the dry run. A file's or entry's own id, and
 the fields derived from it or kept as bookkeeping (a file's `storage_key`,
 `uploaded_at`, `uploaded_by` and `reference_count`; an entry's
 `search_values` and `revision`), no longer count; the id difference is
-reported as `remapped`. Lifecycle differences (`status`) still count. Nothing a
-merge writes changes: these types never overwrite on a clash.
+reported as `remapped`. A file's `status` between `active` and `orphan`
+follows its `reference_count`, which a merge recounts after writing, so it no
+longer counts either; `inactive` still counts, and so does a Registry entry's
+`status`. Nothing a merge writes changes: these types never overwrite on a
+clash.
 
 An entry copied from another install still counted as a clash on its
 synonyms (each carries its own `created_at`, `created_by` and a

@@ -478,6 +478,70 @@ class TestSameContentUnderAnotherId:
         assert set(plan.clashes[0].diff) == {"filename"}
 
     @pytest.mark.asyncio
+    async def test_an_orphan_copy_of_an_active_file_is_identical(self, planner):
+        # An archived orphan has no references on the exporting install; the
+        # count and the status that follows it are both recounted after a merge.
+        target = {
+            "namespace": NAMESPACE, "file_id": "F-HERE", "checksum": "sha256:abc",
+            "filename": "a.pdf", "status": "active", "reference_count": 2,
+        }
+        await planner.seed("files", [target])
+        plan = await planner.plan(
+            "files",
+            [dict(target, file_id="F-THERE", status="orphan", reference_count=0)],
+            NAMESPACE,
+        )
+        assert plan.clashes[0].diff == {}
+        assert plan.summary()["unchanged"] == 1
+
+    @pytest.mark.asyncio
+    async def test_an_active_copy_of_an_orphan_file_is_identical(self, planner):
+        # Either side may carry either value: the two mean the same thing.
+        target = {
+            "namespace": NAMESPACE, "file_id": "F-HERE", "checksum": "sha256:abc",
+            "filename": "a.pdf", "status": "orphan", "reference_count": 0,
+        }
+        await planner.seed("files", [target])
+        plan = await planner.plan(
+            "files",
+            [dict(target, file_id="F-THERE", status="active", reference_count=3)],
+            NAMESPACE,
+        )
+        assert plan.clashes[0].diff == {}
+        assert plan.summary()["unchanged"] == 1
+
+    @pytest.mark.asyncio
+    async def test_an_inactive_file_still_clashes_on_status(self, planner):
+        # inactive is a lifecycle decision, not reference bookkeeping.
+        target = {
+            "namespace": NAMESPACE, "file_id": "F-HERE", "checksum": "sha256:abc",
+            "filename": "a.pdf", "status": "active", "reference_count": 2,
+        }
+        await planner.seed("files", [target])
+        plan = await planner.plan(
+            "files", [dict(target, file_id="F-THERE", status="inactive")], NAMESPACE
+        )
+        assert set(plan.clashes[0].diff) == {"status"}
+
+    @pytest.mark.asyncio
+    async def test_an_orphan_copy_of_an_inactive_file_reports_active(self, planner):
+        # The diff reports the compared values, and orphan is compared as
+        # active: the clash stays visible, its archive side reads active.
+        target = {
+            "namespace": NAMESPACE, "file_id": "F-HERE", "checksum": "sha256:abc",
+            "filename": "a.pdf", "status": "inactive",
+        }
+        await planner.seed("files", [target])
+        plan = await planner.plan(
+            "files", [dict(target, file_id="F-THERE", status="orphan")], NAMESPACE
+        )
+        assert plan.clashes[0].diff == {
+            "status": {"target": "inactive", "archive": "active"}
+        }
+        # The archived row itself is reported as stored.
+        assert plan.clashes[0].entity["status"] == "orphan"
+
+    @pytest.mark.asyncio
     async def test_an_entry_under_another_id_is_identical(self, planner):
         target = {
             "namespace": NAMESPACE, "entry_id": "E-HERE", "entity_type": "documents",
