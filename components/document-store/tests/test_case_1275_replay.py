@@ -89,6 +89,26 @@ class _DropsAfterNDeletes(_FakeJetStream):
             self.up = False
 
 
+class _NoYieldWait:
+    """Stands for ``wait_nats_connected`` when a drop has not yet reached the
+    bus's disconnected callback: the connected event is still set, so waiting on
+    it answers False and never suspends the caller. Nothing here awaits — that
+    is the point. ``passes`` counts its own calls so a caller that loops on this
+    answer without resting is reported, instead of freezing the suite."""
+
+    def __init__(self, limit: int = 20):
+        self.passes = 0
+        self.limit = limit
+
+    async def __call__(self, timeout: float | None = None) -> bool:
+        self.passes += 1
+        assert self.passes <= self.limit, (
+            f"the connection wait ran {self.passes} passes without suspending: it is "
+            "spinning, and the reconnect it is waiting for cannot run"
+        )
+        return False
+
+
 def _session(session_id: str, status: ReplayStatus) -> ReplaySession:
     return ReplaySession(
         session_id=session_id, filter=ReplayFilter(namespace=NS),
@@ -324,6 +344,61 @@ async def test_the_notice_does_not_claim_a_window_that_did_not_pass(monkeypatch,
         assert "has not connected" not in caplog.text
         connected.set()
         assert (await asyncio.wait_for(task, 1)).deleted == 1
+
+
+@pytest.mark.asyncio
+async def test_the_wait_for_a_dropped_connection_lets_the_reconnect_run(monkeypatch):
+    """A NATS that drops before its disconnected callback runs is already
+    unreachable while the bus's connected event stays set, so the connection
+    wait answers False without suspending anyone. A wait loop that re-reads the
+    connection on that answer never yields: the reconnect that would end the wait
+    cannot run, and the process sits at 100% CPU with every request stalled. Each
+    pass rests, so the wait yields."""
+    import document_store.services.replay_service as mod
+
+    monkeypatch.setattr(mod, "SWEEP_WAIT_RETRY_SECONDS", 0.01)
+    js = _FakeJetStream(stream_names=[f"{REPLAY_STREAM_PREFIX}OLD1"])
+    back = asyncio.Event()
+    waiter = _NoYieldWait()
+
+    async def reconnect_soon():
+        await asyncio.sleep(0.05)
+        back.set()
+
+    with patch.object(nats_client, "wait_nats_connected", waiter), \
+            patch.object(nats_client, "nats_stats", lambda: {"state": "reconnecting"}), \
+            patch.object(nats_client, "get_jetstream", lambda: js if back.is_set() else None):
+        reconnector = asyncio.create_task(reconnect_soon())
+        outcome = await asyncio.wait_for(ReplayService().sweep_once_connected(), 2)
+
+    assert reconnector.done(), "the sweep never gave the loop to the task that reconnects"
+    assert outcome.deleted == 1
+
+
+@pytest.mark.asyncio
+async def test_the_wait_after_a_mid_sweep_drop_lets_the_reconnect_run(monkeypatch):
+    """The same wait at the retry site: a delete that finds NATS gone ends the
+    pass, and the sweep then waits for the reconnect before starting over."""
+    import document_store.services.replay_service as mod
+
+    monkeypatch.setattr(mod, "SWEEP_WAIT_RETRY_SECONDS", 0.01)
+    # Goes away after the second delete; the third is the one it does not reach.
+    js = _DropsAfterNDeletes([f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)], after=2)
+    waiter = _NoYieldWait()
+
+    async def reconnect_soon():
+        await asyncio.sleep(0.05)
+        js.up = True
+
+    with patch.object(nats_client, "wait_nats_connected", waiter), \
+            patch.object(nats_client, "nats_stats", lambda: {"state": "reconnecting"}), \
+            patch.object(nats_client, "get_jetstream", lambda: js if js.up else None):
+        reconnector = asyncio.create_task(reconnect_soon())
+        outcome = await asyncio.wait_for(ReplayService().sweep_once_connected(), 2)
+
+    assert reconnector.done(), "the sweep never gave the loop to the task that reconnects"
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)]
+    assert outcome.deleted == 3
 
 
 @pytest.mark.asyncio

@@ -46,6 +46,9 @@ SWEEP_WAIT_NOTICE_SECONDS = 60.0
 # A pass that ends because NATS would not answer could otherwise be started
 # again the moment the connection check passes, without waiting for anything.
 SWEEP_RECONNECT_RETRIES = 3
+# How long the connection wait rests after each false answer, so that a pass
+# which did not suspend (see _await_connection) still yields the event loop.
+SWEEP_WAIT_RETRY_SECONDS = 0.5
 
 
 class StreamDeletion(StrEnum):
@@ -400,7 +403,13 @@ class ReplayService:
         Logs once that the sweep is still waiting, and only once
         SWEEP_WAIT_NOTICE_SECONDS has actually passed: ``wait_connected``
         answers False as soon as a connection drops, even one that had been up,
-        so its answer cannot mark the window — the clock does."""
+        so its answer cannot mark the window — the clock does.
+
+        A drop that has not yet reached the bus's disconnected callback leaves
+        the connected event set, and waiting on a set event does not suspend, so
+        that answer comes back at once. Every pass that keeps waiting therefore
+        rests SWEEP_WAIT_RETRY_SECONDS, which is what yields the loop to the
+        reconnect it is waiting for."""
         from .nats_client import get_jetstream, nats_stats, wait_nats_connected
 
         loop = asyncio.get_running_loop()
@@ -416,6 +425,7 @@ class ReplayService:
                         f"Replay stream sweep: NATS has not connected after "
                         f"{SWEEP_WAIT_NOTICE_SECONDS:.0f} s; the sweep runs once it does"
                     )
+                await asyncio.sleep(SWEEP_WAIT_RETRY_SECONDS)
         return True
 
     async def sweep_once_connected(self) -> SweepOutcome | None:
