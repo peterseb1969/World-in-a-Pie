@@ -1,7 +1,7 @@
 """Tests for EntityCollector using mock WIPClient."""
 
 from io import BytesIO
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from wip_toolkit.export.collector import EntityCollector
@@ -374,6 +374,72 @@ class TestFetchRegistryEntries:
 
         # Should return empty dict, not raise
         assert result == {}
+
+
+class TestExportRegistryEntries:
+    """The raw identity surface behind the archive's registry_entries file.
+
+    A not_found id is a missing identity row, and the Registry answers
+    not_found for a namespace the key cannot read too — so the ids have to be
+    counted out loud: an archive that restores without them leaves those
+    entities unresolvable."""
+
+    def test_not_found_ids_do_not_raise_and_the_found_rows_travel(
+        self, collector, mock_client
+    ):
+        mock_client.post.return_value = {
+            "results": [
+                {"status": "not_found", "entry_id": "DOC-GONE"},
+                {"status": "found", "entry_id": "TPL-1", "entry": {"entry_id": "TPL-1"}},
+            ],
+        }
+
+        rows = collector.export_registry_entries(["DOC-GONE", "TPL-1"])
+
+        assert [r["entry_id"] for r in rows] == ["TPL-1"]
+
+    @patch("wip_toolkit.export.collector.console")
+    def test_missing_identity_rows_are_warned_with_their_count_and_an_id(
+        self, mock_console, collector, mock_client
+    ):
+        mock_client.post.return_value = {
+            "results": [
+                {"status": "not_found", "entry_id": "DOC-GONE"},
+                {"status": "found", "entry_id": "TPL-1", "entry": {"entry_id": "TPL-1"}},
+                {"status": "not_found", "entry_id": "DOC-GONE-2"},
+            ],
+        }
+
+        collector.export_registry_entries(["DOC-GONE", "TPL-1", "DOC-GONE-2"])
+
+        printed = [str(c.args[0]) for c in mock_console.print.call_args_list if c.args]
+        [warning] = [p for p in printed if "[yellow]" in p]
+        assert "2" in warning
+        assert "DOC-GONE" in warning
+
+    @patch("wip_toolkit.export.collector.console")
+    def test_an_export_that_lost_nothing_prints_no_warning(
+        self, mock_console, collector, mock_client
+    ):
+        mock_client.post.return_value = {
+            "results": [{"status": "found", "entry_id": "TPL-1", "entry": {"entry_id": "TPL-1"}}],
+        }
+
+        collector.export_registry_entries(["TPL-1"])
+
+        mock_console.print.assert_not_called()
+
+    def test_forbidden_still_raises_rather_than_warns(self, collector, mock_client):
+        """Short of admin the whole namespace's identity rows are gone, which
+        is not a thing to shrug at."""
+        from wip_toolkit.client import WIPClientError
+
+        mock_client.post.return_value = {
+            "results": [{"status": "forbidden", "entry_id": "TPL-1"}],
+        }
+
+        with pytest.raises(WIPClientError):
+            collector.export_registry_entries(["TPL-1"])
 
 
 class TestTemplateCaching:
