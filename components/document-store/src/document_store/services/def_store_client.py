@@ -182,9 +182,11 @@ class DefStoreClient:
                     return None
 
                 if response.status_code != 200:
+                    # A 4xx is def-store answering about this one term; only
+                    # silence or a server error says the service is down.
                     raise DefStoreError(
                         f"Failed to get term: {response.status_code} - {response.text}",
-                        unavailable=True,
+                        unavailable=response.status_code >= 500,
                     )
 
                 return cast(dict[str, Any] | None, response.json())
