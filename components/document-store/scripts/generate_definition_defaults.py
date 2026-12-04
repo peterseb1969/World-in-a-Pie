@@ -13,9 +13,10 @@ Run from the repository root:
     PYTHONPATH=components/def-store/src:components/template-store/src:libs/wip-auth/src \\
         .venv/bin/python components/document-store/scripts/generate_definition_defaults.py
 
-Pass --check to compare instead of write (exit 1 on a difference). The compare is
-on the defaults as data, not on the text: how pprint breaks the lines is the
-interpreter's business, not the merge's.
+Pass --check to compare instead of write: exit 1 when the committed module is
+missing, cannot be read, or holds defaults that differ from the models. The
+compare is on the defaults as data, not on the text: how pprint breaks the lines
+is the interpreter's business, not the merge's.
 """
 
 from __future__ import annotations
@@ -129,14 +130,26 @@ def parse_definition_defaults(text: str) -> dict[str, Any]:
 
     A contract compares data: pprint's line breaking belongs to the interpreter,
     so two runs holding every default in common can render different text.
+
+    The module must state the binding exactly once. An import keeps the *last*
+    assignment, so a second one — which only a hand edit can add, the generator
+    writes one — would leave the contract comparing a value the merge never
+    reads. Refusing makes that edit visible.
     """
+    values: list[ast.expr] = []
     for node in ast.parse(text).body:
-        target = node.target if isinstance(node, ast.AnnAssign) else None
-        if isinstance(node, ast.Assign) and node.targets:
-            target = node.targets[0]
-        if isinstance(target, ast.Name) and target.id == "DEFINITION_DEFAULTS":
-            return ast.literal_eval(node.value)
-    raise ValueError("no DEFINITION_DEFAULTS assignment in this module")
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        if any(isinstance(t, ast.Name) and t.id == "DEFINITION_DEFAULTS" for t in targets):
+            values.append(node.value)
+    if not values:
+        raise ValueError("no DEFINITION_DEFAULTS assignment in this module")
+    if len(values) > 1:
+        raise ValueError(f"{len(values)} DEFINITION_DEFAULTS bindings — expected one")
+    return ast.literal_eval(values[0])
 
 
 def main() -> int:
@@ -145,7 +158,12 @@ def main() -> int:
         if not OUT.exists():
             print(f"{OUT} is missing — generate it", file=sys.stderr)
             return 1
-        if parse_definition_defaults(OUT.read_text()) != parse_definition_defaults(text):
+        try:
+            committed = parse_definition_defaults(OUT.read_text())
+        except (SyntaxError, ValueError) as exc:
+            print(f"{OUT} cannot be read ({exc}) — regenerate it", file=sys.stderr)
+            return 1
+        if committed != parse_definition_defaults(text):
             print(f"{OUT} is out of date — regenerate it", file=sys.stderr)
             return 1
         return 0
