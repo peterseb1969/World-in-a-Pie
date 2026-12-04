@@ -45,7 +45,11 @@
 # current branch every WIP_TEST_SUPERSEDE_INTERVAL seconds (default 60); a
 # fetch never touches the working tree. When commits that arrived since the
 # run started touch what it depends on — the component, the libs its
-# requirements.txt installs editable, pyproject.toml, this script — or what
+# requirements.txt installs editable, the registry, whose requirements the
+# wrapper installs beside a component's own, the OpenAPI documents under
+# schemas/ its gates compare against, and what every run shares
+# (pyproject.toml, constraints-api.txt, this script,
+# scripts/upstream_overlap.py, and the type gate scripts/check-types.sh) — or
 # what this clone changed itself, the run is stopped (pytest and every xdist
 # worker, before the clone lock is released) and the wrapper exits 75 with a
 # one-line "superseded: …" reason. The same check runs once when pytest ends
