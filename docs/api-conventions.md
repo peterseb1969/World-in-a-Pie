@@ -39,7 +39,7 @@ For creates and updates, each item is the entity payload. For deletes, each item
 
 ### Response Format: `BulkResponse`
 
-Every write endpoint returns HTTP 200 with:
+A bulk write answers HTTP 200 with its `BulkResponse` whenever it reached its items — an item that failed sits in `results` and does not change the status:
 
 ```json
 {
@@ -126,7 +126,7 @@ A JSON array of patch items:
 - `null` **deletes** the key from the merged result
 - `null` on a required field fails validation for that item (error_code `validation_failed`)
 - The same semantics apply to `metadata_patch` against `metadata.custom`
-- Empty patch `{}` or a patch that results in no change (data **and** metadata) returns `status: "unchanged"` — no new version is created
+- Empty patch `{}` or a patch that results in no change (data **and** metadata) returns `status: "unchanged"` — no new version is created. The relationship constraint runs before this check, so an edge whose stored `source_ref` lies in another namespace is refused as `cross_namespace_relationship` even when the patch changes nothing
 
 ### Response Format
 
@@ -135,7 +135,7 @@ Standard `BulkResponse`, HTTP 200. Per-item `status` values:
 | Status | Meaning |
 |--------|---------|
 | `updated` | New version created |
-| `unchanged` | No-op (empty patch, or merged document is byte-identical) — version not bumped |
+| `unchanged` | No-op (empty patch, or merged document is byte-identical) — version not bumped. Not the answer when the relationship constraint refuses the item first, which it does before this check (`cross_namespace_relationship`) |
 | `error` | Item failed — `error_code` indicates the reason |
 
 ### Per-item `error_code`
@@ -251,15 +251,15 @@ The field-name convention (`source_ref` / `target_ref`) is mandatory — query A
 
 ### Document-write validation
 
-On `create_document` (or `update_document`) against a `usage: "relationship"` template, document-store runs two extra checks after standard validation:
+On `create_document` (or `update_document`) against a `usage: "relationship"` template, document-store runs one extra check after standard validation:
 
 | `error_code` | When |
 |---|---|
 | `cross_namespace_relationship` | `source_ref` resolves to a document in a different namespace than the relationship document. An edge lives in its **source's** namespace: write it there. `target_ref` may point into another namespace — that side follows the ordinary reference gates (the edge namespace's `isolation_mode` / `allowed_external_refs` outbound, the target namespace's `inbound_references` plus the writer's read). `allowed_external_refs` does **not** lift the `source_ref` rule: it lists what a namespace may reference outbound, not where its edges live. |
 
-Both codes are the item's `error_code` on the one-item and the bulk create path alike; the `error` message still starts with the code for readers of the text. Branch on `error_code`.
+This code is the item's `error_code` on the one-item and the bulk create path alike; the `error` message still starts with the code for readers of the text. Branch on `error_code`.
 
-Standard validation (template constraints, type checks, term resolution, reference resolution via Registry) runs first; the relationship-specific checks fire only after the references have resolved.
+Standard validation (template constraints, type checks, term resolution, reference resolution via Registry) runs first; the relationship check fires only after the references have resolved.
 
 ### `versioned: false` lifecycle
 
@@ -698,7 +698,9 @@ For details, see `docs/design/universal-synonym-resolution.md`.
 
 | Code | When |
 |------|------|
-| **200** | All successful responses, including write operations (errors are per-item in BulkResponse), and any verdict a check reached — whole or partial (see [Verdicts](#verdicts-a-check-that-could-not-run-everything)) |
+| **200** | A read that succeeded, and a bulk write that reached its items — whether every item succeeded or not, since an item outcome sits in `BulkResponse.results`; and any verdict a check reached, whole or partial (see [Verdicts](#verdicts-a-check-that-could-not-run-everything)) |
+| **202** | A job accepted, not finished: `POST /api/document-store/import`, the three `POST /api/document-store/backup/namespaces/{namespace}/…` submits (`backup`, `restore`, `validate`), and `POST /api/document-store/backup/jobs/{job_id}/restore`. The body is the job snapshot, to poll |
+| **204** | `DELETE /api/document-store/backup/jobs/{job_id}`: the job is gone, with its archive when it had one, and the response has no body |
 | **401** | Missing or invalid authentication |
 | **403** | Authenticated, but the caller lacks the permission the endpoint needs — on the namespace named by the request, or the privileged groups. Document-store answers a permission refusal per item on `DELETE /documents`, `PATCH /files`, `DELETE /files` and `POST /files/reactivate` (`error_code: "forbidden"`, the rest of the batch written); an authorization check that could not be made at all is a 503, never a 403 |
 | **404** | Entity not found (GET by ID); or an identifier that names several entities, none of them listed in a namespace [visible](#ambiguity-candidates-are-the-visible-bearers) to the caller — an ambiguity the caller cannot see answers as a miss |
@@ -792,7 +794,7 @@ and never reads as a clean scan.
 
 ## Authentication
 
-All endpoints (except `/health`) require authentication:
+Every route but the probes requires authentication. The probes, served without a credential, are `/`, `/health`, `/ready`, `/livez`, `/docs`, `/redoc`, `/openapi.json`, each service's own `/api/<svc>/health`, and the service root `/api/<svc>/` (its service-info body; anything deeper under `/api/` is credential-checked). For what the probes answer, see [Status Codes](#status-codes):
 
 - **API Key:** `X-API-Key: <key>` header
 - **JWT:** `Authorization: Bearer <token>` header
