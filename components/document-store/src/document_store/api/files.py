@@ -824,10 +824,9 @@ Guards, because this removes bytes outright:
 
 Deleting an object that does not exist counts as deleted, so a retried
 request is safe. Once the guards pass the request answers 200 and reports
-per key in `deleted`, `refused` and `failed` — but only over what the
-storage client can name: a store that refused a key reaches `failed`, while
-one this service cannot reach at all raises outside that, escapes the per-key
-loop, and the request answers 500 with no report.
+per key in `deleted`, `refused` and `failed`: a store that refused a key
+reaches `failed`. An object store this service cannot reach stops the
+request with 503 and no per-key report.
     """,
     dependencies=[
         Depends(require_groups(PRIVILEGED_GROUPS)),

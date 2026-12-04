@@ -678,7 +678,7 @@ class DocumentMigrateResponse(BulkResponse):
 
     Per-item status:
     - ``updated`` — a new version was (apply) or would be (dry_run) pinned to to_version.
-    - ``error`` — the document fails to migrate. ``error_code`` is one of:
+    - ``error`` — the document fails to migrate. ``error_code`` says why, for example:
       ``validation_failed`` (details carry the field errors — e.g. a now-removed
       field still present → ``unknown_field``, or a newly-mandatory field missing),
       ``identity_hash_stale`` (the stored identity hash is not the one the
@@ -687,14 +687,17 @@ class DocumentMigrateResponse(BulkResponse):
       another namespace), ``reference_violation`` (a reference the target version
       makes fails a gate; details carry the rule and violations),
       ``registry_error`` or ``dependency_unavailable`` (a service the document's
-      validation needed did not answer; ``details`` names it), or
-      ``internal_error``.
+      validation needed did not answer; ``details`` names it),
+      ``concurrency_conflict`` (another write changed or deleted the document
+      during the apply), or ``internal_error``.
 
     A problem with the request itself is answered by the route with a status and
-    no ``results``: 400 ``invalid_migration``, 404 ``template_not_found``,
-    409 ``target_inactive`` or ``identity_fields_changed``, 422 when no namespace
-    can be derived from the key, 403 without write permission on the cohort's
-    namespace, or 503 when the Registry cannot answer the ``template_id`` resolve.
+    no ``results``, such as 400 ``invalid_migration``; 404 ``template_not_found``,
+    or a ``template_id`` that names no template; 409 ``target_inactive``,
+    ``identity_fields_changed``, or a ``template_id`` that names several templates;
+    422 when no namespace can be derived from the key; 403 without write permission
+    on the cohort's namespace; or 503 when the Registry cannot answer the
+    ``template_id`` resolve.
 
     When ``dry_run`` is true the statuses are PROJECTED — nothing was written.
     """

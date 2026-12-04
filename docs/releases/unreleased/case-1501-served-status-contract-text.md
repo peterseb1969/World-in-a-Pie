@@ -12,7 +12,7 @@ two per-document error codes. The route refuses a bad request with 400, 404,
 `dependency_unavailable` or `internal_error`; the served schema now names those.
 The namespace storage-delete route promised "Always 200 once the guards pass" —
 an object store this service cannot reach raises outside the per-key handling, so
-that request answers 500 with no per-key report, which is what the text says
+that request answers 503 with no per-key report, which is what the text says
 now. No response changed, only the contract published for it.
 
 `docs/api-conventions.md`, `docs/data-models.md` and
