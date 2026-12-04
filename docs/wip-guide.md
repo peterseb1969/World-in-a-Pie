@@ -891,13 +891,17 @@ in §5.5.
   default, `wip_auth_salt`. It is fixed for the stack's life. The file
   carries it:
   - onto a stack with the same salt, the restore proceeds as usual;
-  - onto a **fresh** stack, one holding no keys of its own (only keys its key
-    file manages), the restore adopts the file's salt and re-hashes the managed
-    keys. Services verify under it from their next key sync, within 30 s,
-    with no restart. This is the disaster-recovery path: a stack rebuilt from
-    nothing takes the old stack's keys back;
+  - onto a **fresh** stack: no keys of its own (only keys its key file
+    manages), and an install key file its last Registry pass imported, so
+    each managed key has a plaintext to re-hash from. The restore adopts the
+    file's salt and re-hashes the managed keys. Services verify under it
+    from their next key sync, within 30 s, with no restart. This is the
+    disaster-recovery path: a stack rebuilt from nothing takes the old
+    stack's keys back;
   - onto a stack with keys of its own, it is refused (409), because adopting
-    the salt would invalidate them.
+    the salt would invalidate them. So is a stack holding only managed keys
+    whose key file was not imported (refused, failed, missing, or no path
+    configured): no managed key has a plaintext to re-hash from.
 
   The salt is not secret from whoever holds the file. Its value is that
   stacks do not share one constant. `WIP_AUTH_API_KEY_HASH_SALT` now only
