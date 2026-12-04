@@ -77,7 +77,7 @@ async def _gate_unresolvable(
     differently from a missing one).
     """
     if raw is None:
-        raise HTTPException(status_code=404, detail="Template not found") from exc
+        raise HTTPException(status_code=404, detail=not_found) from exc
     await check_readable(require_current_identity(), raw.namespace, not_found)
     raise exc
 
