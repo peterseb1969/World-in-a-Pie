@@ -62,6 +62,11 @@ spec:
       # find the client: the ranges wip-caddy trusts (k8s pod ranges; empty
       # off k8s).
       - {name: WIP_TRUSTED_PROXIES, source: {from_spec: network.trusted_proxies}}
+      # The peers whose X-Forwarded-Proto uvicorn applies to the request, so a
+      # redirect this service builds carries the scheme the client used instead of
+      # the edge's internal one. Every peer of the install network: wip-caddy's
+      # address is not fixed at render time.
+      - {name: FORWARDED_ALLOW_IPS, source: {from_spec: network.forwarded_allow_ips}}
       # Groups of logins federated through a Dex connector: reserved groups
       # stripped, auth.group_mappings applied before the session is stored,
       # so route gates and X-WIP-Groups see the policy. A file, re-read on

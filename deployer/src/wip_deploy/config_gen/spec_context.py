@@ -14,6 +14,27 @@ from wip_deploy.spec.activation import is_component_active
 from wip_deploy.spec.app import App
 from wip_deploy.spec.component import Component
 
+# uvicorn's FORWARDED_ALLOW_IPS, handed to every Python HTTP service: the peers
+# whose X-Forwarded-Proto and X-Forwarded-For uvicorn applies to the request. A
+# variable, because uvicorn reads it from the command line and through
+# uvicorn.Config alike, so it also covers mcp-server and the dev reload launcher.
+# The edge's own address is not renderable: on compose and dev wip-caddy's
+# container address changes between starts, and on k8s the ingress controller's
+# pods are unknown here. A list could miss the one peer that matters, and miss in
+# silence — the service keeps the scheme of its own hop, and Starlette's
+# trailing-slash redirect answers http:// on an https-only port.
+# "*" admits only the install's own containers as peers: off k8s the install's
+# bridge network is isolated and wip-caddy is the only container publishing a
+# port; on k8s the NetworkPolicy bundle lets this namespace's pods reach a service
+# pod, and the controller's namespace only wip-caddy. What such a peer can forge is
+# the scheme of its own redirects, and the address uvicorn records for it — which
+# no WIP code reads on a request that carries X-Forwarded-For: the rate limit keys
+# such a request on that header itself, and reaches the recorded address only when
+# no proxy wrote one (wip_auth.ratelimit). Identity is not at stake: asserting a
+# user through proxy headers requires a privileged API key, not an address
+# (wip_auth.providers.trusted_header).
+FORWARDED_ALLOW_IPS = "*"
+
 
 @dataclass(frozen=True)
 class SpecContextNetwork:
@@ -29,6 +50,10 @@ class SpecContextNetwork:
     # comma-separated, so the services' rate limit (WIP_TRUSTED_PROXIES)
     # skips the same proxies' entries. Empty off k8s.
     trusted_proxies: str = ""
+    # The peers whose X-Forwarded-Proto/X-Forwarded-For the services apply,
+    # injected as FORWARDED_ALLOW_IPS, so a redirect a service builds names the
+    # scheme the client used. Why every peer, see FORWARDED_ALLOW_IPS.
+    forwarded_allow_ips: str = FORWARDED_ALLOW_IPS
 
 
 @dataclass(frozen=True)
@@ -242,6 +267,7 @@ def _compute_network(deployment: Deployment) -> SpecContextNetwork:
         cors_origins=cors,
         external_base_url=external,
         trusted_proxies=",".join(trusted_proxy_ranges(deployment)),
+        forwarded_allow_ips=FORWARDED_ALLOW_IPS,
     )
 
 

@@ -42,6 +42,12 @@ spec:
       # find the client: the ranges wip-caddy trusts (k8s pod ranges; empty
       # off k8s).
       - {name: WIP_TRUSTED_PROXIES, source: {from_spec: network.trusted_proxies}}
+      # The peers whose X-Forwarded-Proto uvicorn applies to the request, so a
+      # redirect this service builds carries the scheme the client used instead of
+      # the edge's internal one. Every peer of the install network: wip-caddy's
+      # address is not fixed at render time. Read through uvicorn.Config, which
+      # takes the variable, not a flag of this service's own command.
+      - {name: FORWARDED_ALLOW_IPS, source: {from_spec: network.forwarded_allow_ips}}
     optional:
       # The 8 reporting-sync MCP tools (search, run_report_query,
       # get_table_view, list_report_tables, query_by_template,
