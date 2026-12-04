@@ -214,6 +214,43 @@ async def test_live_duplicate_window_is_applied_and_dedups() -> None:
             await nc.close()
 
 
+# -- R5 against a real server ----------------------------------------------------
+
+
+def test_the_timeout_injected_elsewhere_is_what_publish_raises() -> None:
+    """The failures the injected tests raise are `nats.errors.TimeoutError` and
+    the builtin `TimeoutError`; production decides a lost publish with
+    `isinstance(e, TimeoutError)`. This holds whether or not a NATS answers, so
+    CI sees the type relation on every run."""
+    import nats.errors
+
+    assert issubclass(nats.errors.TimeoutError, TimeoutError)
+
+
+async def test_live_publish_with_no_ack_raises_a_TimeoutError() -> None:
+    """A subject something subscribes to but never answers: the real
+    `js.publish` waits out its timeout and raises, and the exception it raises is
+    one `isinstance(e, TimeoutError)` catches — which is what makes the bus
+    treat it as a lost publish (retry, no rejection count) rather than a refusal."""
+    import uuid
+
+    import nats.errors
+
+    from .test_events import _live_js
+
+    nc, js = await _live_js()
+    tag = uuid.uuid4().hex[:8]
+    subject = f"p{tag}.never.acked"
+    sub = await nc.subscribe(subject)
+    try:
+        with pytest.raises(TimeoutError) as excinfo:
+            await js.publish(subject, b"x", timeout=0.2)
+        assert isinstance(excinfo.value, nats.errors.TimeoutError)
+    finally:
+        await sub.unsubscribe()
+        await nc.close()
+
+
 # -- CASE-1265 review of 98472787 -----------------------------------------------
 
 
