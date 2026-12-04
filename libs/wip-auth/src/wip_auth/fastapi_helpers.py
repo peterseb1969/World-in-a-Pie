@@ -93,6 +93,18 @@ async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityErro
     )
 
 
+def _hidden_bearers_phrase(truncated: bool) -> str:
+    """Why a hidden ambiguity leaves a miss, sized to what the Registry listed.
+
+    The caller may read none of the candidates. With a complete list that means
+    every bearer of the value is hidden; with one the cap cut short it means
+    only the listed bearers are, since a readable one may sit past the cap.
+    """
+    if truncated:
+        return "every bearer the Registry listed is hidden from the caller and the list stops at its cap"
+    return "every entity bearing it is hidden from the caller"
+
+
 def _ambiguous_409(e: AmbiguousEntityError) -> HTTPException:
     """409 for an identifier that names several entities, with its candidates.
 
@@ -672,9 +684,8 @@ async def _resolve_string_door(
             elif key not in warned:
                 warned.add(key)
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         elif (item_ns, raw_id) not in warned:
             warned.add((item_ns, raw_id))
@@ -712,9 +723,8 @@ async def _resolve_field_door(
                 ambiguous[index] = visible
             else:
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         except EntityNotFoundError:
             logger.warning(
@@ -821,9 +831,9 @@ class SubmittedIds:
     submitted spelling back in every error result, whatever its code: in each
     string field holding a resolved id and inside the error text. An item
     that succeeded keeps the canonical id: the caller wrote that entity. The
-    candidate list an ambiguity carries under ``details`` is the one part of
-    the answer that is not the caller's own text, and is left as the Registry
-    reported it.
+    candidate rows an ambiguity carries, at any depth of the answer, are the
+    one part of it that is not the caller's own text: they keep the ids the
+    Registry reported.
 
     Take it before resolving, over the request's own item list, and pass the
     final response (after AmbiguousItems.answer, when the door uses it): a
@@ -861,25 +871,9 @@ def _replace_in_result(result: Any, resolved: str, submitted: str) -> None:
     submitted spelling."""
     for name in type(result).model_fields:
         value = getattr(result, name)
-        rewrite = _replace_in_details if name == "details" else _replace_in_value
-        replaced = rewrite(value, resolved, submitted)
+        replaced = _replace_in_value(value, resolved, submitted)
         if replaced is not value:
             setattr(result, name, replaced)
-
-
-def _replace_in_details(details: Any, resolved: str, submitted: str) -> Any:
-    """``details`` rewritten at any depth like any other value, except under its
-    ``candidates`` key. Those rows are the Registry's answer about the entities
-    an identifier could name — never text this caller wrote — so substituting a
-    canonical id inside one would put a submitted spelling where nothing was
-    submitted, and hand back a candidate list no longer matching the Registry."""
-    if not isinstance(details, dict):
-        return _replace_in_value(details, resolved, submitted)
-    items = {
-        key: (value if key == "candidates" else _replace_in_value(value, resolved, submitted))
-        for key, value in details.items()
-    }
-    return items if any(items[key] is not details[key] for key in details) else details
 
 
 def _replace_in_value(value: Any, resolved: str, submitted: str) -> Any:
@@ -895,7 +889,19 @@ def _replace_in_value(value: Any, resolved: str, submitted: str) -> Any:
 
 
 def _replace_in_dict(value: dict, resolved: str, submitted: str) -> dict:
-    items = {k: _replace_in_value(v, resolved, submitted) for k, v in value.items()}
+    """``value`` rewritten at any depth like any other dict, except under a
+    ``candidates`` key, at whatever depth that key sits. Those rows are the
+    Registry's answer about the entities an identifier could name — never text
+    this caller wrote — so substituting a canonical id inside one would put a
+    submitted spelling where nothing was submitted, and hand back a candidate
+    list no longer matching the Registry. Stores nest their per-field
+    validation errors under ``details.errors[]``, and each of those rows carries
+    its own ``candidates``, so the exception cannot stop at the top of
+    ``details``."""
+    items = {
+        k: (v if k == "candidates" else _replace_in_value(v, resolved, submitted))
+        for k, v in value.items()
+    }
     return items if any(items[k] is not value[k] for k in value) else value
 
 

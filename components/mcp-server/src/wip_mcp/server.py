@@ -139,9 +139,9 @@ the request still answers 200. details.candidates lists the bearers (at most
 by canonical ID or a qualified value. Those candidates are only the bearers
 visible to your key ("wip", a namespace you can read, or one open to inbound
 references: the inbound gate, under "Cross-Namespace References" below): a
-value none of whose bearers is visible is not ambiguous to you — it is
-passed through unresolved and the door answers it as naming nothing, like a
-value no entity bears. The identifier is resolved in the item's namespace:
+value none of whose listed bearers is visible is not ambiguous to you — it
+is passed through unresolved and the door answers it as naming nothing, like
+a value no entity bears. The identifier is resolved in the item's namespace:
 with none known (no namespace given, a key not scoped to one) it is passed
 through as sent and a value reads as not_found.
 A term name inside a document's data follows the term rule instead

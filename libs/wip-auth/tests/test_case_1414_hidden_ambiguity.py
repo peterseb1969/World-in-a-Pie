@@ -70,10 +70,11 @@ def caller(monkeypatch):
     clear_resolution_cache()
 
 
-def _answer(httpx_mock, *namespaces: str) -> None:
-    httpx_mock.add_response(url=RESOLVE_URL, is_reusable=True, json={"results": [
-        {"status": "ambiguous", "entry_id": None, "candidates": _candidates(*namespaces)},
-    ]})
+def _answer(httpx_mock, *namespaces: str, truncated: bool = False) -> None:
+    item: dict = {"status": "ambiguous", "entry_id": None, "candidates": _candidates(*namespaces)}
+    if truncated:
+        item["details"] = {"truncated": True}
+    httpx_mock.add_response(url=RESOLVE_URL, is_reusable=True, json={"results": [item]})
 
 
 @pytest.mark.asyncio
@@ -180,6 +181,43 @@ async def test_an_ambiguity_the_caller_can_read_is_not_logged_as_a_miss(httpx_mo
     assert "COLOR" not in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_the_miss_log_claims_every_bearer_only_when_the_registry_listed_them_all(httpx_mock, caplog):
+    _answer(httpx_mock, "hidden", "hidden")
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert await resolve_bulk_ids(
+            [{"template_id": "COLOR"}], "template_id", "template", "hidden", bypass_cache=True,
+        ) == {}
+    assert "every entity bearing it is hidden from the caller" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_string_door_log_sizes_the_miss_to_a_cut_off_candidate_list(httpx_mock, caplog):
+    """A list the cap cut short says nothing about the bearers past it, and one
+    of those may be readable: the log then claims only the listed bearers
+    hidden, and names the cap as the reason."""
+    _answer(httpx_mock, "hidden", "hidden", truncated=True)
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert await resolve_bulk_ids(
+            [{"template_id": "COLOR"}], "template_id", "template", "hidden", bypass_cache=True,
+        ) == {}
+    assert "every bearer the Registry listed is hidden from the caller" in caplog.text
+    assert "every entity bearing it is hidden" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_field_door_log_sizes_the_miss_to_a_cut_off_candidate_list(httpx_mock, caplog):
+    _answer(httpx_mock, "hidden", "hidden", truncated=True)
+    items = [SimpleNamespace(source_term_id="red", source_terminology="hidden:COLORS")]
+    with caplog.at_level(logging.WARNING, logger="wip_auth.fastapi_helpers"):
+        assert await resolve_bulk_ids(
+            items, "source_term_id", "term", "hidden",
+            terminology_field="source_terminology", bypass_cache=True,
+        ) == {}
+    assert "every bearer the Registry listed is hidden from the caller" in caplog.text
+    assert "every entity bearing it is hidden" not in caplog.text
+
+
 def test_every_error_result_names_the_ids_as_submitted():
     items = [
         {"template_id": "hidden:COLOR", "parent": None},
@@ -209,9 +247,10 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
 
     A field whose canonical id also names one of the candidates collides: the
     rewrite that echoes the submitted spelling must stop at the candidate rows,
-    or the answer hands back entry ids no caller submitted. The substitution
-    still reaches every other depth of `details`, which is how a hidden id
-    inside a document's own error rows stays hidden."""
+    wherever they sit in the answer, or the answer hands back entry ids no
+    caller submitted. The substitution still reaches every other depth of
+    `details`, which is how a hidden id inside a document's own error rows
+    stays hidden."""
     items = [{"template_id": "open:COLOR", "parent": "hidden:BASE"}]
     submitted = SubmittedIds(items, "template_id", "parent")
     items[0]["template_id"], items[0]["parent"] = ONE, TWO
@@ -227,7 +266,18 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
                     {"entry_id": ONE, "namespace": "open", "matched_via": "synonym"},
                 ],
                 "total": 2,
-                "errors": [{"field": "parent", "message": f"{TWO} is not a term"}],
+                "errors": [
+                    {"field": "parent", "message": f"{TWO} is not a term"},
+                    {
+                        "field": "parent",
+                        "code": "ambiguous_reference",
+                        "message": f"parent '{TWO}' names several terms",
+                        "details": {
+                            "value": "hidden:BASE",
+                            "candidates": [{"entry_id": ONE, "namespace": "open"}],
+                        },
+                    },
+                ],
             },
         ),
     ], total=1, succeeded=0, failed=1)
@@ -240,3 +290,7 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
     assert row.details["errors"][0]["message"] == "hidden:BASE is not a term"
     assert [c["entry_id"] for c in row.details["candidates"]] == [TWO, ONE]
     assert row.details["candidates"][1]["namespace"] == "open"
+    # Document-Store nests validation errors under details.errors[], and each of
+    # those rows carries its own candidates, so the exception reaches them too.
+    assert row.details["errors"][1]["message"] == "parent 'hidden:BASE' names several terms"
+    assert [c["entry_id"] for c in row.details["errors"][1]["details"]["candidates"]] == [ONE]

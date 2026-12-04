@@ -180,6 +180,12 @@ async def test_a_terminology_ambiguity_names_only_the_candidates_the_writer_may_
     [error] = result.errors
     assert error["code"] == "ambiguous_reference"
     assert "T-SEEN" in error["message"] and "T-HIDDEN" not in error["message"]
+    # One visible candidate out of three: the message names what the writer may
+    # see and states no count, which would read as the number of bearers.
+    assert error["message"] == (
+        "Terminology 'SHADE' is ambiguous (T-SEEN); "
+        "use a canonical ID or a qualified value"
+    )
 
 
 @pytest.mark.asyncio
