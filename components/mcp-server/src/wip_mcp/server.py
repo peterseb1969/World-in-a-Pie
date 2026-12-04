@@ -5562,7 +5562,11 @@ async def get_backup_job(job_id: str) -> str:
     Returns a BackupJobSnapshot with status, phase, percent, message, and
     archive_size (a completed backup). Poll this to track progress. A
     validation's findings and an import's row report are in `result` (an
-    import's carries the counts written so far while it runs).
+    import's carries the counts written so far while it runs). A completed
+    backup's `result` says what its archive left out:
+    `template_versions_left_out` in total, 0 when nothing was, and per
+    namespace under `namespaces`, which holds only the namespaces that left
+    any out.
 
     A completed restore or merge is not proof that reporting caught up:
     read result.reporting_verification.status — verified, failed (reporting

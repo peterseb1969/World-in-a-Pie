@@ -223,6 +223,7 @@ export const CLIENT_ONLY: Record<string, string> = {
   DeleteViewResult: UNTYPED,
 
   // backup.ts
+  BackupJobResult: FREE_FORM,
   RestoreJobResult: FREE_FORM,
   RestoreReferents: FREE_FORM,
   UnresolvedReference: FREE_FORM,
