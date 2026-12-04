@@ -2,10 +2,10 @@
 
 Two gates: the source namespace's isolation_mode (outbound) and the target
 namespace's inbound_references (inbound, decided by the writer's read). The
-Registry is a fake that answers from the key's grants, else read on its
-scope, else none — the rule the real one applies to these keys; a
-privileged key gets admin everywhere except a namespace locked for deletion
-("locked" here), which is closed to everyone.
+Registry is a fake that answers the way the real one answers these keys: a
+namespace locked for deletion ("locked" here) is none for everyone, wip-admins
+is admin everywhere else, and any other key — a wip-services key included —
+gets its grants, else read on its scope, else none.
 """
 
 from unittest.mock import AsyncMock, patch
@@ -27,8 +27,10 @@ from wip_auth.reference_policy import (
 @pytest.fixture(autouse=True)
 def _registry():
     async def answer(identity: UserIdentity, namespace: str) -> str:
-        if identity.has_any_group(["wip-admins", "wip-services"]):
-            return "none" if namespace == "locked" else "admin"
+        if namespace == "locked":
+            return "none"
+        if identity.has_any_group(["wip-admins"]):
+            return "admin"
         claims = identity.raw_claims or {}
         declared = (claims.get("grants") or {}).get(namespace)
         if declared:
@@ -108,8 +110,18 @@ class TestCheckReference:
         strict = {"isolation_mode": "strict", "allowed_external_refs": []}
         assert await check_reference("app", strict, "lib", CLOSED, writer) == "outbound"
 
-    async def test_privileged_keys_pass_the_inbound_gate(self):
+    async def test_an_admin_key_passes_the_inbound_gate_without_a_grant(self):
+        admin = _key([], groups=["wip-admins"])
+        assert await check_reference("app", OPEN, "lib", CLOSED, admin) == "ok"
+
+    async def test_a_service_key_without_a_grant_is_refused_at_the_inbound_gate(self):
+        """wip-services widens the Registry's own doors, not this one: at a
+        store's per-namespace read the key gets no further than its grants."""
         service = _key([], groups=["wip-services"])
+        assert await check_reference("app", OPEN, "lib", CLOSED, service) == "inbound"
+
+    async def test_a_service_key_with_a_read_grant_passes_the_inbound_gate(self):
+        service = _key(["app", "lib"], {"app": "write", "lib": "read"}, groups=["wip-services"])
         assert await check_reference("app", OPEN, "lib", CLOSED, service) == "ok"
 
     @pytest.mark.parametrize("group", ["wip-admins", "wip-services"])
