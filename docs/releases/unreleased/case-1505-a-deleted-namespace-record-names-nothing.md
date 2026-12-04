@@ -14,9 +14,10 @@ refuses both statuses alike, at the Registry's grant doors and at its entry and
 search doors, and `GET /api/registry/namespaces/{prefix}` answers 404 for the
 record: like the listings, it names no namespace.
 
-**Action:** only if such a record is on your install — no current write path
-sets `deleted`, so it is one left by the retired path. Those routes gate on the
-administrator group rather than on the per-namespace answer, so the record is
-still cleanable: `PUT /api/registry/namespaces/{prefix}` with
+**Action:** only if such a record is on your install — no namespace route writes
+`deleted`: it comes from the retired path, or from restoring an archive that path
+made. Those two routes gate on the administrator group rather than on the
+per-namespace answer, so the record is still cleanable:
+`PUT /api/registry/namespaces/{prefix}` with
 `{"deletion_mode": "full", "confirm_enable_deletion": true}`, then
 `DELETE /api/registry/namespaces/{prefix}`.

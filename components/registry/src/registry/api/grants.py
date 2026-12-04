@@ -48,9 +48,10 @@ logger = logging.getLogger("registry.grants")
 _PERMISSION_LEVELS = {"none": 0, "read": 1, "write": 2, "admin": 3}
 
 # Namespace statuses that close the record to everyone. `locked` is a deletion
-# in progress; `deleted` is the soft-delete marker a retired write path left on
-# records it never removed, and no current write path sets it (see the status
-# field on the Namespace model). Neither names a namespace anyone may use,
+# in progress; `deleted` is the soft-delete marker of the path journal-based
+# deletion replaced — no namespace route writes it, and it reaches an install
+# only as a pre-cutover record or inside a backup of one (see the status field
+# on the Namespace model). Neither status names a namespace anyone may use,
 # which is why `_unlocked_namespaces` — the allow-list behind every
 # accessible-namespace answer — reads active and archived, and why the
 # per-namespace answer refuses them alike.
