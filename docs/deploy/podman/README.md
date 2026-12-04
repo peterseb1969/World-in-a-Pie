@@ -294,11 +294,13 @@ scripts/podman-machine-tune.sh                    # podman service to --log-leve
 scripts/podman-machine-tune.sh --journal-max 2G   # also cap the journal (SystemMaxUse); not needed once quiet
 ```
 
-The podman API service runs at `--log-level=info` by default, and every
-container healthcheck copies that level: four lines per probe, several
-thousand per 10 minutes for one stack. `wip-deploy install` prints a note
-when it finds the service at `info`; it does not change the setting, which
-the host's other installs and containers share. The script sets the service
+A podman machine's API service runs at `--log-level=info` (its distro unit
+sets it; a local podman defaults to `warn`), and every container healthcheck
+copies that level: four lines per probe, several thousand per 10 minutes for
+one stack. On a podman machine, `wip-deploy install` prints a note when the
+service runs at a level louder than `warn` (system or user unit), or when it
+cannot read the level; it does not change the setting, which the host's
+other installs and containers share. The script sets the service
 to `warn` with a systemd drop-in (the system unit, and the user unit when a
 systemd user manager answers). It also sends podman's events to a file
 (`events_logger = "file"`, 10 MB, in memory under `/run`): each healthcheck

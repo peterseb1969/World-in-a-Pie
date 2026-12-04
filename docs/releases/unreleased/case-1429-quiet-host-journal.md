@@ -22,16 +22,17 @@ fixed or made configurable:
   `podman logs` still works after a failed run. A container left from before,
   still logging to the journal, is created again on the next run.
 - **Host settings come from a new script, `scripts/podman-machine-tune.sh`.**
-  It sets the podman service to `--log-level=warn`; at the default `info`,
-  every healthcheck wrote four lines. With `--journal-max SIZE` it also caps
+  It sets the podman service to `--log-level=warn`; at a podman machine's
+  default, `info`, every healthcheck wrote four lines. With `--journal-max SIZE` it also caps
   the journal. `--measure` reports the journal's lines per 10 minutes by
   source. It runs inside the podman machine on macOS, or on the Linux host.
   It writes the system unit's drop-in first, and the user unit's only when a
   systemd user manager answers, so a root or sudo shell no longer stops before
   the system drop-in.
 - **The install says when the host is noisy.** A compose or dev install on a
-  podman machine reads the podman service's log level before it creates any
-  container, and prints a note naming the script when the level is `info`.
+  podman machine reads the podman service's log level (system and user unit)
+  before it creates any container, and prints a note naming the script when
+  the level is louder than `warn`, or a note that it could not read the level.
   It cannot set the level per container: a healthcheck copies the flags of
   the podman that created the container, which on a podman machine is the API
   service, never the client the install runs. It does not change the service
