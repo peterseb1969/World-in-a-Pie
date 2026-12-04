@@ -3225,7 +3225,9 @@ version of every document on `from_version`. It now gets 403, as it does when
 it names the namespace. The shared namespace filter behind it
 (`resolve_namespace_filter` in wip-auth) asked for write or admin without a
 namespace now keeps only the namespaces that meet the requirement, and
-answers 503 when the Registry cannot say. Keys with write are unaffected.
+answers 503 when the Registry cannot say. A key with write that names the
+namespace is unaffected; one that leaves it out must read only that namespace
+or have its scope imply it, else it gets 422.
 
 ### A canonical id resolves only as its own entity type
 
