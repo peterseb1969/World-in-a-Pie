@@ -9,7 +9,8 @@ user manager only when told; `show` reads back the drop-in written) and
 `systemd-analyze` (prints the journald drop-ins written under that root).
 
 - --measure counts only when it can read the system journal: with sudo when
-  the user cannot, and not at all when neither works.
+  the user cannot, and not at all when neither works. It changes nothing, so
+  it is refused together with --journal-max.
 - The podman.service drop-ins are checked by asking systemd what the unit now
   reads: another level, or no unit that took it, fails the run.
 - The containers.conf drop-ins are checked by asking podman what it now reads:
@@ -134,6 +135,14 @@ class TestMeasureReadsTheSystemJournal:
         assert proc.returncode == 3
         assert "cannot read the system journal" in proc.stderr
         assert "journal lines in the last 10 minutes" not in proc.stdout
+
+    def test_with_journal_max_it_is_refused_before_anything_runs(self, tmp_path):
+        proc, _, log = _run(tmp_path, "--measure", "--journal-max", "2G")
+        assert proc.returncode == 2
+        assert "--measure only reports" in proc.stderr
+        assert proc.stdout == ""
+        assert not log.exists()
+        assert not (tmp_path / "root/etc/systemd/journald.conf.d").exists()
 
     def test_a_tune_run_goes_on_without_its_before_count(self, tmp_path):
         proc, conf_d, _ = _run(tmp_path, STUB_SYSTEM_VISIBLE="0")

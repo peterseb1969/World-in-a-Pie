@@ -29,11 +29,12 @@
 #      are fixed, for the days of history you want to keep.
 #
 # Usage:
-#   scripts/podman-machine-tune.sh [--measure] [--journal-max SIZE]
-#                                  [--machine NAME] [--dry-run]
+#   scripts/podman-machine-tune.sh --measure [--machine NAME] [--dry-run]
+#   scripts/podman-machine-tune.sh [--journal-max SIZE] [--machine NAME] [--dry-run]
 #
 #   --measure          only report: journal lines per 10 minutes by source,
-#                      and the journal's size. Changes nothing.
+#                      and the journal's size. Changes nothing, so it is
+#                      refused with --journal-max.
 #   --journal-max SIZE also write /etc/systemd/journald.conf.d/wip.conf with
 #                      SystemMaxUse=SIZE (e.g. 2G) and restart journald.
 #                      SIZE is a whole number and one of K, M, G or T.
@@ -55,7 +56,7 @@ while [ $# -gt 0 ]; do
         --journal-max) JOURNAL_MAX="${2:?--journal-max needs a size, e.g. 2G}"; shift ;;
         --machine) MACHINE="${2:?--machine needs a name}"; shift ;;
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -65,6 +66,10 @@ done
 # remote shell line, which anything more could break out of.
 if [ -n "$JOURNAL_MAX" ] && ! [[ $JOURNAL_MAX =~ ^[0-9]+[KMGT]$ ]]; then
     echo "--journal-max takes a whole number and one of K, M, G or T, such as 512M or 2G, not '$JOURNAL_MAX'" >&2
+    exit 2
+fi
+if [ "$MEASURE" = 1 ] && [ -n "$JOURNAL_MAX" ]; then
+    echo "--measure only reports and changes nothing; run --journal-max without it" >&2
     exit 2
 fi
 
