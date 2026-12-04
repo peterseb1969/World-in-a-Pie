@@ -279,14 +279,16 @@ def _terminology_miss_message(value: str, namespace: str | None) -> str:
     bare value resolves in the document's own namespace only, so "not found"
     can mean an under-specified name rather than a missing vocabulary — the
     distinction the resolve layer draws (EntityNotFoundError), spelled for a
-    field value. A qualified name and a canonical id are not under-specified,
-    so neither gets that hint."""
-    if not namespace:
+    field value. A qualified value was searched in the namespace its prefix
+    names, and a canonical id as an id, so neither was searched in the
+    document's namespace and neither gets that hint."""
+    prefix, _ = split_qualified_value(value)
+    if prefix:
+        return f"Terminology '{value}' not found in namespace '{prefix}'"
+    if not namespace or _UUID7.match(value.lower()):
         return f"Terminology '{value}' not found"
-    message = f"Terminology '{value}' not found in namespace '{namespace}'"
-    if ":" in value or _UUID7.match(value.lower()):
-        return message
-    return message + (
+    return (
+        f"Terminology '{value}' not found in namespace '{namespace}'"
         f". A bare value resolves in '{namespace}' only; to reference another"
         " namespace's terminology, name it as 'ns:VALUE' or by its terminology_id"
     )

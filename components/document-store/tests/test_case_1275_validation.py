@@ -170,12 +170,22 @@ async def test_an_array_without_an_item_type_has_untyped_items(client, auth_head
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ref", ["COUNTRY", "other:COUNTRY", "019469a0-cccc-7abc-8def-000000000001"])
-async def test_a_missed_terminology_ref_names_the_namespace_it_searched(monkeypatch, ref):
+@pytest.mark.parametrize("ref, searched, hint", [
+    # A bare value is searched in the document's own namespace.
+    ("COUNTRY", "acme", True),
+    # 'ns:VALUE' is searched in the namespace its prefix names.
+    ("other:COUNTRY", "other", False),
+    # A canonical id is searched as an id: it names no namespace.
+    ("019469a0-cccc-7abc-8def-000000000001", None, False),
+])
+async def test_a_missed_terminology_ref_names_the_namespace_it_searched(
+    monkeypatch, ref, searched, hint,
+):
     """A bare value resolves in the document's own namespace only, so the
     refusal says where it looked and how to name another namespace's copy —
-    the distinction the resolve layer draws. A qualified name or an id is not
-    under-specified, so it gets no such hint."""
+    the distinction the resolve layer draws. A qualified value was searched in
+    the namespace it names, and a canonical id as an id: the document's
+    namespace was not searched for either, and neither is under-specified."""
     from document_store.services import validation_service as mod
     from document_store.services.validation_service import ValidationResult, ValidationService
 
@@ -189,10 +199,9 @@ async def test_a_missed_terminology_ref_names_the_namespace_it_searched(monkeypa
     ) is None
     assert result.errors[0]["code"] == "invalid_terminology_reference"
     message = result.errors[0]["message"]
-    assert f"Terminology '{ref}' not found in namespace 'acme'" == message.split(
-        ". A bare value"
-    )[0]
-    assert ("A bare value resolves in 'acme' only" in message) is (ref == "COUNTRY")
+    where = f" in namespace '{searched}'" if searched else ""
+    assert f"Terminology '{ref}' not found{where}" == message.split(". A bare value")[0]
+    assert ("A bare value resolves in" in message) is hint
 
 
 @pytest.mark.asyncio
