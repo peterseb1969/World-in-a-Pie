@@ -715,13 +715,17 @@ the rest was never scanned.
 **A check the caller switched off is not an unchecked one.**
 `check_term_refs=false` (on a scan, or on a namespace validation job),
 `check_identity=false` (on a validation job) and a `limit` are what the caller
-asked for: they never make the verdict `incomplete`. `incomplete` fires only for
-a check that got no settled answer — a dependency that did not answer, or a
-reference that came back ambiguous, which Template-Store also records as skipped
-because which referent was meant is not something its scan can settle — and
-`truncated` only for a limit that left rows unscanned, so a reader holding one
-answer can tell *not asked* from *not scanned* from *could not look*, which is
-the distinction that decides whether a clean-looking result is trustworthy.
+asked for: none of them makes a store's own verdict `incomplete`. There
+`incomplete` fires only for a check that got no settled answer — a dependency
+that did not answer, or a reference that came back ambiguous, which
+Template-Store also records as skipped because which referent was meant is not
+something its scan can settle — and `truncated` only for a limit that left rows
+unscanned, so a reader holding one answer can tell *not asked* from *not
+scanned* from *could not look*, which is the distinction that decides whether a
+clean-looking result is trustworthy. The aggregate has no `truncated` field of
+its own, so it folds a store's short scan into that verdict instead: a service
+named in `services_truncated` leaves the overall status `incomplete` rather than
+`healthy`, though a finding, or a store that gave no verdict, still outranks it.
 
 **And the answer says what was not asked.** The distinction needs something in the
 response to carry it, so a scan echoes the checks its request disabled:
