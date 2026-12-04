@@ -248,6 +248,16 @@ def _failed_lookup_item(
     return entry_id, reason, item
 
 
+def _lookup_rows(response: httpx.Response) -> list[dict[str, Any]]:
+    """The result rows of a 200 bulk lookup answer. Raises ValueError (or
+    AttributeError) when the body is not an object whose "results" is a list
+    of objects."""
+    rows = response.json().get("results") or []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise ValueError(f"results is not a list of objects: {rows!r:.80}")
+    return cast(list[dict[str, Any]], rows)
+
+
 class RegistryClientBase:
     """Canonical Registry HTTP client.
 
@@ -648,10 +658,9 @@ class RegistryClientBase:
         if response.status_code != 200:
             raise RegistryError(f"Registry entry lookup failed: HTTP {response.status_code}")
         try:
-            rows = response.json().get("results")
+            return _lookup_rows(response)
         except (ValueError, AttributeError) as e:
             raise registry_unavailable_from(operation, error=e) from e
-        return cast(list[dict[str, Any]], rows or [])
 
     async def _lookup_namespaces(
         self, entry_ids: list[str],

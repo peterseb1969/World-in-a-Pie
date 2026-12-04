@@ -159,6 +159,8 @@ async def test_a_connection_failure_on_the_bulk_lookup_is_an_outage(httpx_mock, 
 @pytest.mark.parametrize("body", [
     b"<html>gateway gave up</html>",
     b'["not", "an", "answer"]',
+    b'{"results": {"id-a": "ns"}}',
+    b'{"results": ["id-a"]}',
 ])
 async def test_a_200_whose_body_is_not_the_lookup_answer_is_an_outage(httpx_mock, body):
     """A 200 that cannot be read as the answer places nothing: the caller
