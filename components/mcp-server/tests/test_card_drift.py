@@ -9,7 +9,7 @@ hash of that part, and the commit at which the card was last reviewed against
 it:
 
     docs/Vision.md § Design Principles sha256:<first 16 hex> reviewed:<commit>
-    wip://ponifs § 4. Bulk-First — 200 OK Always sha256:<first 16 hex> reviewed:<commit>
+    wip://conventions § Identity & Versioning sha256:<first 16 hex> reviewed:<commit>
     docs/WIP_DevGuardrails.md sha256:<first 16 hex> reviewed:<commit>
 
 ``§ <heading>`` names one section of a source: the heading line, plus the lines
@@ -32,10 +32,10 @@ source since the recorded commit, update the card if the change touches a rule o
 it, then record the new hash on that one line.
 
 The cards also hold a size budget (they exist to be short), counted on the body
-after the ``card-sources`` comment: the body is what an app agent reads, and the
-post-compaction hook strips the comment before re-anchoring a slim session.
-Cards carry no case tokens or scaffold placeholders — apps receive them byte for
-byte, and their readers may have no KB.
+after the ``card-sources`` comment: the comment is bookkeeping for this test, and
+the post-compaction hook strips it before re-anchoring a slim session. Cards
+carry no case tokens or scaffold placeholders — apps receive them byte for byte,
+and their readers may have no KB.
 
 Why this model, against hashing a whole source or marked rule lines, and what each
 costs, is in ``docs/design/rule-card-section-hashing.md``.
@@ -262,7 +262,8 @@ def test_card_reviewed_against_current_source(card, source, section, recorded, r
     )
 
 
-def _check_whole(card, source, what, diff_path, reviewed, recorded, current) -> None:
+def _check_whole(card: str, source: str, what: str, diff_path: str,
+                 reviewed: str, recorded: str, current: str) -> None:
     """A line that hashes a whole source, named with no section."""
     if current == recorded:
         return
@@ -378,11 +379,12 @@ def test_the_blank_lines_trailing_a_section_are_not_part_of_it():
 
 
 def test_a_card_line_names_a_section_or_hashes_the_source_whole():
-    assert SOURCE_LINE_RE.match("docs/Vision.md sha256:aa reviewed:bb").groups() == (
-        "docs/Vision.md", None, "aa", "bb")
-    assert SOURCE_LINE_RE.match(
-        "libs/wip-client/README.md § Critical Behaviors sha256:aa reviewed:bb").groups() == (
-        "libs/wip-client/README.md", "Critical Behaviors", "aa", "bb")
+    whole = SOURCE_LINE_RE.match("docs/Vision.md sha256:aa reviewed:bb")
+    sectioned = SOURCE_LINE_RE.match(
+        "libs/wip-client/README.md § Critical Behaviors sha256:aa reviewed:bb")
+    assert whole and sectioned
+    assert whole.groups() == ("docs/Vision.md", None, "aa", "bb")
+    assert sectioned.groups() == ("libs/wip-client/README.md", "Critical Behaviors", "aa", "bb")
     assert SOURCE_LINE_RE.match("docs/Vision.md sha256:aa") is None
     assert SOURCE_LINE_RE.match("docs/Vision.md § sha256:aa reviewed:bb") is None
 

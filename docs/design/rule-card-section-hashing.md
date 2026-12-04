@@ -10,7 +10,7 @@ reviewed against it. The guard hashed each source **whole**, so any edit anywher
 long source failed the test — including edits to parts no card ever took.
 
 At `ad15744b`, over the 90 days before it: 115 commits touched `docs/cards/`, and 83 of
-them changed nothing but `card-sources` lines. Each one also drew a forward review. The
+them changed nothing but `card-sources` lines — commits whose only content is a hash. The
 sources behind that (commits touching the file, same window): the deployable-app contract
 48, the wip-client README 22, the app CLAUDE.md template 21, the wip-react README 19, the
 PoNIFs 12, the deployer's app spec 8.
@@ -38,13 +38,14 @@ one section re-stamps one line. Sources a card condenses end to end, and a sourc
 headings to name (`deployer/src/wip_deploy/spec/app.py`), keep a whole-source line: a
 whole-source line is never a coverage gap, only the wider review it costs.
 
-The guard reads churn, and churn does not decide it. Where the hunk lines of the same
-window fall, against the sections the four cards name: the wip-client README has 35 of its
-49 outside them and the app CLAUDE.md template 33 of 46 — that is where the reviews stop.
-The react README has 47 of 56 inside them, and the contract 84 of 102, because its busiest
-section, `## Platform invariants you can rely on`, holds 44 hunks and both the build and the
-ship card condense it: edits there still fail both. Against the contract's own detail the
-model does help — 18 hunk lines in all fall outside what the cards name: 10 in
+Granularity follows what a card covers, not the churn log. What the churn log says the
+model buys — hunk lines in the same window, inside or outside the sections the cards
+name: the wip-client README has 35 of its 49 outside them, and the app CLAUDE.md template
+33 of 46 — that is where the reviews stop. The react README has 47 of 56 inside them, and
+the contract 84 of 102, because its busiest section, `## Platform invariants you can rely
+on`, holds 44 hunks and both the build and the ship card condense it: edits there still fail
+both. Against the contract's own detail the model does help — 18 hunk lines in all fall
+outside what the cards name: 10 in
 `## Attached apps: under the umbrella without wip-deploy`, and the other 8 in
 `## Scaffold gaps to fold in`, `## Local dev with this scaffolded in`, `## Companion
 contract: your data lives in WIP's primitives` and the preamble above the first heading.
@@ -64,8 +65,10 @@ contract: your data lives in WIP's primitives` and the preamble above the first 
 - A `wip://` source hashes the served text; its section names are the headings of that
   text, and the diff the failure names is in `components/mcp-server/src/wip_mcp/server.py`.
 - The four cards carry 81 source lines between them (core 10, model 26, build 41, ship 4)
-  against 20 distinct sources. The comment is machine bookkeeping: the post-compaction hook
-  strips it, so the card body an agent reads is unchanged, and the files grow by the lines.
+  against 20 distinct sources. Every card's rule text is byte-identical to before; the
+  comment is what grew, and an agent that opens a card with Read pays for it: 3,926 to
+  4,448 characters in `core.md`, 9,989 to 12,078 in `model.md`, 10,298 to 13,375 in
+  `build.md`, 5,993 to 6,237 in `ship.md`. The post-compaction hook strips the comment.
 
 ## The budget, and the sources list
 
@@ -86,8 +89,9 @@ Splitting stays open as a content question (the card is long), not as a way to c
   and the recorded commit, gives the `git diff` to read limited to those lines, and prints
   the one line to replace.
 - **Heading gone:** names the card, the source and the heading, says to find where the rules
-  went (`git log -S '<heading>' -- <source>`), lists the source's headings, and allows
-  dropping the line when nothing on the card still comes from that part.
+  went (`git log -S '<heading>' -- <source>`), lists the source's headings (the first 20,
+  with the total), and allows dropping the line when nothing on the card still comes from
+  that part.
 - **Heading matches twice:** names both spans — a card line must point at one.
 - **Line that does not parse:** fails instead of being checked by nothing.
 
