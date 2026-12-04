@@ -24,7 +24,9 @@ archive — restricts exactly the templates its values name.
 **Who notices:** an install carrying such rows keeps them as they are. File
 responses echo the stored list, so `GET /files` and `GET /files/{file_id}`
 report values for those rows where the startup task used to report ids after
-the next start. An entry that names no template is no longer announced once at
+the next start. A row stored with an empty list likewise keeps it and is
+reported as `[]` rather than `null`; it restricts nothing, as before. An entry
+that names no template is no longer announced once at
 startup: it shows where it bites, in the refusal that names the file and its
 list.
 
