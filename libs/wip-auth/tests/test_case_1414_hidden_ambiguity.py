@@ -202,9 +202,10 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
 
     A field whose canonical id also names one of the candidates collides: the
     rewrite that echoes the submitted spelling must stop at the candidate rows,
-    or the answer hands back entry ids no caller submitted. The substitution
-    still reaches every other depth of `details`, which is how a hidden id
-    inside a document's own error rows stays hidden."""
+    wherever they sit in the answer, or the answer hands back entry ids no
+    caller submitted. The substitution still reaches every other depth of
+    `details`, which is how a hidden id inside a document's own error rows
+    stays hidden."""
     items = [{"template_id": "open:COLOR", "parent": "hidden:BASE"}]
     submitted = SubmittedIds(items, "template_id", "parent")
     items[0]["template_id"], items[0]["parent"] = ONE, TWO
@@ -220,7 +221,18 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
                     {"entry_id": ONE, "namespace": "open", "matched_via": "synonym"},
                 ],
                 "total": 2,
-                "errors": [{"field": "parent", "message": f"{TWO} is not a term"}],
+                "errors": [
+                    {"field": "parent", "message": f"{TWO} is not a term"},
+                    {
+                        "field": "parent",
+                        "code": "ambiguous_reference",
+                        "message": f"parent '{TWO}' names several terms",
+                        "details": {
+                            "value": "hidden:BASE",
+                            "candidates": [{"entry_id": ONE, "namespace": "open"}],
+                        },
+                    },
+                ],
             },
         ),
     ], total=1, succeeded=0, failed=1)
@@ -233,3 +245,7 @@ def test_an_ambiguity_keeps_its_candidate_ids_as_the_registry_answered_them():
     assert row.details["errors"][0]["message"] == "hidden:BASE is not a term"
     assert [c["entry_id"] for c in row.details["candidates"]] == [TWO, ONE]
     assert row.details["candidates"][1]["namespace"] == "open"
+    # Document-Store nests validation errors under details.errors[], and each of
+    # those rows carries its own candidates, so the exception reaches them too.
+    assert row.details["errors"][1]["message"] == "parent 'hidden:BASE' names several terms"
+    assert [c["entry_id"] for c in row.details["errors"][1]["details"]["candidates"]] == [ONE]
