@@ -659,7 +659,9 @@ async def _identity_shape_for(
     return shape
 
 
-def _report_missing_version(document: Document, issues: list[IntegrityIssue]) -> None:
+def _report_missing_version(
+    document: Document, issues: list[IntegrityIssue], check_identity: bool = True,
+) -> None:
     """The template store has no such version of the document's template.
 
     A template missing whole is the orphaned-template check's to report; a
@@ -669,6 +671,13 @@ def _report_missing_version(document: Document, issues: list[IntegrityIssue]) ->
     known = _template_check_cache.get((document.template_id, document.template_version))
     if known is not None and not known[0]:
         return
+    # Naming identity here when the caller switched it off would report a
+    # skipped check as one that failed.
+    unverifiable = (
+        "the document's identity and mandatory fields"
+        if check_identity
+        else "the document's mandatory fields"
+    )
     issues.append(IntegrityIssue(
         type="template_version_not_found",
         severity="error",
@@ -679,7 +688,7 @@ def _report_missing_version(document: Document, issues: list[IntegrityIssue]) ->
         reference=f"{document.template_id}@v{document.template_version}",
         message=(
             f"Template version {document.template_version} not found; "
-            "the document's identity and mandatory fields cannot be verified"
+            f"{unverifiable} cannot be verified"
         ),
     ))
 
@@ -699,7 +708,7 @@ async def check_pinned_schema(
     compare against, hence the default."""
     shape = await _identity_shape_for(document.template_id, document.template_version)
     if shape is _MISSING:
-        _report_missing_version(document, issues)
+        _report_missing_version(document, issues, check_identity)
         return
     if shape is None:
         # The template store could not answer: not a finding, and not cached,

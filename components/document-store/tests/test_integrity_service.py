@@ -777,3 +777,39 @@ class TestMandatoryFields:
                 if i.type == "mandatory_field_missing"] == [
             ("mandatory_field_missing", 1, "status"),
         ]
+
+
+_MISSING_VERSION_MSG_BOTH = (
+    "Template version 1 not found; the document's identity and mandatory "
+    "fields cannot be verified"
+)
+_MISSING_VERSION_MSG_FIELDS_ONLY = (
+    "Template version 1 not found; the document's mandatory fields cannot be "
+    "verified"
+)
+
+
+class TestMissingPinnedVersionMessage:
+    """The message is the served answer, and it names what the run was told to
+    do and could not. With the identity check off, naming identity here reports
+    a check the caller skipped as one that failed. The exact text is the
+    contract: nothing else in the issue carries the difference."""
+
+    @pytest.mark.asyncio
+    async def test_the_message_names_identity_only_when_identity_was_asked(self, db):
+        db["template_store"].get_template = AsyncMock(
+            side_effect=lambda template_id=None, version=None, **_: (
+                None if version is not None else {"status": "active"}
+            )
+        )
+        await _document("D1")
+
+        with_identity = await check_all_documents(namespace=NAMESPACE)
+        without = await check_all_documents(namespace=NAMESPACE, check_identity=False)
+
+        assert [i.message for i in with_identity.issues] == [_MISSING_VERSION_MSG_BOTH]
+        assert [i.message for i in without.issues] == [_MISSING_VERSION_MSG_FIELDS_ONLY]
+        # The issue is reported either way, and counts where it always did.
+        assert _types(with_identity) == _types(without) == ["template_version_not_found"]
+        assert (with_identity.summary.identity_unverified,
+                without.summary.identity_unverified) == (1, 0)
