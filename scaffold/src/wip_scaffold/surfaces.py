@@ -192,9 +192,10 @@ def _pre_commit_gate(ctx: Context) -> dict[str, bytes]:
         "inside a secret's value on gawk and mawk, so a binary secret never matched "
         "(cut each line at its NUL); stopped at a secret file they could not open "
         "(skip it with a note); passed a commit when none could be opened (refuse it); "
-        "took no note of a secret file or secrets folder this user could not read "
-        "(count them, and refuse the commit when none of them could be read); and "
-        "skipped check 3 for .githooks/pre-commit (check it too)."
+        "took no note of a secret file, secrets folder or install folder this "
+        "user could not read (count them, and refuse the commit when none of "
+        "this host's secret files could be read); and skipped check 3 for "
+        ".githooks/pre-commit (check it too)."
     )
     return {}
 

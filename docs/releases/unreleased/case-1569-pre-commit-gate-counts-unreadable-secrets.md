@@ -11,20 +11,22 @@ read, plus each key file `.env` or `.claude/kb.json` names. A path it could not
 read fell off that collection silently: so did every file behind a secrets
 folder the committing user cannot open — wip-deploy chmods a secrets folder
 `0700` when it writes one, so a folder left by a deploy run as another user is
-that shape. Where nothing readable was left, the value check had nothing to
-compare against, and the commit passed. CASE-1512 covers the narrower shape: a
-file that was listed and then failed to open.
+that shape. The install folder above it is the same shape: wip-deploy writes
+`~/.wip-deploy/<install>` `0700`, so a closed one hides the secrets folder
+inside it from the listing too. Where nothing readable was left, the value check
+had nothing to compare against, and the commit passed. CASE-1512 covers the
+narrower shape: a file that was listed and then failed to open.
 
-Paths that exist but cannot be read are now counted, both the files and the
-secrets folders. The commit is refused when this host has such paths and none of
-them could be read, with the count named; when some could be read, those are
-still checked and the count is printed as a note. A host with no secret files at
-all passes, as it did.
+Paths that exist but cannot be read or searched are now counted — secret files,
+secrets folders and install folders. The commit is refused when this host has
+such paths and none of its secret files could be read, with the count named;
+when some could be read, those are still checked and the count is printed as a
+note. A host with no secret files at all passes, as it did.
 
 A scaffold refresh replaces a `.githooks/pre-commit` that is still any earlier
 shipped gate byte for byte, and says so.
 
 **Action:** an app clone refreshes to the new gate. A commit refused with that
 message means the install's secrets are closed to the committing user: open them
-as their owner (`chmod 700 ~/.wip-deploy/<install>/secrets`, `chmod 600` the
-files) or commit as that user.
+as their owner (`chmod 700 ~/.wip-deploy/<install>
+~/.wip-deploy/<install>/secrets`, `chmod 600` the files) or commit as that user.
