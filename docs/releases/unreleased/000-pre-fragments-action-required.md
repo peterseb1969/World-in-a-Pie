@@ -3525,10 +3525,9 @@ run on every install with the auth gateway. It is now the optional module
 - **New installs:** the gateway presets (`standard`, `full`, `analytics`)
   include it. `install --no-auth-gateway` leaves it out with a note; an
   explicit `--add app-edge` without the gateway is refused.
-- **Existing installs keep their edge.** The saved spec's format moves to
-  version 2. On first load, every version-1 install that ran the edge (the
-  gateway on, core not suppressed) gets `app-edge` in its module list, so
-  the next apply keeps serving its attached apps. Nothing else changes.
+- **Existing installs** are re-specified before this deployer acts on them
+  (see the CASE-1566 note). One re-specified with a gateway preset gets the
+  edge, as a new install does, and keeps serving its attached apps.
 - **Turning it off:** `wip-deploy remove-module app-edge`. Attached apps go
   offline: their records stay, but nothing serves them. The Registry then
   refuses attachment writes (`invalid_state`, `details.rule: no_app_edge`),
