@@ -6,7 +6,7 @@ The server appends TOOL_FIELD_DOCS[tool] to that tool's docstring and
 replaces the parameter TOOL_PARAMS[tool] names with TOOL_SCHEMAS[ref].
 
 Generated from:
-  schemas/registry.json  version 2.1.0  sha256 7d46e8bc78d8ca47
+  schemas/registry.json  version 2.1.0  sha256 461ce7d877a8c1b7
   schemas/def-store.json  version 2.1.0  sha256 2941a2e84a768efb
   schemas/template-store.json  version 2.1.0  sha256 3308221bf7da7d40
   schemas/document-store.json  version 2.1.0  sha256 d7184c93edff43ea
