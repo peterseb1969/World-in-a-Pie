@@ -33,3 +33,9 @@ namespace and names none. A caller who reads one active and one archived
 namespace, and whose key is not scoped to a single namespace (an OIDC login,
 for example), now names the namespace in reporting calls. A key's own
 namespace scope is unaffected.
+
+This list is also the set a terminology value is searched in when the call
+names no namespace, so a value that lives in both an active and an archived
+namespace the caller reads resolves no longer: the call answers 400 "ambiguous"
+and has to pass `namespace=`. An administrator takes neither narrowing, because
+their list already held archived namespaces.
