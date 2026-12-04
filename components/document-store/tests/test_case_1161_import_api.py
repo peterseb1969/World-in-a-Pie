@@ -36,7 +36,7 @@ async def _import(client: AsyncClient, headers: dict, name: str, content: bytes)
         },
     )
     assert response.status_code == 422, response.text
-    return response.json()["detail"]
+    return response.json()["detail"]["message"]
 
 
 @pytest.mark.asyncio

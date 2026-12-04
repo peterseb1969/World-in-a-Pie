@@ -78,9 +78,10 @@ _MAX_LISTED_ERRORS = 50
 
 
 def _unusable(message: str, **extra: Any) -> HTTPException:
-    """The answer to an upload that cannot be imported: 422, never a 200 that
-    a caller would read as an (empty) result."""
-    return HTTPException(status_code=422, detail={"message": message, **extra} if extra else message)
+    """The answer to an upload that cannot be imported: 422 with the message
+    under ``detail.message`` and whatever else the refusal carries beside it,
+    never a 200 that a caller would read as an (empty) result."""
+    return HTTPException(status_code=422, detail={"message": message, **extra})
 
 
 def _parse_mapping(column_mapping: str) -> dict[str, Any]:
