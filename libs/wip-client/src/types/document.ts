@@ -501,7 +501,8 @@ export interface DocumentTraverseNode {
  * Response for `GET /api/document-store/documents/{id}/traverse`.
  *
  * BFS expansion through relationship documents, capped at depth=10 and
- * max_nodes=1000. When a cap fires, `truncated` is true.
+ * max_nodes=1000. `truncated` is true when reachable nodes were left unread
+ * (see the field).
  */
 export interface DocumentTraverseResponse {
   seed_document_id: string
@@ -512,7 +513,9 @@ export interface DocumentTraverseResponse {
   types_filter: string[]
   nodes: DocumentTraverseNode[]
   total_nodes: number
-  /** True if a depth-cap or expansion-cap stopped traversal early. */
+  /** True when reachable nodes were left unread: the node cap was reached
+   *  with endpoints left, or a hop's re-reads ran out while endpoints the
+   *  caller cannot read took the room. Reaching `depth` does not set it. */
   truncated: boolean
 }
 

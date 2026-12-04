@@ -884,8 +884,10 @@ At each hop, finds relationship documents touching the current
 frontier and adds the *other* endpoint document_ids to the next
 frontier. Visited docs are skipped (cycles terminate).
 
-Capped at depth=10 and max_nodes=1000 (safety bounds). When a cap
-fires, the response sets truncated=true.
+Capped at depth=10 and max_nodes=1000 (safety bounds). The response
+sets truncated=true when the walk left reachable nodes unread: the node
+cap was reached with endpoints left, or a hop's re-reads ran out while
+endpoints you cannot read took the room. Reaching `depth` does not set it.
 """,
 )
 async def traverse_document_relationships(

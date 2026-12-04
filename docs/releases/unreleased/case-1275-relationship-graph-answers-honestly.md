@@ -16,12 +16,15 @@ packages: [wip-client]
   happens to declare a `source_ref` or `target_ref` field could be listed as
   relationships. The filter is now cut against the edge types among the documents
   the query matches: naming something that carries no edges answers an empty
-  page, which is the truth.
+  page. A named template whose documents are there but which template-store
+  does not hold at all is refused with 404 instead (see its own entry).
 - **`max_nodes` counts nodes.** Endpoints in a namespace the caller cannot read
   were dropped *after* consuming a slot in the node cap, so a walk stopped short
   of `max_nodes` by exactly that many and still reported `truncated`. The cap
-  now counts the nodes actually returned; a walk that filled it reports
-  truncation, and one that did not says so.
+  now counts the nodes actually returned. `truncated` is true when reachable
+  nodes were left unread: the cap was reached with endpoints left, or a hop
+  used its four reads while endpoints the caller cannot read took the room.
+  Reaching `depth` does not set it.
 
 The traversal node fields are also documented as they behave: every returned
 node has a `via_relationship` and `depth >= 1` — the seed document is not a node

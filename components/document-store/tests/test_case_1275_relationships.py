@@ -227,3 +227,27 @@ def test_only_a_not_found_refusal_answers_404():
     assert _relationship_refusal(DocumentStoreError("gone", "not_found")).status_code == 404
     assert _relationship_refusal(DocumentStoreError("bad", "validation_failed")).status_code == 400
     assert _relationship_refusal(ValueError("bad depth")).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_full_cap_reports_truncation_only_when_an_endpoint_is_left(clean):
+    """The cap is full when the next hop starts. That hop reported truncated
+    without reading anything; it reads up to the first unvisited endpoint."""
+    for doc_id in ("A", "B", "C"):
+        await _doc(doc_id)
+    await _edge("E-AB", "A", "B")
+
+    with _store(EDGE_TYPES):
+        nothing_left = await DocumentService().traverse_relationships(
+            "A", depth=2, type_ids=[EDGE], max_nodes=1,
+        )
+    assert [n.document_id for n in nothing_left.nodes] == ["B"]
+    assert nothing_left.truncated is False
+
+    await _edge("E-BC", "B", "C")
+    with _store(EDGE_TYPES):
+        one_left = await DocumentService().traverse_relationships(
+            "A", depth=2, type_ids=[EDGE], max_nodes=1,
+        )
+    assert [n.document_id for n in one_left.nodes] == ["B"]
+    assert one_left.truncated is True

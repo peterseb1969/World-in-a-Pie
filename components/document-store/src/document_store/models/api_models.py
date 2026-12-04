@@ -355,7 +355,11 @@ class TraverseResponse(BaseModel):
     total_nodes: int
     truncated: bool = Field(
         False,
-        description="True if a depth-cap or expansion-cap stopped traversal before exhausting reachable nodes."
+        description=(
+            "True when the walk left reachable nodes unread: the node cap was reached "
+            "with endpoints left, or a hop's re-reads ran out while endpoints the "
+            "caller cannot read took the room. Reaching the requested depth does not set it."
+        ),
     )
 
 

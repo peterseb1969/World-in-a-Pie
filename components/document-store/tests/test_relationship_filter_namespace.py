@@ -143,3 +143,27 @@ async def test_unresolvable_filter_value_is_404(
     resp = await client.get(f"{API}/documents/{exp_id}/{path}", headers=auth_headers)
     assert resp.status_code == 404, resp.text
     assert "NO_SUCH_EDGE_TYPE" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [
+    "relationships?template=EXPERIMENT_INPUT",
+    "traverse?depth=1&types=EXPERIMENT_INPUT",
+])
+async def test_a_named_edge_type_the_template_store_does_not_hold_is_404(
+    client: AsyncClient, auth_headers: dict, path: str,
+):
+    """The edge type's documents are here and the Registry resolves its value,
+    but the template store holds no row for it: the door answers 404, where it
+    answers 200 while the store holds the row."""
+    exp_id, _ = await _seed_edge(client, auth_headers)
+    resp = await client.get(f"{API}/documents/{exp_id}/{path}", headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+
+    template_id = SAMPLE_TEMPLATES["EXPERIMENT_INPUT"]["template_id"]
+    held = SAMPLE_TEMPLATES.pop(template_id)
+    try:
+        resp = await client.get(f"{API}/documents/{exp_id}/{path}", headers=auth_headers)
+    finally:
+        SAMPLE_TEMPLATES[template_id] = held
+    assert resp.status_code == 404, resp.text

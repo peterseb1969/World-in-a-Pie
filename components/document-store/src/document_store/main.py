@@ -631,17 +631,21 @@ async def get_timing_stats():
     - 3_create_new / 3_create_version / 3_restore: the write itself, by shape
     - total: end-to-end creation time
 
-    **Bulk creation:** 0_cache_warmup, 0t_term_prefetch, 1b_reference_gates,
-    2_registry_bulk, 3_find_existing, 4_create_documents, 4a_retire_versions,
-    4b_insert_documents, 4c_auto_synonyms, total.
+    **Bulk creation:** 0_cache_warmup, 0t_term_prefetch, 1_validation,
+    1v_<stage> (each validation stage below, summed over the batch),
+    1b_reference_gates, 2_registry_bulk, 3_find_existing, 4_create_documents,
+    4a_retire_versions, 4b_insert_documents, 4c_auto_synonyms,
+    5_nats_publish, total.
 
     **Validation:** 1_structural, 2_template_resolution, 3_field_validation,
     4_term_validation, 5_reference_validation, 5b_file_validation,
     6_rule_evaluation, 7_identity_computation, total.
 
-    Each stage reports count, avg, min, max and p50/p95/p99 over the recent
-    window; a run that stops at an early refusal records nothing, so counts
-    cover the runs that reached the stage.
+    Each stage reports count, avg, min and max over every run since start or
+    the last reset, and p50/p95/p99 over the last samples (their number is
+    percentile_window). A run that stops at an early refusal records nothing
+    for the stages it did not reach, so counts cover the runs that reached
+    the stage.
     """
     from .services.document_service import DocumentService
     from .services.validation_service import ValidationService

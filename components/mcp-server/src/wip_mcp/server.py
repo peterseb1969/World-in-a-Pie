@@ -3815,7 +3815,8 @@ async def traverse_documents(
     rel docs touching the current frontier and adds the *other* endpoint
     document_ids to the next frontier. Visited docs are skipped (cycles
     terminate). Capped at depth=10 and max 1000 nodes — sets
-    truncated=true if a cap fires.
+    truncated=true when reachable nodes were left unread (the node cap, or
+    endpoints you cannot read crowding a hop); reaching depth does not.
 
     Returns a flat list of nodes with depth, path (chain of doc_ids
     from seed exclusive to node inclusive), and via_relationship (the

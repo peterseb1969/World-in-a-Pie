@@ -745,8 +745,10 @@ def _narrow_to_edge_types(supplied: list[str] | None, edge_ids: list[str]) -> li
     source_ref field too, and reading its documents as relationships would
     report non-edges as edges — so a filter naming something outside that set
     contributes nothing rather than widening the query. A filter naming only
-    such templates answers an empty page, which is the truth: no edge of that
-    type reaches here.
+    such templates answers an empty page: a template the store holds that is
+    not an edge type, or one with no documents where the query points. A named
+    template whose documents are there but which the template store does not
+    hold at all never reaches this cut: _edge_type_ids refuses it (not_found).
     """
     if not supplied:
         return edge_ids
@@ -2840,30 +2842,39 @@ class DocumentService:
 
         A source_ref / target_ref field makes nothing an edge on its own: an
         entity template may declare one. The template store says which
-        templates are edge types (cached). ``usage`` is stored on the template
-        itself and never changes, so a template whose inheritance cannot be
-        composed (a deleted parent, a cycle: the store refuses the resolved
-        read) is still asked through its unresolved row; only a template the
-        store does not hold at all is not counted.
+        templates are edge types: the resolved read is cached (5 s for the
+        latest version), the unresolved fallback below is read on every call.
+        ``usage`` is stored on the template itself and never changes, so a
+        template whose inheritance cannot be composed (a deleted parent, a
+        cycle: the store refuses the resolved read) is still asked through its
+        unresolved row; only a template the store does not hold at all is not
+        counted. Unnamed, such a template is left out without a word: a
+        listing with no type filter cannot tell an edge type whose row is
+        missing from an entity template whose row is missing.
 
-        ``named`` is the caller's type filter. A named type whose documents
-        are here but which the store does not hold at all is refused
-        (not_found): leaving it out would answer an empty page, as if no edge
-        of that type reached here.
+        ``named`` is the caller's type filter. Named types whose documents are
+        here but which the store does not hold at all are refused together
+        (not_found): leaving them out would answer an empty page, as if no
+        edge of those types reached here.
         """
         candidate_ids = await Document.get_motor_collection().distinct("template_id", query)
         client = get_template_store_client()
         edge_ids: list[str] = []
+        unheld: list[str] = []
         for template_id in candidate_ids:
             template = await self._edge_usage_source(client, template_id)
-            if template is None and named and template_id in named:
-                raise DocumentStoreError(
-                    f"Edge type {template_id!r} has documents here but no template "
-                    "the template store holds, so its edges cannot be listed",
-                    "not_found", rule="edge_type_unreadable",
-                )
-            if template and template.get("usage") == "relationship":
+            if template is None:
+                if named and template_id in named:
+                    unheld.append(template_id)
+            elif template.get("usage") == "relationship":
                 edge_ids.append(template_id)
+        if unheld:
+            raise DocumentStoreError(
+                f"The type filter names {', '.join(repr(t) for t in unheld)}, whose "
+                "documents are here but which the template store does not hold, so "
+                "whether those documents are edges cannot be told",
+                "not_found", rule="edge_type_unreadable",
+            )
         return edge_ids
 
     @staticmethod
@@ -2912,7 +2923,8 @@ class DocumentService:
         template may declare a field named source_ref too. The query is
         narrowed to the edge types among its matches, with a type filter cut
         against the same set — naming something that carries no edges answers
-        an empty page.
+        an empty page. A named type whose documents are here but which the
+        template store does not hold at all is refused (not_found).
 
         When include_peers=True, each item is decorated with the peer
         entity at the OTHER end of the edge — direction-agnostic, its latest
@@ -3083,9 +3095,16 @@ class DocumentService:
         so a hop that hit the cap but recorded fewer re-reads the edge scan
         for more — otherwise the walk stopped short of max_nodes by exactly the
         number of filtered peers. Each pass marks what it saw visited, so the
-        next pass walks past it; HOP_REFILL_PASSES bounds the retries."""
+        next pass walks past it; HOP_REFILL_PASSES bounds the retries.
+
+        truncated says the hop left endpoints unread: the node cap was full
+        (entering with no room, it is true only when an unvisited endpoint
+        remains), or the re-reads ran out while endpoints the caller cannot
+        read took the room."""
         if room <= 0:
-            return set(), True
+            # room=0 reads up to the first unvisited endpoint and stops there.
+            _, truncated = await _collect_hop(hop_query, frontier, direction, visited, 0)
+            return set(), truncated
         next_frontier: set[str] = set()
         truncated = False
         for _ in range(self.HOP_REFILL_PASSES):
