@@ -427,7 +427,7 @@ Phase 2 was implemented in three services: `check_namespace_permission()` is cal
 
 ### Single-User Compatibility
 
-The `wip-admins` superadmin bypass ensures single-user deployments are unaffected. The default admin user and legacy API key are both in `wip-admins` — the Registry answers them with admin on every namespace, except one locked for deletion, which is closed to everyone (a deletion in progress refuses every caller, an administrator included).
+The `wip-admins` superadmin bypass ensures single-user deployments are unaffected. The default admin user and legacy API key are both in `wip-admins` — the Registry answers them with admin on every namespace, except one closed to everyone: one locked for deletion (a deletion in progress refuses every caller, an administrator included), or one left with the retired `deleted` soft-delete marker, which no current write path sets and no namespace listing names.
 
 ---
 
