@@ -70,9 +70,10 @@ def _to_number(value: Any) -> int | float:
     return number
 
 
-# A numeral as a sheet or a person writes one: ASCII digits, an optional
-# sign, decimal point and exponent. int() and float() also accept '1_000',
-# other scripts' digits and 'nan'/'inf', which would silently become numbers.
+# Numerals as a sheet or a person writes one: ASCII digits, an optional sign
+# and, for a number, an optional decimal point and exponent. int() and float()
+# also accept '1_000' and other scripts' digits, and float() 'nan'/'inf',
+# which would silently become numbers.
 _INTEGER_TEXT = re.compile(r"[-+]?[0-9]+")
 _NUMBER_TEXT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 

@@ -32,10 +32,10 @@ def _make_xlsx(headers: list[str], rows: list[list]) -> bytes:
 
 
 def _refusal(response) -> str:
-    """The message of a 422 refusing an unusable upload."""
+    """The message of a 422 refusing an unusable upload: detail is an object,
+    whether or not the refusal carries anything beside the message."""
     assert response.status_code == 422, response.text
-    detail = response.json()["detail"]
-    return detail if isinstance(detail, str) else detail["message"]
+    return response.json()["detail"]["message"]
 
 @pytest.mark.asyncio
 async def test_preview_csv(client: AsyncClient, auth_headers: dict):
