@@ -214,15 +214,17 @@ def test_with_every_secret_file_gone_the_reader_refuses_and_does_not_read_stdin(
 # --- secret paths this user cannot read ----------------------------------------
 #
 # Before this, a path the listing could not read fell off the list in silence
-# and nothing was checked against its value. Four shapes reach it: a secret
+# and nothing was checked against its value. Five shapes reach it: a secret
 # file the committing user cannot read; a secrets folder they cannot open
 # (wip-deploy chmods a secrets folder 0700 when it writes one, so a folder left
-# by a deploy run under another uid gives the glob no file); ~/.wip-deploy
+# by a deploy run under another uid gives the glob no file); the install folder
+# above it, which wip-deploy chmods 0700 when it writes the install tree and
+# which then hides that secrets folder from the listing too; ~/.wip-deploy
 # itself closed, which hides every install at once; and a key file that .env or
 # .claude/kb.json names but that cannot be read. Each is counted now: the gate
-# refuses when this host has such paths and none of them could be read, and
-# names the count in a note when some could. A host with nothing to read passes,
-# as before.
+# refuses when this host has such paths and none of its secret files could be
+# read, and names the count in a note when some could. A host with nothing to
+# read passes, as before.
 #
 # Root ignores the permission bits, so `-r` holds for every file and none of
 # these shapes can be made: skipped there instead of passing vacuously.
@@ -281,6 +283,23 @@ def test_a_commit_is_refused_when_the_deploy_folder_cannot_be_listed(repo):
     finally:
         wip_deploy.chmod(0o755)
     assert result.returncode == 1, result.stderr
+    assert "none could be read" in result.stderr
+
+
+@skip_root
+def test_a_commit_is_refused_when_the_install_folder_cannot_be_searched(repo):
+    # The install folder sits above its secrets folder, so closing it hides that
+    # folder from `*/secrets` too: without search permission on the install
+    # folder, `secrets` cannot be looked up inside it.
+    root, env = repo
+    install = Path(env["HOME"]) / ".wip-deploy" / "dev"
+    install.chmod(0o000)
+    try:
+        result = _hook(root, env, "readme.md", "nothing secret here\n")
+    finally:
+        install.chmod(0o700)
+    assert result.returncode == 1, result.stderr
+    assert "1 secret file(s) or folder(s)" in result.stderr
     assert "none could be read" in result.stderr
 
 
@@ -372,6 +391,22 @@ def test_an_unreadable_certificate_or_dotfile_is_not_counted(repo):
         for path in paths:
             path.chmod(0o600)
     assert result.returncode == 0, result.stderr
+
+
+def test_an_install_folder_and_secrets_folder_at_0700_are_not_counted(repo):
+    # The modes wip-deploy leaves on the host that ran the deploy: install
+    # folder 0700, secrets folder 0700, key file 0600. Nothing is closed to
+    # the committer there, so counting a closed install folder must not
+    # refuse the host that owns it.
+    root, env = repo
+    install = Path(env["HOME"]) / ".wip-deploy" / "dev"
+    secrets = install / "secrets"
+    install.chmod(0o700)
+    secrets.chmod(0o700)
+    (secrets / "api-key").chmod(0o600)
+    result = _hook(root, env, "readme.md", "nothing secret here\n")
+    assert result.returncode == 0, result.stderr
+    assert "could not be read" not in result.stderr
 
 
 def test_the_gate_itself_passes_its_own_checks(repo):
