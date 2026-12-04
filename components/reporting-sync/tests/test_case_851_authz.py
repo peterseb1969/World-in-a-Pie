@@ -147,8 +147,8 @@ def _of(group: str):
 
 def test_matrix_lists_every_route():
     """A route missing from ROUTES fails here, so the matrix stays complete.
-    Schema-hidden routes (/livez, the service root) count too: a route kept
-    out of the OpenAPI schema does not skip the matrix."""
+    A route registered with ``include_in_schema=False`` counts too: a route
+    kept out of the OpenAPI schema does not skip the matrix."""
     in_app = api_route_methods(app)
     in_matrix = {(m, t) for m, t, _, _ in ROUTES}
     assert in_app - in_matrix == set(), "routes missing from the matrix"

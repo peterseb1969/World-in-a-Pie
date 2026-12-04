@@ -1,8 +1,10 @@
-"""api_route_methods: every route an app serves, schema-hidden ones included.
+"""api_route_methods: every FastAPI route an app registers, schema-hidden
+ones included.
 
 A completeness gate built from ``app.openapi()`` misses a route registered
 with ``include_in_schema=False``, so the walk reads the routes themselves,
-carrying each include_router prefix.
+carrying each include_router prefix. A Starlette route (``app.add_route``, as
+FastAPI uses for ``/docs``) is not an ``APIRoute`` and is not collected.
 """
 
 from __future__ import annotations

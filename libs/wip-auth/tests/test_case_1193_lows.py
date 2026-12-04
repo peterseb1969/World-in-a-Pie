@@ -3,7 +3,10 @@
 Provenance: CASE-1193 (inspect-yac area 3, wip-auth). Each test names the
 finding it pins. All of them failed on the code before the fix, except the
 watcher-baseline and reconcile-pass tests, whose new parameters (``applied``,
-``active_among``) did not exist there.
+``active_among``) did not exist there, and the one-change control
+``test_a_check_the_keys_changed_under_once_answers_on_its_next_sweep``: the
+check already answered on its second sweep, and the fix only bounds how many
+sweeps a list that keeps changing may cause.
 """
 
 from __future__ import annotations

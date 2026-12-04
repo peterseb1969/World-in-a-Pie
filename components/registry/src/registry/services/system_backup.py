@@ -922,29 +922,96 @@ def _archive_attachment(a: AppAttachment) -> ArchiveAttachment:
 # --- Restore ---
 
 
-async def is_fresh(config_key_names: frozenset[str] = frozenset()) -> bool:
-    """Whether no stored API key depends on the stack's runtime salt except
-    managed ones the key import re-hashes from their plaintexts."""
-    if await StoredAPIKey.find_one({"managed_by": None}) is not None:
-        return False
-    return not await _managed_keys_kept_hashed(config_key_names)
+# Why a stack cannot adopt another runtime-key salt, each with what clears it,
+# as the SaltMismatch message names them.
+_OWN_KEYS_CAUSE = "keys of its own (not managed by its key file): revoke them"
+_HASH_ONLY_CAUSE = (
+    "managed keys its key file gives by hash rather than plaintext: give them "
+    "by plaintext"
+)
+_NO_KEY_FILE_CAUSE = (
+    "no key file imported here (refused, failed, missing or not configured), so no "
+    "managed key can be re-hashed: fix the install's key file"
+)
+
+
+async def _non_fresh_causes(
+    plan: "MirrorPlan | None", archive: SystemArchive, config_key_names: frozenset[str],
+) -> list[str]:
+    """Why this stack cannot adopt another runtime-key salt, each cause named;
+    empty when it can.
+
+    A key keeps this stack's salt, so adopting the archive's would leave it
+    unable to authenticate: one of the stack's own that the restore leaves in
+    place, or a managed key the key import cannot re-hash
+    (_managed_keys_kept_hashed). With a mirror plan an own key counts when the
+    plan does not remove it and the archive holds no record the restore writes
+    for it (_key_skip gives why a record is not written); with no plan every
+    own key counts.
+    """
+    causes: list[str] = []
+    if await _own_keys_kept_hashed(plan, archive, config_key_names):
+        causes.append(_OWN_KEYS_CAUSE)
+    if await _managed_keys_kept_hashed(config_key_names):
+        causes.append(_kept_hashed_cause())
+    return causes
+
+
+async def _own_keys_kept_hashed(
+    plan: "MirrorPlan | None", archive: SystemArchive, config_key_names: frozenset[str],
+) -> bool:
+    """Whether a key of the stack's own keeps this stack's salt, because the
+    restore leaves it in place: with no plan, any own key; with a mirror plan,
+    one the plan does not remove and the restore does not rewrite from the
+    archive's record (_key_skip gives why a record is not written)."""
+    if plan is None:
+        return await StoredAPIKey.find_one({"managed_by": None}) is not None
+    removed = {k.name for k in plan.keys}
+    archived = {k.name: k for k in archive.api_keys}
+    for doc in await StoredAPIKey.find({"managed_by": None}).to_list():
+        if doc.name in removed:
+            continue
+        k = archived.get(doc.name)
+        if k is None or _key_skip(archive, k, doc, config_key_names) is not None:
+            return True
+    return False
 
 
 async def _managed_keys_kept_hashed(config_key_names: frozenset[str]) -> list[str]:
-    """Managed keys the key import cannot re-hash under an adopted salt: it
-    re-hashes a key only from the plaintext the last good key file gave. A
-    key the file gives by its hash alone keeps the hash it has, and with no
-    file imported (refused, missing, not configured) nothing is re-hashed;
-    adopting another salt would leave such a key unable to authenticate. A
-    dormant key (one a config key of its name stands for) is never used, so
-    it does not count."""
+    """Managed keys the key import cannot re-hash under an adopted salt.
+
+    It re-hashes a managed key only from a plaintext, and only from a pass
+    that imported the key file: a refused, failed or not-configured pass
+    leaves the plaintexts of the previous import recorded while nothing is
+    re-hashed. So with no file imported every managed key that is not dormant
+    is kept hashed, and with one only the keys it gives by hash alone are.
+    Adopting another salt would leave such a key unable to authenticate. A
+    dormant key (one a config key of its name stands for) is never used, so it
+    does not count.
+
+    _kept_hashed_cause names which of the two kinds these keys are.
+    """
     from . import key_import
 
-    prehashes = key_import.file_prehashes()
+    prehashes = (
+        key_import.file_prehashes() if key_import.key_file_state() == "imported" else {}
+    )
     return [
         doc.name for doc in await StoredAPIKey.find({"managed_by": {"$ne": None}}).to_list()
         if doc.name not in prehashes and not key_import.is_dormant(doc, config_key_names)
     ]
+
+
+def _kept_hashed_cause() -> str:
+    """Which kind of non-fresh _managed_keys_kept_hashed found among the
+    managed keys: the key file was imported and gives those keys by hash
+    only, or this pass imported no file, so none of them can be re-hashed."""
+    from . import key_import
+
+    return (
+        _HASH_ONLY_CAUSE if key_import.key_file_state() == "imported"
+        else _NO_KEY_FILE_CAUSE
+    )
 
 
 async def _holds_own_state() -> bool:
@@ -1049,18 +1116,16 @@ async def _adopt_while_fresh(
 ) -> None:
     """Adopt the archive's salt, deciding freshness again under the lock key
     creation holds (key_salt.write_lock): a key created since the first
-    decision was stored under this stack's salt, and adopting would kill it.
-    Nothing is written yet when this refuses."""
+    decision is stored under this stack's salt, and so are this stack's
+    managed keys if its key file stopped importing since. Adopting would
+    invalidate either. Nothing is written yet when this refuses."""
     async with key_salt_write_lock:
-        fresh = (
-            await is_fresh(config_key_names) if plan is None
-            else await _fresh_after(plan, archive, config_key_names)
-        )
-        if not fresh:
+        causes = await _non_fresh_causes(plan, archive, config_key_names)
+        if causes:
             raise SaltMismatch(
-                "An API key of this stack's own was created while the restore was "
-                "being prepared; adopting the archive's salt would invalidate it. "
-                "Nothing was written."
+                "This stack was fresh when the restore was prepared and is not now, "
+                "so nothing was written. Clear what applies and restore again: "
+                + "; ".join(causes) + "."
             )
         await adopt_salt(salt)
 
@@ -1146,12 +1211,12 @@ async def _salt_to_adopt(
     The salt can be adopted only when it is known (carried by the archive,
     or the configured one it names by fingerprint) and no key left after the
     restore depends on this stack's salt: none of its own (for a mirror,
-    each is removed or rewritten from the archive's record, _fresh_after),
-    and every managed key re-hashable from the key file's plaintext
-    (_managed_keys_kept_hashed). Otherwise the restore cannot go on
-    (SaltMismatch). An unknown salt is refused at once; with refusals
-    pending (a dry run only), the freshness decision waits for them and the
-    note says so.
+    each is removed or rewritten from the archive's record,
+    _own_keys_kept_hashed), and every managed key re-hashable from the key
+    file's plaintext (_managed_keys_kept_hashed). Otherwise the restore
+    cannot go on (SaltMismatch). An unknown salt is refused at once; with
+    refusals pending (a dry run only), the freshness decision waits for them
+    and the note says so.
     """
     # An empty salt is no salt: adopting "" would leave every restored key
     # hashed under a salt nobody holds, so it is judged by fingerprint like
@@ -1170,10 +1235,7 @@ async def _salt_to_adopt(
             "and the archive does not carry the salt itself, so it cannot be "
             "adopted; restored keys could never authenticate here."
         )
-    fresh = (
-        await is_fresh(config_key_names) if plan is None
-        else await _fresh_after(plan, archive, config_key_names)
-    )
+    causes = await _non_fresh_causes(plan, archive, config_key_names)
     if refused:
         # A dry run only (an apply was refused above): report the refusal,
         # which the operator must resolve first, rather than a salt error
@@ -1182,14 +1244,12 @@ async def _salt_to_adopt(
             "The archive was made under another runtime-key salt. Whether this "
             "stack can adopt it is decided once the refusals below are resolved."
         )
-    if not fresh:
+    if causes:
         raise SaltMismatch(
             "The archive's key hashes were made under a different runtime-key salt, "
             "and this stack holds API keys hashed under its own salt that adopting "
-            "the archive's would invalidate: keys of its own (not managed by its key "
-            "file), or managed keys its key file gives by hash rather than plaintext. "
-            "Restore onto a fresh stack, or revoke this stack's own keys (and give "
-            "managed keys by plaintext) first."
+            "the archive's would invalidate. Restore onto a fresh stack, or clear "
+            "what applies: " + "; ".join(causes) + "."
         )
     return archive_salt, None
 
@@ -1462,8 +1522,8 @@ def _key_skip(
     """Why the restore leaves the archive's key record unwritten, or None.
 
     The one rule for both the key restore and the salt decision
-    (_fresh_after): a key the restore skips keeps this stack's hash, so it
-    must count against adopting another salt.
+    (_own_keys_kept_hashed): a key the restore skips keeps this stack's
+    hash, so it must count against adopting another salt.
     """
     name_error = key_name_error(k.name)
     if name_error:
@@ -1496,24 +1556,6 @@ def _key_skip(
             "it, none, or a stack-wide group); a scoped restore does not replace it",
         )
     return None
-
-
-async def _fresh_after(
-    plan: MirrorPlan, archive: SystemArchive, config_key_names: frozenset[str],
-) -> bool:
-    """Whether, after this mirror, no stored key here depends on this stack's
-    salt except the managed ones: each of its own keys is either removed or
-    written from the archive's record. A key the restore skips (_key_skip)
-    keeps this stack's hash, so it makes the stack not fresh."""
-    removed = {k.name for k in plan.keys}
-    archived = {k.name: k for k in archive.api_keys}
-    for doc in await StoredAPIKey.find({"managed_by": None}).to_list():
-        if doc.name in removed:
-            continue
-        k = archived.get(doc.name)
-        if k is None or _key_skip(archive, k, doc, config_key_names) is not None:
-            return False
-    return not await _managed_keys_kept_hashed(config_key_names)
 
 
 async def _apply_mirror(plan: MirrorPlan, removed_by: str) -> list[str]:

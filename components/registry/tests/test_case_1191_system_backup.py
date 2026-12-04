@@ -14,8 +14,9 @@ from pymongo.errors import DuplicateKeyError
 from registry.models.api_key import StoredAPIKey
 from registry.models.grant import NamespaceGrant
 from registry.services import attachments as attach_service
-from registry.services import key_shadowing, system_backup
+from registry.services import key_import, key_shadowing, system_backup
 from registry.services.system_backup import SaltMismatch, SystemArchive
+from tests.test_case_1033_key_import import _app_entry, _key_file
 from tests.test_case_1056_mirror_restore import _backup, _key, _p, _restore
 
 
@@ -116,6 +117,43 @@ async def test_a_salt_is_not_adopted_once_the_stack_holds_a_key_of_its_own(fresh
         with pytest.raises(SaltMismatch):
             await system_backup.restore_archive(archive, dry_run=False)
     adopted.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_key_file_leaves_no_managed_key_rehashable(fresh, monkeypatch, tmp_path):
+    """A managed key counts as re-hashable only from a pass that imported the
+    file. A refused pass leaves the plaintexts of the previous import recorded
+    while nothing is re-hashed, so every live managed key counts against
+    adopting, and the refusal names the missing import instead of a key the
+    file would have given by hash."""
+    name = _p("salt-refused")
+    entry = _app_entry(name, f"pt-{name}", ["wip"], None)
+    try:
+        _key_file(monkeypatch, tmp_path, entry)
+        await key_import.run_pass()
+        assert key_import.key_file_state() == "imported"
+        assert name in key_import.file_prehashes()
+        assert name not in await system_backup._managed_keys_kept_hashed(frozenset())
+
+        _key_file(monkeypatch, tmp_path, entry, entry)  # names a key twice
+        await key_import.run_pass()
+        assert key_import.key_file_state() == "refused"
+        assert name in key_import.file_prehashes(), "the previous import's record stands"
+        assert name in await system_backup._managed_keys_kept_hashed(frozenset())
+
+        archive = SystemArchive.model_validate({
+            "created_at": "2026-11-01T00:00:00Z",
+            "source": {
+                "salt": "other-stack-salt",
+                "salt_fingerprint": system_backup.salt_fingerprint("other-stack-salt"),
+            },
+        })
+        with pytest.raises(SaltMismatch, match="no key file imported here") as raised:
+            await system_backup._salt_to_adopt(archive, None, [], frozenset())
+        assert "by hash rather than plaintext" not in str(raised.value)
+    finally:
+        key_import.reset_for_tests()
+        await StoredAPIKey.find(StoredAPIKey.name == name).delete()
 
 
 @pytest.mark.asyncio
