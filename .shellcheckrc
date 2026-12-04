@@ -1,8 +1,8 @@
 # shellcheck configuration
 # No severity= line: shellcheck reads only directives from an rc file, so a
-# severity set there is ignored. The gate is every finding at any severity —
-# one that is deliberate is exempted in place with "# shellcheck disable=<id>",
-# with the reason next to it.
+# severity set there is ignored. The gate is every finding at any severity
+# except SC2086, disabled repo-wide below; one that is deliberate is exempted
+# in place with "# shellcheck disable=<id>", with the reason next to it.
 # SC2086: Double quote to prevent globbing and word splitting
 # Extremely noisy in existing scripts — will address incrementally
 disable=SC2086
