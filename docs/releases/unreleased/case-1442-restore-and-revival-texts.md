@@ -28,9 +28,11 @@ decisions changed.
   `unverified`.
 - **A failed revival's Registry outcome was unconditional.** It has two
   conditions: the retire-again is best effort, so one the Registry does not take
-  is logged and left for
-  `POST /api/document-store/maintenance/reconcile-synonym-lifecycle` to settle,
-  and where the repair gives back a concurrent writer's active head the document
-  ends up active and its entry stays revived, which is what the Registry should
-  say. `_undo_revival`'s docstring also named the wrong cause for that case: it
-  described a write that had landed, when that write's own insert failed.
+  is logged and left for an applied
+  `POST /api/document-store/maintenance/reconcile-synonym-lifecycle` —
+  `{"namespace": "<ns>", "dry_run": false}`, since that request dry-runs by
+  default — to settle, and where the repair gives back a concurrent writer's
+  active head the document ends up active and its entry stays revived, which is
+  what the Registry should say. `_undo_revival`'s docstring also named the wrong
+  cause for that case: it described a write that had landed, when that write's
+  own insert failed.

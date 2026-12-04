@@ -2013,9 +2013,10 @@ def _parity_rows(parity: dict[str, Any]) -> int:
 
 def _parity_expected(parity: dict[str, Any]) -> int:
     """The document rows reporting expects for the namespace. The term tables
-    are not in it: their counts are in terms and closure rows, not documents,
-    and an all_versions template contributes nothing (both of its counts are
-    null)."""
+    are not in it: their counts are not in documents — rows for terminologies,
+    terms, relations and the reflexive closure, terms that have name rows for
+    ``term_names`` — and an all_versions template contributes nothing (both of
+    its counts are null)."""
     return sum(
         int(t.get("expected_documents") or 0) for t in parity.get("templates") or []
     )
@@ -2449,6 +2450,39 @@ def _refuse_left_out_references(namespace: str, left_out: list[str]) -> NoReturn
         "without the documents that reference them.",
         details={"result_kind": "unplaceable_referenced", "documents": left_out[:50]},
     )
+
+
+def _refuse_unresolved_references(
+    namespace: str, total: int, problems: list[str], *, dropped_edges: bool
+) -> NoReturn:
+    """Refuse a merge over the references neither side holds.
+
+    ``dropped_edges`` adds the one kind of missing entity the merge itself can
+    be answerable for: an edge document ``drop_unresolved_edges`` left out
+    because its endpoint is not on this install. Such an edge is a document, so
+    this rides a refusal only when a document is missing. It sends the operator
+    to the job's warnings, which say how many edges were left out that way: this
+    refusal carries no structured account, so that count is all the record holds
+    of them.
+    """
+    more = f" and {total - 5} more" if total > 5 else ""
+    message = (
+        f"Merge into '{namespace}' refused — incoming documents "
+        f"reference {total} entit(ies) that neither the target "
+        f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
+        "Merging them would import references that resolve to nothing. "
+        "Include the missing entities in the archive, or merge the "
+        "namespace that holds them first."
+    )
+    if dropped_edges:
+        message += (
+            " One of them may be an edge document that drop_unresolved_edges "
+            "left out because its endpoint is not on this install, though it is "
+            "in the archive (the job's warnings say how many edges it left out "
+            "for that reason): merge without the documents that reference it, "
+            "or bring its endpoint onto this install first."
+        )
+    raise RestoreEngineError(message)
 
 
 def _archive_entry_ids(reader: ArchiveReader, targets: list[tuple[str, str]]) -> Iterator[str]:
@@ -3055,8 +3089,9 @@ class DirectRestoreEngine:
         await self._release_retired_synonyms(tgt)
 
         # Reporting is verified after the data is in, and never halts it: the
-        # verdict reporting-sync gives is recorded on the job with a warning
-        # naming the re-sync to run (operator ruling: a restore protects the
+        # verdict reporting-sync answers with is recorded on the job with a
+        # warning naming the re-sync to run, while a verdict recorded without
+        # asking carries no warning (operator ruling: a restore protects the
         # documents; the tables are derived from them).
         await self._reporting_phase_verify(tgt, skip_documents=skip_documents)
         await self._write_restore_provenance(
@@ -6930,6 +6965,7 @@ class DirectRestoreEngine:
         the archive, and including it again would not help."""
         problems: list[str] = []
         total = 0
+        missing_documents = False
         for entity_type, ids in wanted.items():
             unresolved = ids - arriving.get(entity_type, set())
             if not unresolved:
@@ -6937,24 +6973,15 @@ class DirectRestoreEngine:
             unresolved -= await self._resolvable_ids(entity_type, unresolved)
             if entity_type == "documents" and left_out and unresolved & left_out:
                 _refuse_left_out_references(namespace, sorted(unresolved & left_out))
+            if entity_type == "documents" and unresolved:
+                missing_documents = True
             total += len(unresolved)
             for missing in sorted(unresolved)[:5]:
                 problems.append(f"{_MERGE_REFERENCE_NOUN[entity_type]} '{missing}'")
 
         if problems:
-            more = f" and {total - 5} more" if total > 5 else ""
-            raise RestoreEngineError(
-                f"Merge into '{namespace}' refused — incoming documents "
-                f"reference {total} entit(ies) that neither the target "
-                f"holds nor this merge supplies: {', '.join(problems[:5])}{more}. "
-                "Merging them would import references that resolve to nothing. "
-                "Include the missing entities in the archive, or merge the "
-                "namespace that holds them first. One of them may be an edge "
-                "document that drop_unresolved_edges left out because its "
-                "endpoint is not on this install, though it is in the archive "
-                "(the run warns about each edge it leaves out for that "
-                "reason): merge without the documents that reference it, or "
-                "bring its endpoint onto this install first."
+            _refuse_unresolved_references(
+                namespace, total, problems, dropped_edges=missing_documents
             )
 
     def _enforce_merge_gates(
@@ -8371,10 +8398,13 @@ class DirectRestoreEngine:
         Nothing here halts the restore: the documents are what a restore
         protects, and the tables are derived from them, so a namespace whose
         reporting tables were missing for the whole restore ends up complete
-        once the batch sync lands. A ``failed`` or ``unverified`` verdict is
-        therefore a warning naming the re-sync to run, never a halt that leaves
-        the namespace half-written. The gate that can refuse a job is the
-        precondition before any write, not this phase.
+        once the batch sync lands. A ``failed`` or ``unverified`` verdict
+        reporting-sync answers with is therefore a warning naming the re-sync
+        to run, never a halt that leaves the namespace half-written — and so is
+        an outage, which warns once for the run. The verdicts this phase
+        records without an answer to record stay silent: documents skipped, no
+        reporting-sync to ask, an answer carrying no verdict. The gate that can
+        refuse a job is the precondition before any write, not this phase.
 
         The wait is for the sync to settle, not for a green answer: it lasts
         while reporting-sync says the namespace is still syncing, which it stops
@@ -8433,7 +8463,8 @@ class DirectRestoreEngine:
                     "phase_reporting_parity",
                     f"[{namespace}] reporting catching up: {doc_rows} of "
                     f"{_parity_expected(parity)} document rows, "
-                    f"{term_rows} term-table rows",
+                    f"{term_rows} on the term tables (rows, plus terms with "
+                    "name rows)",
                 )
             if now - last_change >= self._REPORTING_SYNC_STALL_S:
                 return _waited_out(

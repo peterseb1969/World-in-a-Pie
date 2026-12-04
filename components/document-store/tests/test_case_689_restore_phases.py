@@ -241,7 +241,8 @@ class TestVerifyPhase:
         assert not any(ev.phase == "warning" for ev in events)
         messages = [ev.message for ev in events if ev.phase == "phase_reporting_parity"]
         assert any(
-            "reporting catching up: 10 of 1000 document rows, 0 term-table rows" in m
+            "reporting catching up: 10 of 1000 document rows, 0 on the term "
+            "tables (rows, plus terms with name rows)" in m
             for m in messages
         )
         assert "reporting verified" in messages[-1]
@@ -270,12 +271,13 @@ class TestVerifyPhase:
         await eng._reporting_phase_verify("ns1", skip_documents=False)
         assert not any(ev.phase == "warning" for ev in events)
         assert eng._reporting_verdicts["ns1"]["status"] == "verified"
-        # Term rows are terms, not documents: the progress line keeps them
-        # beside the document count instead of adding them into a sum that is
+        # The term-table figure is not in documents: the progress line keeps it
+        # beside the document count instead of adding it into a sum that is
         # then compared against an expectation in documents, which the total
         # could exceed.
         assert any(
-            "reporting catching up: 100 of 100 document rows, 5 term-table rows" in m
+            "reporting catching up: 100 of 100 document rows, 5 on the term "
+            "tables (rows, plus terms with name rows)" in m
             for m in (ev.message for ev in events if ev.phase == "phase_reporting_parity")
         )
 

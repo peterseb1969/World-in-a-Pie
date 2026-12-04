@@ -3,7 +3,7 @@ section: fixes
 cases: [1140, 1423]
 ---
 
-### A revival whose write fails leaves the document deleted
+### A failed revival gives back only what its own write took
 
 When a new version's insert fails, document-store gives the document its
 active version back. A write to a deleted document's identity (a revival)
@@ -17,10 +17,12 @@ Registry entry retired, on the single-document and bulk paths alike, with two
 conditions on that outcome:
 
 - The retire-again is **best effort**. A reverse the Registry does not take is
-  logged and left — the write is refused either way — and the next
-  `POST /api/document-store/maintenance/reconcile-synonym-lifecycle` retires
-  the entry, which that pass does for every entry whose document is deleted in
-  the store.
+  logged and left — the write is refused either way — and the next applied
+  reconcile pass retires the entry, which that pass does for every entry whose
+  document is deleted in the store:
+  `POST /api/document-store/maintenance/reconcile-synonym-lifecycle` with
+  `{"namespace": "<ns>", "dry_run": false}` — the endpoint dry-runs unless the
+  body says otherwise, and needs admin on the namespace.
 - Where the active version the repair gives back belongs to a **concurrent
   writer** — it held the slot, this write's duplicate-key retry retired it, and
   the retried insert then failed — the document ends up active and its entry
