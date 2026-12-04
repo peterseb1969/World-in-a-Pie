@@ -17,4 +17,4 @@ These four services, and reporting-sync, ingest-gateway and auth-gateway, now co
 
 httpx and httpcore are held at WARNING or above in every service. Their line per HTTP request made up 95 % of reporting-sync's INFO output, and it is gone from that log too. document-store's "storage-key repair skipped" startup line is now an INFO log record instead of a print.
 
-**Action:** none. The four services' logs grow by their INFO lines. To set a level, pass `--log-level` to `wip-deploy install`; it renders `WIP_LOG_LEVEL` for the seven services (CASE-1500).
+**Action:** none. The four services' logs grow by their INFO lines. To set a level, pass `--log-level` to `wip-deploy install`; it renders `WIP_LOG_LEVEL` for the seven services (CASE-1500). Over an existing install, `install` refuses a changed level as a drifted spec field unless `--reconcile` is given.
