@@ -6,7 +6,7 @@ docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:a2fb9262
 libs/wip-client/README.md sha256:63af232d2abe3e16 reviewed:342ab3b2
 libs/wip-react/README.md sha256:06afc78d43905b4b reviewed:b0b81044
 libs/wip-proxy/README.md sha256:e63cb4241bccc1e7 reviewed:4bb50871
-docs/wip-deployable-app-contract.md sha256:f7356a3989065316 reviewed:72f84c5a
+docs/wip-deployable-app-contract.md sha256:8bbde5a63a111629 reviewed:19b953e4
 docs/playbooks/app-builder/build-app.md sha256:4d59d990ca82e372 reviewed:43aca6a0
 docs/playbooks/app-builder/bootstrap.md sha256:6b9cda0da7c6c00d reviewed:06668a40
 scaffold/templates/claude-md/app.md sha256:1d05b2105b6465a5 reviewed:ba3dbb74

@@ -2,10 +2,12 @@
 
 - An ack that fails after the outcome was stored leaves the message to the
   server's redelivery, which publishes the kept outcome again: the item is
-  not forwarded twice, the message is counted once, and the last delivery
-  does not publish a FAILED outcome over the stored one.
+  not forwarded twice, the message is counted once, and the redelivery
+  does not publish a FAILED outcome over the stored one. On the last allowed
+  delivery there is no redelivery (max_deliver): the message is counted
+  there, under its stored outcome, and the kept outcome is dropped.
 - A given-up message is counted as given up whether or not its outcome could
-  be stored, and a kept given-up outcome is still termed on its redelivery.
+  be stored, or its term could be made.
 - A target's error answer is kept in the outcome only up to a bound, so an
   outcome is never too large to publish.
 - A keep-alive that fails is logged, not swallowed.
@@ -41,7 +43,7 @@ def _gave_up() -> IngestResult:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("delivery", [1, settings.retry_attempts])
+@pytest.mark.parametrize("delivery", [1, settings.retry_attempts - 1])
 async def test_a_failed_ack_is_redelivered_with_the_stored_outcome(
     mock_http_client, mock_result_publisher, delivery,
 ):
@@ -86,24 +88,40 @@ async def test_a_given_up_message_whose_outcome_is_unstorable_is_counted_as_give
 
 
 @pytest.mark.asyncio
-async def test_a_kept_given_up_outcome_is_termed_on_its_redelivery(mock_http_client):
+async def test_a_failed_ack_on_the_last_delivery_is_counted_under_its_outcome(
+    mock_http_client, mock_result_publisher,
+):
+    mock_http_client.forward_request = AsyncMock(return_value=_success())
+    w = _worker(mock_http_client, mock_result_publisher, lambda _k: "apikey:p")
+
+    last = _msg(delivery=settings.retry_attempts)
+    last.ack = AsyncMock(side_effect=RuntimeError("connection closed"))
+    await w._process_message(last)
+
+    last.nak.assert_not_awaited()
+    last.term.assert_not_awaited()
+    published = [c.args[0].status for c in mock_result_publisher.publish.await_args_list]
+    assert published == [IngestResultStatus.SUCCESS]
+    assert (w.messages_processed, w.messages_failed, w.messages_without_outcome) == (1, 0, 0)
+    assert w.by_action == {"documents.create": {"success": 1}}
+    assert not w._unpublished
+
+
+@pytest.mark.asyncio
+async def test_a_failed_term_on_giving_up_is_counted_as_given_up(mock_http_client):
     mock_http_client.forward_request = AsyncMock(return_value=_gave_up())
     publisher = MagicMock(spec=["publish"])
     publisher.publish = AsyncMock(return_value=True)
     w = _worker(mock_http_client, publisher, lambda _k: "apikey:p")
 
-    first = _msg(delivery=settings.retry_attempts)
-    first.term = AsyncMock(side_effect=RuntimeError("connection closed"))
-    await w._process_message(first)
-    assert w.messages_gave_up == 0
+    last = _msg(delivery=settings.retry_attempts)
+    last.term = AsyncMock(side_effect=RuntimeError("connection closed"))
+    await w._process_message(last)
 
-    second = _msg(delivery=settings.retry_attempts + 1)
-    await w._process_message(second)
-
-    second.term.assert_awaited_once()
-    second.ack.assert_not_awaited()
-    assert mock_http_client.forward_request.await_count == 1
-    assert (w.messages_gave_up, w.messages_processed) == (1, 1)
+    last.ack.assert_not_awaited()
+    assert (w.messages_gave_up, w.messages_processed, w.messages_failed) == (1, 1, 1)
+    assert w.messages_without_outcome == 0
+    assert not w._unpublished
 
 
 def test_a_large_error_answer_is_bounded():

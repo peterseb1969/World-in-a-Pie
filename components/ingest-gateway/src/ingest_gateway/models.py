@@ -48,6 +48,11 @@ SUBJECT_TO_ACTION: dict[str, IngestAction] = {
 }
 
 
+# The longest correlation_id a message may carry. It is filed verbatim in the
+# outcome, which must fit one NATS message, so it is bounded.
+CORRELATION_ID_MAX = 256
+
+
 class IngestMessage(StrictModel):
     """Incoming ingest message structure. The worker validates every message
     against it: a message that does not fit is refused, never forwarded."""
@@ -55,7 +60,11 @@ class IngestMessage(StrictModel):
     correlation_id: str = Field(
         ...,
         min_length=1,
-        description="Unique ID for tracking request/response"
+        max_length=CORRELATION_ID_MAX,
+        description=(
+            "Unique ID for tracking request/response, 1 to "
+            f"{CORRELATION_ID_MAX} characters"
+        ),
     )
     payload: dict[str, Any] = Field(
         ...,

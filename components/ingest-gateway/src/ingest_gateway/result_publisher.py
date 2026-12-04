@@ -7,6 +7,7 @@ from typing import Any
 
 from nats.js import JetStreamContext
 
+from .http_client import ERROR_DETAIL_MAX
 from .models import IngestResult
 
 logger = logging.getLogger(__name__)
@@ -69,17 +70,29 @@ def _counts_only(response: dict[str, Any] | None) -> dict[str, Any]:
 def _fitted_payload(result: IngestResult, limit: int) -> bytes:
     """The outcome as published. One over the connection's limit can never be
     published, and retrying it would only fail again while its producer never
-    learns the item's fate, so it goes out with its answer cut to counts."""
+    learns the item's fate, so it goes out with its answer cut to counts, and,
+    if it is still over, its error cut to ERROR_DETAIL_MAX characters. That is
+    the last cut: with the correlation_id bounded (CORRELATION_ID_MAX) the
+    rest is small, and an outcome still over a limit that small fails to
+    publish like any other."""
     published = result.model_dump_json_safe()
     payload = json.dumps(published).encode()
     if len(payload) <= limit:
         return payload
-    logger.warning(
-        f"Outcome of correlation_id={result.correlation_id} is {len(payload)} bytes, "
-        f"over the bus's limit of {limit}; published with its answer's counts only"
-    )
+    size = len(payload)
     published["response"] = _counts_only(result.response)
-    return json.dumps(published).encode()
+    payload = json.dumps(published).encode()
+    cut = "its answer's counts only"
+    error = published.get("error")
+    if len(payload) > limit and isinstance(error, str) and len(error) > ERROR_DETAIL_MAX:
+        published["error"] = error[:ERROR_DETAIL_MAX]
+        payload = json.dumps(published).encode()
+        cut += f" and the first {ERROR_DETAIL_MAX} characters of its error"
+    logger.warning(
+        f"Outcome of correlation_id={result.correlation_id} is {size} bytes, "
+        f"over the bus's limit of {limit}; published with {cut} ({len(payload)} bytes)"
+    )
+    return payload
 
 
 class ResultPublisher:

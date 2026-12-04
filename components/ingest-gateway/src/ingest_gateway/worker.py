@@ -11,7 +11,9 @@ The producer's only feedback is the outcome it reads back by correlation_id,
 so the worker holds to one rule: a message is acknowledged only once its
 outcome is stored where its producer can read it. Every terminal path
 publishes one; the only messages consumed without one are those that carry
-no correlation_id to file an outcome under (they are counted).
+no usable correlation_id to file an outcome under (none, or one longer than
+CORRELATION_ID_MAX), and those whose outcome the results stream refused
+through the last allowed delivery (both are counted).
 """
 
 import asyncio
@@ -36,6 +38,7 @@ from wip_auth.providers.api_key import KeysUnverifiable
 from .config import settings
 from .http_client import IngestHTTPClient
 from .models import (
+    CORRELATION_ID_MAX,
     INGEST_API_KEY_HEADER,
     SUBJECT_TO_ACTION,
     IngestAction,
@@ -89,9 +92,12 @@ def _decode(raw: bytes, action: IngestAction | None) -> Any:
 
 
 def _correlation_id(data: Any) -> str | None:
-    """A body's correlation_id, when it has a usable one."""
+    """A body's correlation_id, when it has a usable one: a string of 1 to
+    CORRELATION_ID_MAX characters, the bound IngestMessage applies. A longer
+    one gets no outcome: filed under it, the outcome could outgrow a message."""
     candidate = data.get("correlation_id") if isinstance(data, dict) else None
-    return candidate if isinstance(candidate, str) and candidate else None
+    usable = isinstance(candidate, str) and 0 < len(candidate) <= CORRELATION_ID_MAX
+    return candidate if usable else None
 
 
 def _validated(data: Any, action: IngestAction) -> IngestMessage:
@@ -195,8 +201,9 @@ class IngestWorker:
     @property
     def messages_without_outcome(self) -> int:
         """Messages consumed with no outcome their producer can read: no
-        correlation_id to file one under, or the results stream refused it
-        through the last allowed delivery."""
+        usable correlation_id to file one under (none, or one longer than
+        CORRELATION_ID_MAX), or the results stream refused it through the
+        last allowed delivery."""
         return self._messages_without_outcome
 
     @property
@@ -268,6 +275,27 @@ class IngestWorker:
         counts[result.status.value] = counts.get(result.status.value, 0) + 1
         self._duration_ms_total += result.duration_ms
 
+    @staticmethod
+    def _failed_ack_is_final(result: IngestResult, error: Exception, delivery: int) -> bool:
+        """Whether a message whose ack (or term) failed after its outcome was
+        stored is finished now: on its last allowed delivery the server
+        delivers it no more (max_deliver), so it is finished here, under the
+        outcome its producer can read; before that its redelivery publishes
+        the stored outcome again."""
+        if delivery < settings.retry_attempts:
+            logger.warning(
+                f"Outcome of correlation_id={result.correlation_id} stored, but "
+                f"the message could not be acked ({error}); its redelivery publishes "
+                f"the stored outcome again"
+            )
+            return False
+        logger.warning(
+            f"Outcome of correlation_id={result.correlation_id} stored, but "
+            f"the message could not be acked ({error}) on its last allowed "
+            f"delivery; it is not delivered again"
+        )
+        return True
+
     async def _settle(
         self, msg: Any, result: IngestResult, *, delivery: int, give_up: bool = False
     ) -> None:
@@ -276,7 +304,8 @@ class IngestWorker:
         message, so a redelivery — after an outcome that could not be stored,
         or an ack that failed — publishes it again without forwarding the
         item again. A failed ack leaves the message to the server's
-        redelivery; it is counted once, when an ack succeeds."""
+        redelivery; it is counted once, when an ack succeeds, or, on the last
+        allowed delivery, which the server does not repeat, when the ack fails."""
         seq = self._stream_sequence(msg)
         if await self._publish(result):
             self._keep(seq, result)
@@ -286,14 +315,9 @@ class IngestWorker:
                 else:
                     await msg.ack()
             except Exception as e:
-                logger.warning(
-                    f"Outcome of correlation_id={result.correlation_id} stored, but "
-                    f"the message could not be acked ({e}); its redelivery publishes "
-                    f"the stored outcome again"
-                )
-                return
-            if seq is not None:
-                self._unpublished.pop(seq, None)
+                if not self._failed_ack_is_final(result, e, delivery):
+                    return
+            self._forget(seq)
             self._count(result)
             if give_up:
                 self._messages_gave_up += 1
@@ -305,8 +329,7 @@ class IngestWorker:
             return
 
         if delivery >= settings.retry_attempts:
-            if seq is not None:
-                self._unpublished.pop(seq, None)
+            self._forget(seq)
             self._count(None)
             if give_up:
                 self._messages_gave_up += 1
@@ -322,6 +345,11 @@ class IngestWorker:
             msg, delivery,
             f"Outcome of correlation_id={result.correlation_id} not stored",
         )
+
+    def _forget(self, seq: int | None) -> None:
+        """Drop a settled message's kept outcome."""
+        if seq is not None:
+            self._unpublished.pop(seq, None)
 
     def _keep(self, seq: int | None, result: IngestResult) -> None:
         """Keep a message's outcome until the message is settled."""
