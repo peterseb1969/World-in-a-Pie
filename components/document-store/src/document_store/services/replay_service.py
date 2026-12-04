@@ -38,15 +38,15 @@ REPLAY_STREAM_PREFIX = "WIP_REPLAY_"
 # Finished sessions kept readable (status, error) before the oldest are forgotten.
 KEEP_FINISHED_SESSIONS = 50
 # How long the startup sweep waits for NATS before it logs that it is still
-# waiting. The wait runs in chunks of this long, so the notice follows the
-# clock rather than the answer of a single wait (which a disconnect can cut
-# short before the window has passed).
+# waiting. Each wait asks for this long, so the notice follows the clock rather
+# than the answer of a single wait (which a disconnect can cut short before the
+# window has passed).
 SWEEP_WAIT_NOTICE_SECONDS = 60.0
 # How often the startup sweep starts over when NATS went away during a pass.
 # A pass that ends because NATS would not answer could otherwise be started
 # again the moment the connection check passes, without waiting for anything.
 SWEEP_RECONNECT_RETRIES = 3
-# How long the connection wait rests after each false answer, so that a pass
+# How long the connection wait rests before checking again, so that a pass
 # which did not suspend (see _await_connection) still yields the event loop.
 SWEEP_WAIT_RETRY_SECONDS = 0.5
 
