@@ -5106,7 +5106,8 @@ page each examined all 43,856. A 115k-document template took about four minutes.
   instead of a fixed 90 seconds: it gives up after 60 seconds without
   progress (or 30 minutes overall), and its warning names the batch-jobs and
   parity endpoints to watch. Meanwhile the job's progress message shows
-  "reporting catching up: X of Y document rows, Z term-table rows".
+  "reporting catching up: X of Y document rows, Z on the term tables (rows,
+  plus terms with name rows)".
 
 **Note:** document-store builds the new index at its first start after the
 upgrade; on a large collection that start takes correspondingly longer.
