@@ -84,10 +84,11 @@ class BackupJob(BeanieDocument):
         ...,
         description="Primary namespace (the URL anchor). It need not be the "
                     "first of `namespaces`, nor one of them; for a "
-                    "single-namespace restore it is the target, but for a "
-                    "multi-namespace restore it is the URL anchor only (each "
-                    "namespace restores into itself) — use `namespaces` for the "
-                    "actual restored set."
+                    "single-namespace restore it is the target, but a "
+                    "multi-namespace restore writes several — each archived "
+                    "namespace into itself on a plain restore, or its "
+                    "`namespace_map` target on a merge or fresh restore — so "
+                    "use `namespaces` for the actual restored set."
     )
     namespaces: list[str] = Field(
         default_factory=list,
