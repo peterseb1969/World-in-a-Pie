@@ -48,8 +48,10 @@ from radon.complexity import cc_rank, cc_visit
 from radon.visitors import Class
 
 # How much one measured change may raise the excess of the files it touches:
-# one commit for the hook, the whole push in CI. Each spends the slack once, so
-# several commits can pass the hook and together exceed it in CI.
+# one commit for the hook; in CI, a push from the commit the branch was at
+# before it (the tip's parent when there is no usable before commit, such as
+# for a new branch or a pull request). Each spends the slack once, so several
+# commits can pass the hook and together exceed it in CI.
 EXCESS_SLACK = 3
 
 # The paths the quality audit's radon step scans (scripts/quality-audit.sh,
