@@ -216,12 +216,13 @@ def test_with_every_secret_file_gone_the_reader_refuses_and_does_not_read_stdin(
 # Before this, a path the listing could not read fell off the list in silence
 # and nothing was checked against its value. Four shapes reach it: a secret
 # file the committing user cannot read; a secrets folder they cannot open
-# (wip-deploy creates every one 0700, so a folder left by a deploy run under
-# another uid gives the glob no file); ~/.wip-deploy itself closed, which hides
-# every install at once; and a key file that .env or .claude/kb.json names but
-# that cannot be read. Each is counted now: the gate refuses when this host has
-# such paths and none of them could be read, and names the count in a note when
-# some could. A host with nothing to read passes, as before.
+# (wip-deploy chmods a secrets folder 0700 when it writes one, so a folder left
+# by a deploy run under another uid gives the glob no file); ~/.wip-deploy
+# itself closed, which hides every install at once; and a key file that .env or
+# .claude/kb.json names but that cannot be read. Each is counted now: the gate
+# refuses when this host has such paths and none of them could be read, and
+# names the count in a note when some could. A host with nothing to read passes,
+# as before.
 #
 # Root ignores the permission bits, so `-r` holds for every file and none of
 # these shapes can be made: skipped there instead of passing vacuously.
