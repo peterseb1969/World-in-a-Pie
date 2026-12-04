@@ -258,6 +258,22 @@ async def _fetch_namespace_templates(namespace: str) -> list[dict[str, Any]]:
             page += 1
 
 
+def _store_failure(store: str, e: httpx.HTTPError) -> str:
+    """Why a store read failed: a 4xx is the store refusing the read, which a
+    retry will not change; anything else is the store not answering."""
+    if isinstance(e, httpx.HTTPStatusError) and 400 <= e.response.status_code < 500:
+        return f"{store} refused the read (HTTP {e.response.status_code})"
+    return f"{store} unavailable: {e}"
+
+
+def _base_table(template: dict[str, Any]) -> str:
+    """The base relation a template's documents land in, by
+    SchemaManager.get_table_name's rule: its reporting.table_name when set,
+    otherwise doc_<value> lowered."""
+    override = (template.get("reporting") or {}).get("table_name")
+    return str(override) if override else f"doc_{str(template.get('value', '')).lower()}"
+
+
 async def _fetch_foreign_templates(
     namespace: str, owned: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[TemplateParity]]:
@@ -267,15 +283,15 @@ async def _fetch_foreign_templates(
     Reporting tables live in the document's namespace schema, so a shared
     template materialises tables here too; the owned listing cannot see it.
     Document Store's template facets name them (live documents, each
-    template's own namespace). A foreign template sharing an owned one's
-    value is left out: they name the same tables, and the owned template
-    defines them. Foreign templates sharing a value with each other (two
-    namespaces' ORDER) share their tables too: one is checked, and its count
-    covers the documents of all of them (``_count_template_ids``). Each is
-    read at its latest version, resolved. A facet listing that fails raises
-    (the caller reports the sweep as not done); a template that cannot be
-    read is a row with the reason, so one bad facet hides nothing else."""
-    owned_values = {str(t.get("value", "")).lower() for t in owned}
+    template's own namespace). Each is read at its latest version, resolved,
+    and grouped by the table it writes to (_base_table). One writing to an
+    owned template's table is left out: the owned template defines it.
+    Foreign templates writing to the same table (two namespaces' ORDER) are
+    checked once, and the count covers the documents of all of them
+    (``_count_template_ids``). A template that cannot be read is a row with
+    the reason; its documents are counted under doc_<its value>, the table
+    it writes to unless it names another. A facet listing that fails raises
+    (the caller reports the sweep as not done)."""
     owned_ids = {t.get("template_id") for t in owned}
     async with httpx.AsyncClient() as client:
         response = await client.get(
@@ -285,19 +301,45 @@ async def _fetch_foreign_templates(
             timeout=30.0,
         )
         response.raise_for_status()
-        by_value: dict[str, dict[str, Any]] = {}
+        facets = [
+            f for f in response.json().get("facets", [])
+            if f.get("template_id") not in owned_ids and f.get("document_count")
+        ]
         failed: list[TemplateParity] = []
-        for facet in response.json().get("facets", []):
+        by_table = await _group_by_table(
+            client, facets, {_base_table(t) for t in owned}, failed,
+        )
+    return list(by_table.values()), failed
+
+
+async def _group_by_table(
+    client: httpx.AsyncClient, facets: list[dict[str, Any]], owned_tables: set[str],
+    failed: list[TemplateParity],
+) -> dict[str, dict[str, Any]]:
+    """Each facet's template, read, one per table it writes to; the first
+    read carries ``_count_template_ids`` for every template sharing that
+    table, the unreadable ones counted under doc_<their value>. A template
+    writing to an owned table is left out."""
+    by_table: dict[str, dict[str, Any]] = {}
+    unread: list[tuple[str, str]] = []
+    for facet in facets:
+        item = await _read_foreign_template(client, facet, failed)
+        if item is None:
             value = str(facet.get("template_value") or "").lower()
-            if facet.get("template_id") in owned_ids or not facet.get("document_count") or value in owned_values:
-                continue
-            if value in by_value:
-                by_value[value]["_count_template_ids"].append(facet["template_id"])
-                continue
-            item = await _read_foreign_template(client, facet, failed)
-            if item is not None:
-                by_value[value] = item
-    return list(by_value.values()), failed
+            if value:
+                unread.append((f"doc_{value}", facet["template_id"]))
+            continue
+        table = _base_table(item)
+        if table in owned_tables:
+            continue
+        if table in by_table:
+            by_table[table]["_count_template_ids"].append(facet["template_id"])
+        else:
+            by_table[table] = item
+    for table, template_id in unread:
+        if table in by_table:
+            by_table[table]["_count_template_ids"].append(template_id)
+    return by_table
 
 
 async def _read_foreign_template(
@@ -320,7 +362,7 @@ async def _read_foreign_template(
             template_namespace=facet.get("template_namespace"),
             error=(
                 f"template {facet['template_id']} not found, though live documents use it"
-                if gone else f"template-store unavailable: {e}"
+                if gone else _store_failure("template-store", e)
             ),
         ))
         return None
@@ -593,16 +635,17 @@ async def _templates_to_check(
         templates = await _fetch_namespace_templates(namespace)
     except httpx.HTTPError as e:
         result.bookkeeping_error = (result.bookkeeping_error or "") + (
-            f" template-store unavailable: {e}"
+            f" {_store_failure('template-store', e)}"
         )
         return _Sweep(None)
     try:
         foreign, unreadable = await _fetch_foreign_templates(namespace, templates)
     except httpx.HTTPError as e:
+        why = _store_failure("document-store", e)
         result.bookkeeping_error = (result.bookkeeping_error or "") + (
-            f" shared templates not checked (document-store unavailable: {e})"
+            f" shared templates not checked ({why})"
         )
-        return _Sweep(templates, shared_sweep_error=str(e))
+        return _Sweep(templates, shared_sweep_error=why)
     result.templates.extend(unreadable)
     result.structural_issues += len(unreadable)
     return _Sweep(templates + foreign)
@@ -771,7 +814,7 @@ def _blockers(
             kind="namespace", name=result.namespace, issue="shared_templates_unchecked",
             detail=(
                 "the shared templates its documents use could not be listed "
-                f"(document-store unavailable: {shared_sweep_error}), so their tables "
+                f"({shared_sweep_error}), so their tables "
                 "in this namespace were not checked"
             ),
         ))

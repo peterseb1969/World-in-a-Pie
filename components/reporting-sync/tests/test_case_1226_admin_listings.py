@@ -69,7 +69,7 @@ async def test_document_tables_keep_to_the_readable_schemas():
 async def test_term_documents_keep_to_the_readable_schemas(monkeypatch):
     from reporting_sync import search_service
 
-    async def term(client, url):
+    async def term(client, url, **_):
         return {"term_id": "term-1"}
 
     monkeypatch.setattr(search_service, "_fetch_target", term)

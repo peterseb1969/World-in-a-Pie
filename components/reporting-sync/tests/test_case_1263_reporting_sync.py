@@ -32,7 +32,7 @@ from reporting_sync.metrics import MetricsCollector
 from reporting_sync.parity import TemplateParity
 from reporting_sync.parity_monitor import ParityMonitor, _gaps
 from reporting_sync.schema_manager import SchemaManager
-from reporting_sync.search_service import SearchService, UpstreamError
+from reporting_sync.search_service import IdentifierRefused, SearchService, UpstreamError
 
 from .conftest import requires_postgres
 
@@ -81,11 +81,49 @@ async def test_same_valued_shared_templates_are_one_row_counting_all_their_docum
     _with_transport(monkeypatch, _store(
         [{"template_id": "t-wip", "template_value": "ORDER", "template_namespace": "wip", "document_count": 10},
          {"template_id": "t-other", "template_value": "order", "template_namespace": "other", "document_count": 4}],
-        {"t-wip": (200, {"template_id": "t-wip", "namespace": "wip", "value": "ORDER"})},
+        {"t-wip": (200, {"template_id": "t-wip", "namespace": "wip", "value": "ORDER"}),
+         "t-other": (200, {"template_id": "t-other", "namespace": "other", "value": "order"})},
     ))
     foreign, _ = await parity._fetch_foreign_templates(NS, [])
     assert len(foreign) == 1
     assert foreign[0]["_count_template_ids"] == ["t-wip", "t-other"]
+
+
+@pytest.mark.asyncio
+async def test_same_valued_shared_templates_writing_to_different_tables_are_two_rows(monkeypatch):
+    _with_transport(monkeypatch, _store(
+        [{"template_id": "t-a", "template_value": "ORDER", "template_namespace": "a", "document_count": 3},
+         {"template_id": "t-b", "template_value": "ORDER", "template_namespace": "b", "document_count": 2}],
+        {"t-a": (200, {"template_id": "t-a", "namespace": "a", "value": "ORDER"}),
+         "t-b": (200, {"template_id": "t-b", "namespace": "b", "value": "ORDER",
+                       "reporting": {"table_name": "b_orders"}})},
+    ))
+    foreign, _ = await parity._fetch_foreign_templates(NS, [])
+    assert sorted(t["_count_template_ids"] for t in foreign) == [["t-a"], ["t-b"]]
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_same_valued_template_is_still_counted(monkeypatch):
+    _with_transport(monkeypatch, _store(
+        [{"template_id": "t-down", "template_value": "ORDER", "template_namespace": "a", "document_count": 3},
+         {"template_id": "t-ok", "template_value": "ORDER", "template_namespace": "b", "document_count": 2}],
+        {"t-down": (503, {}), "t-ok": (200, {"template_id": "t-ok", "namespace": "b", "value": "ORDER"})},
+    ))
+    foreign, unreadable = await parity._fetch_foreign_templates(NS, [])
+    assert [t["_count_template_ids"] for t in foreign] == [["t-ok", "t-down"]]
+    assert len(unreadable) == 1
+
+
+@pytest.mark.asyncio
+async def test_shared_templates_without_a_facet_value_are_grouped_by_their_own(monkeypatch):
+    _with_transport(monkeypatch, _store(
+        [{"template_id": "t-x", "template_value": None, "template_namespace": "a", "document_count": 1},
+         {"template_id": "t-y", "template_value": None, "template_namespace": "b", "document_count": 1}],
+        {"t-x": (200, {"template_id": "t-x", "namespace": "a", "value": "X"}),
+         "t-y": (200, {"template_id": "t-y", "namespace": "b", "value": "Y"})},
+    ))
+    foreign, _ = await parity._fetch_foreign_templates(NS, [])
+    assert sorted(t["_count_template_ids"] for t in foreign) == [["t-x"], ["t-y"]]
 
 
 @requires_postgres
@@ -180,6 +218,38 @@ async def test_a_reference_the_store_does_not_know_is_broken(monkeypatch):
     result = await SearchService().get_entity_references("document", "d1")
     term = next(r for r in result.entity.references if r.ref_type == "term")
     assert term.status == "broken" and result.entity.broken_refs == 1
+
+
+@pytest.mark.parametrize("statuses,refused", [
+    ({"/documents/d1": 422}, 422),                                            # the caller's id
+    ({"/documents/d1": 409}, None),                                           # ambiguity: not passed on
+    ({"/documents/d1": 200, "/templates/t1": 200, "/terms/term1": 422}, None),  # a stored reference
+])
+@pytest.mark.asyncio
+async def test_only_a_refusal_of_the_callers_own_identifier_is_passed_on(monkeypatch, statuses, refused):
+    import reporting_sync.search_service as ss
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(ss.httpx, "AsyncClient", lambda *a, **k: real(
+        *a, transport=httpx.MockTransport(_answers(statuses)), **k))
+    with pytest.raises(UpstreamError) as raised:
+        await SearchService().get_entity_references("document", "d1")
+    assert getattr(raised.value, "status_code", None) == refused
+
+
+@pytest.mark.parametrize("route,method", [
+    ("/api/reporting-sync/entity/document/d1/references", "get_entity_references"),
+    ("/api/reporting-sync/references/term/x/documents", "get_term_documents"),
+])
+@pytest.mark.asyncio
+async def test_a_refused_identifier_is_answered_with_the_stores_status(monkeypatch, route, method):
+    service = MagicMock()
+    setattr(service, method, AsyncMock(side_effect=IdentifierRefused("refused", 422)))
+    monkeypatch.setattr(state, "search_service", service)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={"X-API-Key": os.environ["WIP_AUTH_LEGACY_API_KEY"]}) as client:
+        resp = await client.get(route)
+    assert resp.status_code == 422
 
 
 @pytest.mark.asyncio

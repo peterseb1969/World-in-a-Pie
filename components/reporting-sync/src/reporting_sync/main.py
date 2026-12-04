@@ -85,6 +85,7 @@ from .scoped_reads import ScopedReads, ScopedReadsUnavailable
 from .search_service import (
     ActivityResponse,
     EntityReferencesResponse,
+    IdentifierRefused,
     ReferencedByResponse,
     SearchRequest,
     SearchResponse,
@@ -1114,8 +1115,8 @@ async def get_sync_status(
     )
     state.sync_status.connected_to_postgres = await _postgres_live_check()
 
-    # Any authenticated caller may poll status (@wip/client's awaitSync does),
-    # but dropped events name a namespace and an entity: show a caller only
+    # Any authenticated caller may poll status, but dropped events name a
+    # namespace and an entity: show a caller only
     # the drops in namespaces it can read. An administrator sees every drop,
     # a namespace being deleted included: they are the sync's own
     # diagnostics, not the namespace's data.
@@ -2336,6 +2337,15 @@ async def get_recent_activity(
     )
 
 
+# The store that holds the entity refused the identifier the caller sent
+# (400/422): the request is wrong, so it is answered with that status. The
+# store's own body is not passed on: it was read with the service key.
+_REFUSED_IDENTIFIER = (
+    "The identifier was refused by the store that holds it; send a canonical id "
+    "or a form that store accepts"
+)
+
+
 # A term value may contain '/', and Starlette routes on the decoded path, so a
 # '/' sent raw or as %2F is a path separator here. The term and entity routes
 # therefore take the rest of the path up to their fixed suffix as the
@@ -2378,6 +2388,8 @@ async def get_term_documents(
         result = await state.search_service.get_term_documents(
             term_id=term_id, limit=limit, namespace=effective, within=within
         )
+    except IdentifierRefused as e:
+        raise HTTPException(status_code=e.status_code, detail=_REFUSED_IDENTIFIER) from e
     except (UpstreamError, httpx.HTTPError, asyncpg.PostgresError, OSError) as e:
         logger.error("Term documents lookup failed for %s: %s", term_id, e)
         raise HTTPException(
@@ -2439,6 +2451,8 @@ async def get_entity_references(
             entity_type=entity_type,
             entity_id=entity_id
         )
+    except IdentifierRefused as e:
+        raise HTTPException(status_code=e.status_code, detail=_REFUSED_IDENTIFIER) from e
     except (UpstreamError, httpx.HTTPError) as e:
         logger.error("Entity references lookup failed for %s %s: %s", entity_type, entity_id, e)
         raise HTTPException(

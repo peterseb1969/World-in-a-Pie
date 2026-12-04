@@ -81,6 +81,10 @@ async def test_foreign_templates_come_from_the_namespaces_documents(monkeypatch)
                 {"template_id": "tpl-same", "template_value": "OWN", "document_count": 1},
                 {"template_id": "tpl-empty", "template_value": "x", "document_count": 0},
             ]})
+        # Every foreign facet is read: whether it shares an owned table
+        # depends on its own reporting.table_name, not on its value.
+        if request.url.path.endswith("/templates/tpl-same"):
+            return httpx.Response(200, json={"template_id": "tpl-same", "namespace": "other", "value": "OWN"})
         assert request.url.path.endswith("/templates/tpl-shared")
         return httpx.Response(200, json={"template_id": "tpl-shared", "namespace": "wip"})
 

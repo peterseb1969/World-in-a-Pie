@@ -105,7 +105,7 @@ async def rows(pg_pool, monkeypatch):
         )
     assert views == 2
 
-    async def fetch_target(client, url):
+    async def fetch_target(client, url, **_):
         if "/terms/" in url:
             return {"term_id": TERM, "value": "routine", "namespace": NS}
         if "/documents/" in url:
@@ -166,7 +166,7 @@ async def test_a_document_is_referenced_by_its_relationships(rows):
 @requires_postgres
 @pytest.mark.asyncio
 async def test_a_missing_term_has_no_documents(rows, monkeypatch):
-    async def missing(client, url):
+    async def missing(client, url, **_):
         return None
 
     monkeypatch.setattr(search_service, "_fetch_target", missing)
@@ -194,7 +194,7 @@ def stores(monkeypatch):
     pages: dict[int, list] = {}
     calls: list = []
 
-    async def fetch_target(client, url):
+    async def fetch_target(client, url, **_):
         if "/terminologies/" in url:
             return {"terminology_id": "trm-1", "value": "KIND", "namespace": "ns-a"}
         return {"template_id": "tpl-target", "value": "TARGET", "namespace": "ns-a"}

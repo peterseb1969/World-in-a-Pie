@@ -1405,7 +1405,8 @@ class SearchService:
             raise UpstreamError("PostgreSQL not connected")
         async with httpx.AsyncClient(timeout=30.0) as client:
             term = await _fetch_target(
-                client, f"{settings.def_store_url}/api/def-store/terms/{_seg(term_id)}"
+                client, f"{settings.def_store_url}/api/def-store/terms/{_seg(term_id)}",
+                caller_identifier=True,
             )
         if term is None:
             return TermDocumentsResponse(term_id=term_id, documents=[], total=0)
@@ -1473,7 +1474,7 @@ class SearchService:
                 f"{settings.document_store_url}/api/document-store/documents/{_seg(document_id)}",
                 headers={"X-API-Key": settings.api_key}
             )
-            _raise_unless_answered(doc_response)
+            _raise_unless_answered(doc_response, caller_identifier=True)
 
             if doc_response.status_code != 200:
                 return EntityReferencesResponse(error=f"Document not found: {document_id}")
@@ -1614,7 +1615,7 @@ class SearchService:
                 f"{settings.template_store_url}/api/template-store/templates/{_seg(template_id)}",
                 headers={"X-API-Key": settings.api_key}
             )
-            _raise_unless_answered(tpl_response)
+            _raise_unless_answered(tpl_response, caller_identifier=True)
 
             if tpl_response.status_code != 200:
                 return EntityReferencesResponse(error=f"Template not found: {template_id}")
@@ -1762,7 +1763,7 @@ class SearchService:
                 f"{settings.def_store_url}/api/def-store/terminologies/{_seg(terminology_id)}",
                 headers={"X-API-Key": settings.api_key}
             )
-            _raise_unless_answered(response)
+            _raise_unless_answered(response, caller_identifier=True)
 
             if response.status_code != 200:
                 return EntityReferencesResponse(error=f"Terminology not found: {terminology_id}")
@@ -1796,7 +1797,7 @@ class SearchService:
                 f"{settings.def_store_url}/api/def-store/terms/{_seg(term_id)}",
                 headers={"X-API-Key": settings.api_key}
             )
-            _raise_unless_answered(response)
+            _raise_unless_answered(response, caller_identifier=True)
 
             if response.status_code != 200:
                 return EntityReferencesResponse(error=f"Term not found: {term_id}")
@@ -2409,28 +2410,51 @@ class UpstreamError(RuntimeError):
     """A store answered something other than the entity or 'not found'."""
 
 
+# A store's answer to the caller's own identifier that says the identifier
+# itself is wrong (malformed, a form the store refuses). A 409 is not one: the
+# store resolved the identifier with the service key, so an ambiguity may be
+# among entities the caller cannot read, and passing it on would confirm them.
+_CALLER_IDENTIFIER_REFUSALS = (400, 422)
+
+
+class IdentifierRefused(UpstreamError):
+    """The store refused the caller's own identifier (400 or 422): the request
+    is wrong, not the store, so it is answered with that status."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def _seg(identifier: str) -> str:
     """An identifier as one URL path segment (url_path.seg)."""
     return seg(identifier)
 
 
-def _raise_unless_answered(response: httpx.Response) -> None:
+def _raise_unless_answered(response: httpx.Response, *, caller_identifier: bool = False) -> None:
     """Raise UpstreamError unless the store answered the read: 200 (found) or
     404 (not found). Anything else is an outage or a refusal, and reading it
-    as "not found" reports a healthy reference as broken."""
-    if response.status_code not in (200, 404):
-        raise UpstreamError(f"{response.url} answered HTTP {response.status_code}")
+    as "not found" reports a healthy reference as broken. With
+    ``caller_identifier`` (the read of the identifier the caller sent), a 400
+    or 422 raises IdentifierRefused instead."""
+    code = response.status_code
+    if code in (200, 404):
+        return
+    if caller_identifier and code in _CALLER_IDENTIFIER_REFUSALS:
+        raise IdentifierRefused(f"{response.url} refused the identifier (HTTP {code})", code)
+    raise UpstreamError(f"{response.url} answered HTTP {code}")
 
 
-async def _fetch_target(client: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
+async def _fetch_target(
+    client: httpx.AsyncClient, url: str, *, caller_identifier: bool = False,
+) -> dict[str, Any] | None:
     """The entity at ``url`` read with the service key; None when the store
     says it does not exist. Any other answer raises: an outage is not a
-    missing entity."""
+    missing entity (see _raise_unless_answered for ``caller_identifier``)."""
     response = await client.get(url, headers={"X-API-Key": settings.api_key})
     if response.status_code == 404:
         return None
-    if response.status_code != 200:
-        raise UpstreamError(f"{url} answered HTTP {response.status_code}")
+    _raise_unless_answered(response, caller_identifier=caller_identifier)
     return cast(dict[str, Any], response.json())
 
 

@@ -13,15 +13,19 @@ packages: [wip-client]
 - **`GET /entity/{type}/{id}/references`** reported every reference as broken
   ("not found") when the store holding the referenced entity answered an
   error or could not be reached. That is now a 503. A reference the store
-  answers 404 for is still broken.
+  answers 404 for is still broken. An identifier the caller sent that its
+  store refuses as malformed (400 or 422, such as a 2-part term id) is
+  answered with that status, here and on `GET /references/term/{id}/documents`.
 - **Parity** (`GET /parity`, the restore's post-document verification, the
   parity monitor): a failure while listing the shared templates a namespace's
   documents use aborted the whole check with no template rows. The
   namespace's own templates are now still checked, and the result says the
   shared ones were not. A shared template that cannot be read is a row with
-  the reason. Two shared templates with the same value (whose documents share
-  one set of tables) are one row, counted against all their documents, where
-  two rows could never match.
+  the reason. Shared templates that write to the same table (the same value,
+  or the same `reporting.table_name`) are one row, counted against all their
+  documents, where two rows could never match. One that cannot be read is
+  counted under `doc_<its value>`, the table it writes to unless it names
+  another.
 - **The parity monitor** repairs a shared template's gap by reading the
   template in its own namespace; it looked it up in the documents' namespace,
   failed, and gave up after its attempts on a gap one batch sync closes.

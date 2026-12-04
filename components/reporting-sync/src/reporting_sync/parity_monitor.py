@@ -62,7 +62,8 @@ class ParityAction(BaseModel):
 class NamespaceParityStatus(BaseModel):
     checked_at: datetime | None = None
     ok: bool | None = None
-    # Gaps seen this pass, by key: template:<value>, terminologies, terms,
+    # Gaps seen this pass, by key: template:<value>,
+    # shared_template:<namespace>:<value>, terminologies, terms,
     # term_relations, term_closure, views, and the operator-only kinds.
     gaps: list[str] = Field(default_factory=list)
     # Repairs made so far per gap still open.

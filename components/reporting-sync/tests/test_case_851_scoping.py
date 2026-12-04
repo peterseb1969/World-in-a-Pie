@@ -116,7 +116,7 @@ def _pool_capturing(calls: list):
 async def test_term_documents_scan_only_the_namespace_schema(namespace, monkeypatch):
     from reporting_sync import search_service
 
-    async def term(client, url):
+    async def term(client, url, **_):
         return {"term_id": "term-1"}
 
     monkeypatch.setattr(search_service, "_fetch_target", term)
