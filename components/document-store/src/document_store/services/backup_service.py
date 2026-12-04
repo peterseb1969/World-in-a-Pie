@@ -148,13 +148,13 @@ async def _persist_event(job_id: str, event: ProgressEvent) -> None:
 
     # Transition from PENDING to RUNNING on the first non-warning event of the
     # run that lands: the 'start' event, or any later one when that write was
-    # lost, so a run that is writing does not read PENDING (the reconciler
-    # owes a restore follow-ups only when it reads RUNNING). A warning is not
-    # such an event: it returned above having only appended to `warnings`, so a
-    # record whose run had emitted nothing but warnings still reads PENDING.
-    # Terminal events set their own status. The read-then-set is safe
-    # single-writer: the per-job queue serializes this pipeline's events
-    # in-process.
+    # lost, so a lost 'start' does not leave the run PENDING once its next
+    # event lands (the reconciler owes a restore follow-ups only when it reads
+    # RUNNING). A warning is handled above this step and returns having only
+    # appended to `warnings`, so a record whose run emitted nothing but
+    # warnings still reads PENDING. Terminal events set their own status. The
+    # read-then-set is safe single-writer: the per-job queue serializes this
+    # pipeline's events in-process.
     if job.status == BackupJobStatus.PENDING and event.phase not in ("complete", "error"):
         fields[BackupJob.status] = BackupJobStatus.RUNNING
         fields[BackupJob.started_at] = datetime.now(UTC)
