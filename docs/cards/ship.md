@@ -1,6 +1,8 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-docs/wip-deployable-app-contract.md sha256:8bbde5a63a111629 reviewed:19b953e4
-deployer/src/wip_deploy/spec/app.py sha256:6b8c037920301bfe reviewed:76b92ede
+docs/wip-deployable-app-contract.md § The contract sha256:52af9ae5b85d90d2 reviewed:ad15744b
+docs/wip-deployable-app-contract.md § What breaks when you skip step N sha256:4aed4ab3d907e771 reviewed:ad15744b
+docs/wip-deployable-app-contract.md § Platform invariants you can rely on sha256:7e1e4f9b08ab74af reviewed:ad15744b
+deployer/src/wip_deploy/spec/app.py sha256:6b8c037920301bfe reviewed:ad15744b
 -->
 # WIP ship card — making the app deployable
 
