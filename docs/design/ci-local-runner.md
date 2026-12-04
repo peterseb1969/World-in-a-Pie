@@ -242,7 +242,12 @@ the services `cmd:` key (Open question 4).
 - **Quality audit** (`quality-audit.yaml`, `v*` tags) runs in a job
   container like the tests and works there. At v2.1.0 (2026-07-27) it failed
   against its baseline: mypy 66 vs 0, radon-cc-c-plus 215 vs 142, vulture
-  2 vs 1. That was drift since the baseline, not the runner move. The radon
+  2 vs 1. Those three figures are that tag run's CI output, which is not
+  committed here. The only audit snapshot committed between the baseline stamp
+  and the tag — `reports/quality-audit/REPORT.md`, generated 2026-07-26 at
+  `be71a103`, the day before the tag commit `70ce552a` — reads mypy 47 and
+  vulture 1, and its summary table carries no radon row. On either reading the
+  gap was drift since the baseline, not the runner move. The radon
   pin was re-measured at 212 on 2026-11-15. The pins in force live in
   `reports/quality-audit/baseline.json`; whether a run passes is what that
   run's `--ci` step reports, not this note.

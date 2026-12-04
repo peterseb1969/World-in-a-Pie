@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail a commit that makes the audited Python more complex.
+"""Fail a change that makes the audited Python more complex.
 
 The quality audit measures cyclomatic complexity (radon) only when a release
 is tagged, so nothing on develop noticed functions growing between releases:
@@ -13,27 +13,27 @@ the opt-in pre-commit hook runs it over each commit:
 - **C+ blocks**: functions, methods and classes radon ranks C or worse
   (CC above 10), counted exactly as the audit counts them;
 - **excess**: the sum of (CC - 10) over the C+ functions and methods, so a
-  commit that splits one very complex function into several moderately
+  change that splits one very complex function into several moderately
   complex ones is credited for the complexity it removed, even when the
   count of C+ blocks rises. Classes are left out: radon rates a class by the
   average of its methods, which the excess already holds.
 
-The commit fails when the count rises without the excess falling (a new
+The change fails when the count rises without the excess falling (a new
 C+ function that splits nothing), or when the excess rises by more than
 EXCESS_SLACK. The slack lets a fix add a guard branch or an `and x` check to a
 function that is already complex (ranked C, CC 11 or more; radon counts each as
-+1) without having to refactor it in the same commit; growth past it does not
++1) without having to refactor it in the same change; growth past it does not
 pass. A function that crosses from CC 10 to 11 is a new C+ block, and fails
 whatever the slack. The numbers are summed over all changed files together, not per file,
-so moving a function into a new module is not new complexity. A file a
-commit deletes or renames counts on the "before" side under its old path.
+so moving a function into a new module is not new complexity. A file the
+change deletes or renames counts on the "before" side under its old path.
 
 It never blocks an edit that leaves complexity as it was, and it does not
 flag the C+ blocks a touched file already had.
 
 Usage:
     check-complexity-ratchet.py [--base REF] [--head REF]
-Defaults: --base HEAD~1, --head HEAD. Exit 0 when the commit passes (or
+Defaults: --base HEAD~1, --head HEAD. Exit 0 when the change passes (or
 there is nothing to compare), 1 when it fails.
 """
 
@@ -47,7 +47,9 @@ from dataclasses import dataclass
 from radon.complexity import cc_rank, cc_visit
 from radon.visitors import Class
 
-# How much a commit may raise the excess of the files it changes.
+# How much one measured change may raise the excess of the files it touches:
+# one commit for the hook, the whole push in CI. Each spends the slack once, so
+# several commits can pass the hook and together exceed it in CI.
 EXCESS_SLACK = 3
 
 # The paths the quality audit's radon step scans (scripts/quality-audit.sh,
@@ -153,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     count_rose_without_credit = after.count > before.count and after.excess >= before.excess
     if excess_rose or count_rose_without_credit:
         print(
-            "FAIL: this commit makes the audited code more complex: "
+            "FAIL: this change makes the audited code more complex: "
             + ("it adds a function ranked C or worse without removing complexity"
                if count_rose_without_credit else
                f"the excess rises by more than {EXCESS_SLACK}")

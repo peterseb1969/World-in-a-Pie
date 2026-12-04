@@ -499,25 +499,44 @@ def main():
     # Update baseline if requested
     if args.update_baseline and args.baseline:
         dims = baseline.get("dimensions", {}) if baseline else {}
+        # CASE-400: api-consistency + radon CC>=C now gated. The
+        # audit always measured these; the baseline schema didn't
+        # include them, so regressions slid silently.
+        fresh_counts = {
+            "ruff": count_ruff(raw_dir),
+            "mypy": count_mypy(raw_dir)[0],
+            "vulture": count_vulture(raw_dir),
+            "eslint": count_eslint(raw_dir),
+            "shellcheck": count_shellcheck(raw_dir),
+            "ts-prune": count_ts_prune(raw_dir),
+            "api-consistency": count_api_consistency(raw_dir),
+            "radon-cc-c-plus": count_radon_cc_high(raw_dir),
+        }
+        # A dimension's note is provenance — when and how its pin was measured.
+        # It is not a count, so re-pinning keeps it, and a kept note then
+        # describes the pin it replaced: name those dimensions for revision.
+        new_dimensions = {}
+        notes_kept = []
+        for key, count in fresh_counts.items():
+            entry = {"count": count}
+            note = dims.get(key, {}).get("note")
+            if note:
+                entry["note"] = note
+                notes_kept.append(key)
+            new_dimensions[key] = entry
         new_baseline = {
             "generated": datetime.now(UTC).isoformat(),
             "commit": get_git_sha(),
-            "dimensions": {
-                "ruff": {"count": count_ruff(raw_dir)},
-                "mypy": {"count": count_mypy(raw_dir)[0]},
-                "vulture": {"count": count_vulture(raw_dir)},
-                "eslint": {"count": count_eslint(raw_dir)},
-                "shellcheck": {"count": count_shellcheck(raw_dir)},
-                "ts-prune": {"count": count_ts_prune(raw_dir)},
-                # CASE-400: api-consistency + radon CC>=C now gated. The
-                # audit always measured these; the baseline schema didn't
-                # include them, so regressions slid silently.
-                "api-consistency": {"count": count_api_consistency(raw_dir)},
-                "radon-cc-c-plus": {"count": count_radon_cc_high(raw_dir)},
-            },
+            "dimensions": new_dimensions,
         }
         Path(args.baseline).write_text(json.dumps(new_baseline, indent=2) + "\n")
         print(f"Baseline updated: {args.baseline}", file=sys.stderr)
+        if notes_kept:
+            print(
+                "  note(s) kept, still describing the previous pin — revise if "
+                "stale: " + ", ".join(notes_kept),
+                file=sys.stderr,
+            )
 
     # CI mode: check against baseline
     if args.ci and baseline:
