@@ -287,9 +287,10 @@ class RegistryClient(RegistryClientBase):
         are not searched, so only the document whose identity this IS can
         match, never one that merely carries the values as a synonym.
 
-        A Registry that cannot answer (unreachable, timed out, or an error
-        status) raises RegistryUnavailableError: an outage is not "no such
-        document".
+        A Registry that cannot answer (unreachable, timed out, a 5xx or a
+        429, or a row coding its own failure) raises RegistryUnavailableError:
+        an outage is not "no such document". A 4xx, or a row that refused the
+        item, is a refusal and raises RegistryError.
         """
         try:
             async with self._make_client() as client:
@@ -309,16 +310,21 @@ class RegistryClient(RegistryClientBase):
                 )
         except httpx.HTTPError as e:
             raise registry_unavailable_from("document key lookup", error=e) from e
-        if response.status_code != 200:
+        if response.status_code >= 500 or response.status_code == 429:
             raise registry_unavailable_from("document key lookup", response)
+        if response.status_code != 200:
+            # A 4xx is the Registry refusing the lookup, not failing to answer.
+            raise RegistryError(
+                f"Registry refused a document key lookup: {response.status_code} - {response.text}"
+            )
         result = response.json()["results"][0]
         if result.get("status") == "error":
-            # The Registry answered for the request but not for this item:
-            # it could not look the key up, which is never "no such document".
-            raise RegistryUnavailableError(
-                f"Registry could not look up a document key: {result.get('error')}",
-                "document key lookup",
-            )
+            # A row that codes the Registry's own failure is an outage, never
+            # "no such document"; one that refused the item is a refusal.
+            text = f"Registry could not look up a document key: {result.get('error')}"
+            if registry_row_is_outage(result):
+                raise RegistryUnavailableError(text, "document key lookup")
+            raise RegistryError(text)
         return cast(str, result["entry_id"]) if result.get("status") == "found" else None
 
     async def rekey_identity(

@@ -30,7 +30,7 @@ now raises it too, where it failed as a JSON error.
 
 Who notices: the four isolation gates that make this call (document-store's
 inbound gate and reference validator, template-store's inbound gate and reference
-check) already turned a failed lookup into a 503, so a write that met a 5xx or a
+check) already turned a lookup the Registry did not answer into a 503, so a write that met a 5xx or a
 dropped connection keeps the status it had. What changes is a 200 the gates could
 not read: `json.JSONDecodeError` is neither a `RegistryError` nor an
 `httpx.HTTPError`, so none of their catches took it, and the whole write went

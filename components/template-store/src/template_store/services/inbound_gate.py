@@ -142,13 +142,20 @@ class InboundGate:
                 f"Cannot check the namespaces of the template's references: {e}",
                 e.operation,
             ) from e
-        except (RegistryError, httpx.HTTPError) as e:
+        except httpx.HTTPError as e:
             # Nothing was learned about where the targets live because nothing
             # answered: that is the Registry outage, named as one so the write
             # that met it latches it for the rest of its batch.
             raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",
                 "reference namespace lookup",
+            ) from e
+        except RegistryError as e:
+            # The Registry refused the lookup: a refusal of this item, not an
+            # outage the batch latches.
+            raise TemplateError(
+                f"Cannot check the namespaces of the template's references: {e}",
+                "registry_error",
             ) from e
         for entity_id in pending:
             self._placed[entity_id] = placed.get(entity_id)

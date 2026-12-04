@@ -3413,6 +3413,24 @@ def _created_by_reporting_sync(kind: str, name: str, registered_views: list[str]
     return False
 
 
+async def _namespace_exists(schema: str) -> bool:
+    """Whether the Registry has a namespace named ``schema``. A Registry that
+    did not answer raises the outage (503); one that refused the lookup is a
+    502. Either way nothing is dropped."""
+    try:
+        return await registry_namespace_status(schema) is not None
+    except RegistryUnavailableError as e:
+        raise RegistryUnavailableError(
+            f"Registry could not answer for {schema!r}; nothing was dropped: {e}",
+            e.operation,
+        ) from e
+    except RegistryError as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Registry refused the lookup of {schema!r}; nothing was dropped: {e}",
+        ) from e
+
+
 @router.post("/maintenance/orphan-schemas", dependencies=[_PRIVILEGED])
 async def clean_orphan_schemas(dry_run: bool = True):
     """Find, and unless dry_run drop, reporting schemas of deleted namespaces.
@@ -3437,14 +3455,7 @@ async def clean_orphan_schemas(dry_run: bool = True):
     skipped: dict[str, str] = {}
     for row in rows:
         schema = row["schema"]
-        try:
-            exists = await registry_namespace_status(schema) is not None
-        except RegistryError as e:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Registry could not answer for {schema!r}; nothing was dropped: {e}",
-            ) from e
-        if exists:
+        if await _namespace_exists(schema):
             continue
         foreign = sorted(
             f"{kind} {name}" for kind, name in zip(row["kinds"], row["names"], strict=True)

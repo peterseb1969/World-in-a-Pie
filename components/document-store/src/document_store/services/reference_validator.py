@@ -88,19 +88,22 @@ class ReferenceValidator:
         """Get namespace info by namespace prefix (cached, TTL-bounded).
 
         A namespace the Registry does not know is treated as open. Raises
-        RegistryUnavailableError when the Registry cannot be asked.
+        RegistryUnavailableError when the Registry did not answer, and a
+        refusal when it refused the lookup.
         """
         cached = self._namespace_cache.get(namespace)
         if cached is not None and (time.monotonic() - cached[0]) < NAMESPACE_CACHE_TTL_SECONDS:
             return cached[1]
 
         registry = self._registry or get_registry_client()
+        what = f"Cannot check namespace isolation for '{namespace}'"
         try:
             ns_data = await registry.get_namespace(namespace)
+        except RegistryUnavailableError as e:
+            raise RegistryUnavailableError(f"{what}: {e}", e.operation) from e
         except RegistryError as e:
-            raise RegistryUnavailableError(
-                f"Cannot check namespace isolation for '{namespace}': {e}"
-            ) from e
+            # The Registry refused the lookup: a refusal, not an outage.
+            raise RegistryError(f"{what}: {e}") from e
         if ns_data is None:
             ns_data = {"isolation_mode": "open"}
         self._namespace_cache[namespace] = (time.monotonic(), ns_data)
@@ -259,22 +262,20 @@ class ReferenceValidator:
         """Look up the namespaces of ``entity_ids`` in one Registry request.
 
         An outage keeps the class the Registry call gave it, and gains the
-        namespace it was checking for; anything else that left the namespaces
-        unknown — a request the Registry did not answer, a connection that
-        failed — is reported as the outage it is, because isolation could not
-        be read."""
+        namespace it was checking for, as does a connection that failed. A
+        lookup the Registry refused (a 4xx, or a row refusing an id) stays a
+        refusal: a RegistryError, reported per item as registry_error without
+        the outage's rule."""
         registry = self._registry or get_registry_client()
+        what = f"Cannot check the namespaces of references from '{document_namespace}'"
         try:
             return await registry.lookup_entry_namespaces(entity_ids, raise_on_error=True)
         except RegistryUnavailableError as e:
-            raise RegistryUnavailableError(
-                f"Cannot check the namespaces of references from '{document_namespace}': {e}",
-                e.operation,
-            ) from e
-        except (RegistryError, httpx.HTTPError) as e:
-            raise RegistryUnavailableError(
-                f"Cannot check the namespaces of references from '{document_namespace}': {e}"
-            ) from e
+            raise RegistryUnavailableError(f"{what}: {e}", e.operation) from e
+        except httpx.HTTPError as e:
+            raise RegistryUnavailableError(f"{what}: {e}") from e
+        except RegistryError as e:
+            raise RegistryError(f"{what}: {e}") from e
 
     async def validate_template_references(
         self,

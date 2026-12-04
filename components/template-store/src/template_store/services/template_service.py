@@ -4548,7 +4548,8 @@ class TemplateService:
         re-checked, so a template stays updatable after its writer loses read
         on a namespace it already references.
 
-        Raises TemplateError on a violation. A Registry that could not be asked
+        Raises TemplateError on a violation, and on a lookup the Registry
+        refused (code registry_error). A Registry that could not be asked
         raises RegistryUnavailableError instead: isolation unknown is a refusal
         too, but the platform's outage error is what lets the write report it as
         the outage it is and latch it for the rest of its batch.
@@ -4576,10 +4577,16 @@ class TemplateService:
                 f"Cannot check the namespaces of the template's references: {e}",
                 e.operation,
             ) from e
-        except (RegistryError, httpx.HTTPError) as e:
+        except httpx.HTTPError as e:
             raise RegistryUnavailableError(
                 f"Cannot check the namespaces of the template's references: {e}",
                 "reference namespace lookup",
+            ) from e
+        except RegistryError as e:
+            # The Registry refused the lookup: a refusal, not an outage.
+            raise TemplateError(
+                f"Cannot check the namespaces of the template's references: {e}",
+                "registry_error",
             ) from e
         ns_map = TemplateService._placed_or_refuse(ids, {**ns_map, **(known_namespaces or {})})
         if extends_namespace is None and extends_template_id:

@@ -15,6 +15,7 @@ from typing import Any
 from wip_auth.reference_policy import outbound_allows
 from wip_auth.registry_client import RegistryUnavailableError
 
+from .errors import TemplateError
 from .registry_client import RegistryClient, RegistryError, get_registry_client
 
 # RegistryUnavailableError is the platform's one Registry-outage error
@@ -63,19 +64,23 @@ class ReferenceValidator:
         """Get namespace info from the registry (cached, TTL-bounded).
 
         A namespace the Registry does not know is treated as open. Raises
-        RegistryUnavailableError when the Registry cannot be asked.
+        RegistryUnavailableError when the Registry did not answer, and a
+        refusal when it refused the lookup.
         """
         cached = self._namespace_cache.get(namespace)
         if cached is not None and (time.monotonic() - cached[0]) < NAMESPACE_CACHE_TTL_SECONDS:
             return cached[1]
 
         registry = self._registry or get_registry_client()
+        what = f"Cannot check namespace isolation for '{namespace}'"
         try:
             ns_data = await registry.get_namespace(namespace)
+        except RegistryUnavailableError as e:
+            raise RegistryUnavailableError(f"{what}: {e}", e.operation) from e
         except RegistryError as e:
-            raise RegistryUnavailableError(
-                f"Cannot check namespace isolation for '{namespace}': {e}"
-            ) from e
+            # The Registry refused the lookup: a refusal of this write, not an
+            # outage.
+            raise TemplateError(f"{what}: {e}", "registry_error") from e
         if ns_data is None:
             ns_data = {"isolation_mode": "open"}
         self._namespace_cache[namespace] = (time.monotonic(), ns_data)

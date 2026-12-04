@@ -30,7 +30,7 @@ from template_store.models.template import Template
 from template_store.services import template_service
 from template_store.services.inbound_gate import InboundGate
 from template_store.services.reference_validator import get_reference_validator
-from template_store.services.registry_client import RegistryClient, RegistryError
+from template_store.services.registry_client import RegistryClient
 from wip_auth.registry_client import RegistryUnavailableError
 
 API = "/api/template-store/templates"
@@ -107,8 +107,9 @@ def _silent_namespace(monkeypatch, prefix: str) -> list[str]:
     ) -> dict[str, Any] | None:
         if namespace == prefix:
             asked.append(namespace)
-            raise RegistryError(
-                f"Registry unreachable looking up namespace {namespace}: connection refused"
+            raise RegistryUnavailableError(
+                f"Registry unreachable looking up namespace {namespace}: connection refused",
+                "namespace lookup",
             )
         return await real(self, namespace)
 

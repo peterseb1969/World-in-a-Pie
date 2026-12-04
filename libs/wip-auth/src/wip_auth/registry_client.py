@@ -929,12 +929,15 @@ class RegistryClientBase:
         return cast(str, response.json().get("deletion_mode", "retain"))
 
     async def get_namespace(self, namespace: str) -> dict[str, Any] | None:
-        """The namespace's Registry record, or None when it does not exist.
+        """The namespace's Registry record, or None when it does not exist (404).
 
-        Raises RegistryError for any other answer, including an unreachable
-        Registry: callers that act on "this namespace is gone" must never
-        conclude it from a failed lookup.
+        Any other answer raises, so a caller that acts on "this namespace is
+        gone" never concludes it from a failed lookup. A Registry that did not
+        answer (a transport failure, a 5xx, a 429, a 200 whose body is not a
+        record) raises RegistryUnavailableError; any other status is its
+        refusal and raises RegistryError.
         """
+        operation = "namespace lookup"
         try:
             async with self._make_client() as client:
                 response = await client.get(
@@ -942,15 +945,23 @@ class RegistryClientBase:
                     headers=self._get_headers(),
                 )
         except httpx.HTTPError as e:
-            raise RegistryError(f"Registry unreachable looking up namespace {namespace}: {e}") from e
+            raise registry_unavailable_from(operation, error=e) from e
         if response.status_code == 404:
             return None
+        if response.status_code >= 500 or response.status_code == 429:
+            raise registry_unavailable_from(operation, response)
         if response.status_code != 200:
             raise RegistryError(
                 f"Failed to fetch namespace {namespace}: "
                 f"{response.status_code} - {response.text}"
             )
-        return cast(dict[str, Any], response.json())
+        try:
+            record = response.json()
+        except ValueError as e:
+            raise registry_unavailable_from(operation, error=e) from e
+        if not isinstance(record, dict):
+            raise registry_unavailable_from(operation, error=ValueError("not a namespace record"))
+        return cast(dict[str, Any], record)
 
     async def health_check(self) -> bool:
         """Check if the Registry service is healthy."""

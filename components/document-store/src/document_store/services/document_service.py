@@ -124,6 +124,20 @@ def _synonym_failure_fields(failure: SynonymFailure) -> dict[str, Any]:
     return error_fields(RegistryUnreachableError(failure.reason))
 
 
+def _outage_row_text(row: dict) -> str:
+    """What a Registry row that coded its own failure says: its code, its
+    message ("no reason given" when it has none), and the rule and
+    failed_index of its details when it gives them (a stopped batch names the
+    row it stopped at)."""
+    text = f"Failed to generate ID: {row.get('error_code') or 'error'}: {row.get('error') or 'no reason given'}"
+    details = row.get("details")
+    if isinstance(details, dict):
+        extra = ", ".join(f"{k} {details[k]}" for k in ("rule", "failed_index") if k in details)
+        if extra:
+            text += f" ({extra})"
+    return text
+
+
 def _registry_row_fields(registry_result: dict) -> dict[str, Any]:
     """The item fields for a Registry row that reports a failure.
 
@@ -132,7 +146,7 @@ def _registry_row_fields(registry_result: dict) -> dict[str, Any]:
     caller that stops on an outage sees one; a row that settled this item is
     reported with the code and details the Registry gave it."""
     if registry_row_is_outage(registry_result):
-        return error_fields(RegistryUnreachableError(str(registry_result.get("error") or "")))
+        return error_fields(RegistryUnreachableError(_outage_row_text(registry_result)))
     return {
         "error": registry_result.get("error", "Failed to generate ID"),
         "error_code": registry_result.get("error_code") or "registry_error",
@@ -1625,20 +1639,14 @@ class DocumentService:
             await self._rollback_synonym_allocation(document_id, namespace, [], is_new_entry)
             return [], {**error_fields(e), "error": f"Synonym registration failed: {e}"}
 
-        added: list[dict] = []
-        failures: list[str] = []
-        for res in results:
-            status = res.get("status")
-            # "index" is the platform-canonical per-item key; "input_index"
-            # is the registry family's pre-rename spelling, kept as fallback
-            # so a mixed-version window (new doc-store, old registry) still
-            # maps results back to their inputs.
-            idx = res.get("index", res.get("input_index", 0))
-            syn = synonyms[idx] if isinstance(idx, int) and 0 <= idx < len(synonyms) else {}
-            if status == "added":
-                added.append(syn)
-            elif status in ("error", "target_not_found"):
-                failures.append(res.get("error") or f"synonym {syn} rejected ({status})")
+        added, failures, outages = self._sort_synonym_rows(results, synonyms)
+        if outages:
+            text = "; ".join(outages)
+            await self._rollback_synonym_allocation(document_id, namespace, added, is_new_entry)
+            return [], {
+                **error_fields(RegistryUnreachableError(text)),
+                "error": f"Synonym registration failed: {text}",
+            }
 
         if not failures:
             return [], None
@@ -1649,6 +1657,28 @@ class DocumentService:
         # strict — roll back what landed and abort.
         await self._rollback_synonym_allocation(document_id, namespace, added, is_new_entry)
         return [], {"error": "; ".join(failures), "error_code": "synonym_conflict"}
+
+    @staticmethod
+    def _sort_synonym_rows(
+        results: list[dict], synonyms: list[dict],
+    ) -> tuple[list[dict], list[str], list[str]]:
+        """The synonym answer's rows as (added synonyms, refusals, outages).
+        A row coding the Registry's own failure is an outage, refused in
+        either conflict mode, never a conflict or a warning."""
+        added: list[dict] = []
+        failures: list[str] = []
+        outages: list[str] = []
+        for res in results:
+            status = res.get("status")
+            idx = res.get("index")
+            syn = synonyms[idx] if isinstance(idx, int) and 0 <= idx < len(synonyms) else {}
+            if status == "added":
+                added.append(syn)
+            elif status == "error" and registry_row_is_outage(res):
+                outages.append(res.get("error") or f"synonym {syn} not recorded")
+            elif status in ("error", "target_not_found", "forbidden"):
+                failures.append(res.get("error") or f"synonym {syn} rejected ({status})")
+        return added, failures, outages
 
     async def _rollback_synonym_allocation(
         self,

@@ -16,7 +16,8 @@ reading as an answer about the document.
 
 A row is now read by what it codes, wherever document-store mints or
 registers against a 200 — file-id minting on upload, document-id minting for
-one document and for a bulk create, and auto-synonym registration. The
+one document and for a bulk create, auto-synonym registration, and the inline
+synonyms a create carries. The
 Registry's own failure (`internal_error`, including a stopped batch, or a code
 that names no decision about the item) is the outage: the item carries
 `details.rule: registry_unavailable`, and `POST /api/document-store/files`

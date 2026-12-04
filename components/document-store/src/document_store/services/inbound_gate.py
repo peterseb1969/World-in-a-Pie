@@ -122,19 +122,19 @@ async def _lookup_namespace(entity_id: str) -> str | None:
     """The target's namespace, or None when the Registry reports no active
     entry for it. A Registry that did not answer is named as the outage: nothing
     was learned about where the target lives, and a connection failure must
-    not reach the caller as this service's own fault."""
+    not reach the caller as this service's own fault. A lookup the Registry
+    refused stays a refusal (RegistryError)."""
+    what = "Cannot check the namespace of a reference"
     try:
         placed = await get_registry_client().lookup_entry_namespaces(
             [entity_id], raise_on_error=True,
         )
     except RegistryUnavailableError as e:
-        raise RegistryUnavailableError(
-            f"Cannot check the namespace of a reference: {e}", e.operation,
-        ) from e
-    except (RegistryError, httpx.HTTPError) as e:
-        raise RegistryUnavailableError(
-            f"Cannot check the namespace of a reference: {e}"
-        ) from e
+        raise RegistryUnavailableError(f"{what}: {e}", e.operation) from e
+    except httpx.HTTPError as e:
+        raise RegistryUnavailableError(f"{what}: {e}") from e
+    except RegistryError as e:
+        raise RegistryError(f"{what}: {e}") from e
     return placed.get(entity_id)
 
 
