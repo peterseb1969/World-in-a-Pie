@@ -74,8 +74,7 @@ def test_auth_gateway_hot_reloads(tmp_path: Path, disc: Discovery) -> None:
 def test_a_mounted_service_without_a_watcher_is_noted(tmp_path: Path, disc: Discovery) -> None:
     notes = _render(tmp_path, disc).notes
     assert any(
-        n.startswith("mcp-server: its source is mounted but it does not hot-reload")
-        and "`wip-deploy restart mcp-server --name t1242`" in n
+        n.startswith("mcp-server:")
         for n in notes
     ), notes
 

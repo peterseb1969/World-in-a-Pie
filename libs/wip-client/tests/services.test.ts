@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createWipClient } from '../src/client'
 import type { WipClient } from '../src/client'
-import { WipBulkItemError, wipErrorCode } from '../src/errors'
+import { WipBulkItemError, WipError, WipValidationError, wipErrorCode } from '../src/errors'
 import type { BackupProgressMessage as BackupProgressMessageType } from '../src/types/backup'
 
 describe('Service classes via createWipClient', () => {
@@ -2680,9 +2680,11 @@ describe('Service classes via createWipClient', () => {
         detail: 'Query error: relation "doc_monster" does not exist',
       }), { status: 400, headers: { 'Content-Type': 'application/json' } })))
 
-      await expect(
-        client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 100, interval: 20 }),
-      ).rejects.toThrow('the last query failed (last error: Query error: relation "doc_monster" does not exist)')
+      const err = await client.reporting.awaitSync({
+        query: 'SELECT 1 FROM doc_monster', timeout: 100, interval: 20,
+      }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(WipError)
+      expect((err as WipError).detail).toBeInstanceOf(WipValidationError)
     })
 
     it('awaitSync throws a missing column at once: only a missing table or schema is waited out', async () => {
@@ -2692,7 +2694,7 @@ describe('Service classes via createWipClient', () => {
 
       await expect(
         client.reporting.awaitSync({ query: 'SELECT nme FROM doc_monster', timeout: 2000, interval: 10 }),
-      ).rejects.toThrow('column "nme" does not exist')
+      ).rejects.toBeInstanceOf(WipValidationError)
       expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
@@ -2703,9 +2705,11 @@ describe('Service classes via createWipClient', () => {
         columns: ['id'], rows: [], row_count: 0, truncated: false,
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
 
-      await expect(
-        client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 150, interval: 20 }),
-      ).rejects.toThrow('Sync timeout: expected data not found')
+      const err = await client.reporting.awaitSync({
+        query: 'SELECT 1 FROM doc_monster', timeout: 150, interval: 20,
+      }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(WipError)
+      expect((err as WipError).detail).toBeUndefined()
     })
 
     it('awaitSync asks the server to stop at the time left, and a 408 ends the wait', async () => {
@@ -2713,9 +2717,10 @@ describe('Service classes via createWipClient', () => {
         detail: 'Query timed out after 3 seconds',
       }), { status: 408, headers: { 'Content-Type': 'application/json' } })))
 
-      await expect(
-        client.reporting.awaitSync({ query: 'SELECT 1 FROM doc_monster', timeout: 2500, interval: 10 }),
-      ).rejects.toThrow('the last query failed (last error: Query timed out after 3 seconds)')
+      const err = await client.reporting.awaitSync({
+        query: 'SELECT 1 FROM doc_monster', timeout: 2500, interval: 10,
+      }).catch((e: unknown) => e)
+      expect(((err as WipError).detail as WipError).statusCode).toBe(408)
       expect(fetchMock).toHaveBeenCalledTimes(1)
       const [, init] = fetchMock.mock.calls[0]
       expect(JSON.parse(init.body).timeout_seconds).toBe(3)

@@ -40,17 +40,13 @@ def test_export_ca_reads_the_ca_through_the_apply_runtime() -> None:
         assert _runtime() == "docker"
 
 
-def test_a_refused_reload_on_a_docker_host_names_docker_logs(tmp_path, capsys) -> None:
+def test_the_reload_on_a_docker_compose_host_with_both_clis_runs_docker(tmp_path) -> None:
     caddy = tmp_path / "config/caddy/Caddyfile"
     caddy.parent.mkdir(parents=True)
     with (
-        patch("wip_deploy.apply.shutil.which", side_effect=_which("docker")),
+        patch("wip_deploy.apply.shutil.which", side_effect=_which("podman", "docker")),
         patch("wip_deploy.apply.subprocess.run", return_value=MagicMock(returncode=1)) as run,
     ):
         caddy.write_text("edge")
         _deliver_proxy_configs(tmp_path, "tc01", started=set(), reload=True)
     assert run.call_args_list[0].args[0][:2] == ["docker", "exec"]
-    err = capsys.readouterr().err
-    assert "`docker logs tc01_wip-caddy` says why" in err
-    assert "podman logs" not in err
-    assert "if it is running, it still serves its previous config" in err

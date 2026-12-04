@@ -75,9 +75,9 @@ def _module_assignments(path: Path) -> dict[str, ast.expr]:
             target = stmt.targets[0]
             if isinstance(target, ast.Name):
                 out[target.id] = stmt.value
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
-            if stmt.value is not None:
-                out[stmt.target.id] = stmt.value
+        elif (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+              and stmt.value is not None):
+            out[stmt.target.id] = stmt.value
     return out
 
 

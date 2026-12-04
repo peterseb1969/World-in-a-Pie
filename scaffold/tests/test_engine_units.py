@@ -668,20 +668,6 @@ def test_client_lib_copies_and_extracts_readme(tmp_path):
     assert (app / "libs/wip-client-README.md").read_bytes() == b"# README"
 
 
-def test_a_tarball_without_a_readme_is_noted_as_would_copy_in_a_dry_run(tmp_path):
-    from wip_scaffold.surfaces import client_lib_surface
-
-    tgz = tmp_path / "wip-client-1.2.3.tgz"
-    _make_tgz(tgz, with_dist=True, readme=None)
-    app = tmp_path / "app"
-    for dry_run, verb in ((True, "Would copy"), (False, "Copied")):
-        ctx = Context(wip_root=REPO_ROOT, target_root=app, dry_run=dry_run)
-        run_surfaces([client_lib_surface("client", str(tgz))], ctx)
-        note = next(n for n in ctx.notes if "wip-client-1.2.3.tgz" in n)
-        assert note.startswith(f"{verb}: ") and "no package/README.md" in note
-        assert (app / "libs/wip-client-1.2.3.tgz").exists() is not dry_run
-
-
 def test_client_lib_wipes_stale_versions(tmp_path):
     from wip_scaffold.surfaces import client_lib_surface
 

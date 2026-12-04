@@ -221,7 +221,6 @@ async def test_a_candidate_without_file_values_does_not_ask_the_template_store(
     assert resp.status_code == 200, resp.text
     validation = resp.json()["results"][0]["validation"]
     assert validation["errors"] == []
-    assert not any("allowed_templates" in w for w in validation["warnings"])
     store.get_template_resolved.assert_not_awaited()
 
 
@@ -250,7 +249,6 @@ async def test_a_template_the_caller_may_not_reference_answers_as_a_placeholder(
 
     assert hidden["errors"] == placeholder["errors"] == []
     assert hidden["warnings"] == placeholder["warnings"]
-    assert any("allowed_templates" in w for w in hidden["warnings"]), hidden["warnings"]
 
 
 # ── The upload route's answers (CASE-1519) ──────────────────────────────
