@@ -204,9 +204,10 @@ class ArchiveScope(BaseModel):
 
     A key in a stack-wide group (wip-admins, wip-services) is never inside a
     scope, because its access does not come from its namespace list: wip-admins
-    is admin on every namespace, and a wip-services key passes the Registry's
-    resolution, search, synonym and entry-allocation doors and the stores'
-    group-gated doors with no grant asked. So a scoped restore neither writes,
+    is admin on every namespace (one locked for deletion excepted), and a
+    wip-services key passes the Registry's resolution, search, synonym and
+    entry-allocation doors and the stores' group-gated doors with no grant
+    asked. So a scoped restore neither writes,
     replaces nor removes one.
 
     A restore of a scoped archive changes nothing outside it: the archive's

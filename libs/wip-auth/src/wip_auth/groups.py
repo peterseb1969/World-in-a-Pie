@@ -34,7 +34,12 @@ SERVICES_GROUP: Final = "wip-services"
 # active — an archived one, a locked one, or one that does not exist is
 # refused. Activate, PUT and DELETE /entries ask a privileged key and no
 # namespace status, so they reach entries of a namespace locked for deletion as
-# well (a hard DELETE asks that namespace only for its deletion_mode).
+# well (a hard DELETE asks that namespace only for its deletion_mode). Four
+# more routes stand behind that same group gate and ask no namespace at all:
+# /entries/deactivate and /entries/reactivate retire and reclaim an entry's
+# synonyms, /entries/rekey-identity moves a document entry's identity key, and
+# /entries/advance-counters raises a prefix's counter — archived and locked
+# namespaces included.
 #
 # The stores gate a further set of doors by group rather than by a grant, and
 # a services key passes those too: reporting-sync's raw SQL (POST /query,
