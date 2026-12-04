@@ -27,9 +27,10 @@ is on the row as stored — its references already rewritten through those
 mappings — less the bookkeeping: the type's own copy fields, its id and what
 derives from it (_COPY_FIELDS); the audit fields (_NON_SCHEMA_FIELDS); and, on
 a registry entry, the fields each synonym carries from the write that added it
-(_SYNONYM_BOOKKEEPING), which leaves a synonym list compared by content. The
-same content under another id is therefore identical, not a clash. Documents are
-read projected and never field-diffed here, so their summary counts the
+(_SYNONYM_BOOKKEEPING), which leaves a synonym list compared by content; and, on
+a file, the status that follows its reference count (_FILE_STATUS_EQUIVALENCE).
+The same content under another id is therefore identical, not a clash. Documents
+are read projected and never field-diffed here, so their summary counts the
 documents the target already holds as `not_compared`, not as unchanged or
 clash: their identical-content check runs where they are written
 (backup_engine._same_document_content).
@@ -138,13 +139,24 @@ _SYNONYM_BOOKKEEPING = frozenset({"created_at", "created_by", "composite_key_has
 # records that as a mapping), and fields derived from it or written as
 # bookkeeping. They are not content, so they never make a clash. A file's
 # storage_key is its file_id; uploaded_at/uploaded_by are its audit fields;
-# reference_count is recounted from the documents after every merge. An
+# reference_count is recounted from the documents after every merge, and its
+# status follows that count (_FILE_STATUS_EQUIVALENCE). An
 # entry's search_values flatten its keys (namespace and ids included) and
 # revision is a write counter.
 _COPY_FIELDS: dict[str, frozenset[str]] = {
     "files": frozenset({"file_id", "storage_key", "uploaded_at", "uploaded_by", "reference_count"}),
     "registry_entries": frozenset({"entry_id", "search_values", "revision"}),
 }
+
+# A file's status between ``active`` and ``orphan`` is the reference bookkeeping
+# itself: FileService.update_reference_count keeps it active above 0 references
+# and orphan at 0, and a merge recounts both after it writes
+# (backup_engine._recounted_file). Which of the two an archived copy carries says
+# only whether documents referenced the file on the exporting install, so the
+# pair compares as one value. ``inactive`` is a lifecycle decision a reference
+# never undoes and stays as stored, so it still reads as a difference — against
+# an orphan copy too, whose side of that diff then reads ``active``.
+_FILE_STATUS_EQUIVALENCE = {"orphan": "active"}
 
 
 @dataclass
@@ -246,10 +258,16 @@ def _synonym_content(synonyms: Any) -> Any:
 
 def comparable(entity_type: str, row: dict[str, Any]) -> dict[str, Any]:
     """The row as two copies of the same entity are compared: a registry
-    entry's synonyms by content (_SYNONYM_BOOKKEEPING), every other field as
-    stored."""
+    entry's synonyms by content (_SYNONYM_BOOKKEEPING), a file's
+    reference-derived ``orphan`` status as ``active``
+    (_FILE_STATUS_EQUIVALENCE), every other field as stored."""
     if entity_type == "registry_entries" and "synonyms" in row:
         return {**row, "synonyms": _synonym_content(row["synonyms"])}
+    if entity_type == "files":
+        status = row.get("status")
+        if status in _FILE_STATUS_EQUIVALENCE:
+            return {**row, "status": _FILE_STATUS_EQUIVALENCE[status]}
+        return row
     return row
 
 

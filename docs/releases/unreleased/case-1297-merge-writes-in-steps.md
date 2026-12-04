@@ -45,8 +45,11 @@ Also fixed, for `align_templates`:
   "target's … kept".
 
 **Corrections to the earlier `align_templates` note** in this release:
-- The command that reshapes documents is `wip-toolkit migrate`, not
-  `wip-archive migrate`.
+- Documents no target version can take are not placed by reshaping them with
+  `wip-toolkit migrate` and exporting again: on a `versioned: true` template a
+  migrated document's superseded rows still pin the old version, which then has
+  to map too. What places them is a version of the TARGET whose schema can take
+  them (`docs/design/restore-modes-merge-and-new-namespace.md`).
 - A template both sides share is no longer refused (above).
 - A multi-namespace merge could refuse after writing (above), so "a refusal
   leaves every target untouched" was not true. It holds again for the
