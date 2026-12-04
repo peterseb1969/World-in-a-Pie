@@ -269,11 +269,40 @@ def _run_once(mine: Path, **env) -> tuple[int, str]:
     return proc.returncode, out
 
 
+def _installing_clone(tmp_path: Path) -> Path:
+    """A wrapper clone whose fake component keeps a requirements.txt, with
+    registry's beside it — the two files a component's gated install reads."""
+    mine = _fast_clone(tmp_path)
+    (mine / "components/fake/requirements.txt").write_text("httpx>=0.26.0\n")
+    registry = mine / "components/registry"
+    registry.mkdir(parents=True, exist_ok=True)
+    (registry / "requirements.txt").write_text("-e ../../libs/wip-auth\n")
+    return mine
+
+
+def _pip_that_succeeds(tmp_path: Path) -> dict[str, str]:
+    """A PATH whose pip logs each call and exits 0 at once: what the marker
+    records is which files the install read, not what it managed to download."""
+    stub = tmp_path / "pipstub"
+    stub.mkdir()
+    (stub / "pip").write_text(
+        '#!/bin/sh\n'
+        f'printf \'%s\\n\' "$*" >> "{tmp_path / "pip.log"}"\nexit 0\n'
+    )
+    (stub / "pip").chmod(0o755)
+    return {"PATH": f"{stub}:{Path(sys.executable).parent}:{os.environ['PATH']}"}
+
+
+def _pip_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "pip.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
 class TestDepsMarker:
     """The one-time setup marker decides whether a component's test deps are
-    installed again, so it changes on what actually changes the venv: a pin, or
-    the install recipe. The constraints file is mostly prose, and a caller's
-    PIP_CONSTRAINT can name a file this tree does not have."""
+    installed again, so it changes on what actually changes the venv: a pin, a
+    requirements file, or the install recipe. These files are prose around their
+    pins, and a caller's PIP_CONSTRAINT can name a file this tree does not have."""
 
     def test_the_marker_follows_the_pins_not_the_prose(self, tmp_path):
         mine = _fast_clone(tmp_path)
@@ -294,6 +323,59 @@ class TestDepsMarker:
         rc, out = _run_once(mine)
         assert rc == 0, out
         assert marker.read_text() != stamped  # a moved pin does
+
+    def test_a_requirements_change_provisions_again(self, tmp_path):
+        # The gated install reads the component's own requirements.txt and
+        # registry's into the shared venv, so a requirement line added to either
+        # moves the stamp. Short of that a clone which already provisioned skips
+        # the install and its run dies at collection on the package develop added.
+        mine = _installing_clone(tmp_path)
+        env = _pip_that_succeeds(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert "requirements.txt" in " ".join(_pip_calls(tmp_path))
+        stamped = marker.read_text()
+
+        rc, out = _run_once(mine, **env)  # nothing moved: the gate still holds
+        assert rc == 0, out
+        assert marker.read_text() == stamped
+        calls = len(_pip_calls(tmp_path))
+
+        (mine / "components/fake/requirements.txt").write_text(
+            "httpx>=0.26.0\nemail-validator>=2.1.0\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() != stamped
+        assert len(_pip_calls(tmp_path)) > calls  # it installed, not just re-stamped
+        moved = marker.read_text()
+
+        (mine / "components/registry/requirements.txt").write_text(
+            "-e ../../libs/wip-auth\nnats-py>=2.6.0\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() not in (stamped, moved)
+
+    def test_a_comment_in_a_requirements_file_costs_nothing(self, tmp_path):
+        # A requirements file is prose around its pins like the constraints file,
+        # and the rule that covers those stands here: a reworded comment is not a
+        # reason to install a component's deps again.
+        mine = _installing_clone(tmp_path)
+        env = _pip_that_succeeds(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        calls = len(_pip_calls(tmp_path))
+
+        (mine / "components/fake/requirements.txt").write_text(
+            "# the HTTP client\nhttpx>=0.26.0\n")
+        (mine / "components/registry/requirements.txt").write_text(
+            "-e ../../libs/wip-auth  # the shared auth lib\n")
+        rc, out = _run_once(mine, **env)
+        assert rc == 0, out
+        assert marker.read_text() == stamped
+        assert len(_pip_calls(tmp_path)) == calls
 
     def test_a_missing_constraints_file_ends_nothing(self, tmp_path):
         # The wrapper exports PIP_CONSTRAINT only when its own file exists, so
