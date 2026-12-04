@@ -37,5 +37,6 @@ namespace scope is unaffected.
 This list is also the set a terminology value is searched in when the call
 names no namespace, so a value that lives in both an active and an archived
 namespace the caller reads resolves no longer: the call answers 400 "ambiguous"
-and has to pass `namespace=`. An administrator takes neither narrowing, because
-their list already held archived namespaces.
+and has to pass `namespace=`. Neither narrowing is new for an administrator,
+whose list already held archived namespaces — but a value shared by two
+namespaces their key reads answers 400 for them too, as it did before.
