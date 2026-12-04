@@ -6,6 +6,10 @@ runs and, when commits that arrived touch what the run depends on, stops
 pytest and every process it started, and exits 75. `--overlap-check` asks
 the same question before a push.
 
+The setup marker that gates a component's one-time test-dep provisioning is
+checked here too: like the watch, it decides whether a run repeats work, and
+both are exercised against the same wrapper copy.
+
 Exercised against throwaway git repos: a bare "upstream", the clone under
 test, and a second clone that pushes. The wrapper runs from a copy inside
 the clone under test, so its REPO_ROOT is that clone.
@@ -14,6 +18,7 @@ the clone under test, so its REPO_ROOT is that clone.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -178,6 +183,73 @@ def _run_wrapper(mine: Path, **env) -> subprocess.Popen:
 def _alive(pid: int) -> bool:
     out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
     return bool(out.strip()) and not out.strip().startswith("Z")
+
+
+def _fast_clone(tmp_path: Path) -> Path:
+    """A wrapper clone whose fake component passes at once. Its
+    requirements.txt is gone, so provisioning writes the setup marker and runs
+    no pip."""
+    mine, _ = _wrapper_clone(tmp_path)
+    (mine / "components/fake/tests/test_slow.py").write_text("def test_fast():\n    pass\n")
+    return mine
+
+
+def _run_once(mine: Path, **env) -> tuple[int, str]:
+    proc = _run_wrapper(mine, WIP_TEST_SUPERSEDE="0", **env)
+    out, _ = proc.communicate(timeout=60)
+    return proc.returncode, out
+
+
+class TestDepsMarker:
+    """The one-time setup marker decides whether a component's test deps are
+    installed again, so it changes on what actually changes the venv: a pin, or
+    the install recipe. The constraints file is mostly prose, and a caller's
+    PIP_CONSTRAINT can name a file this tree does not have."""
+
+    def test_the_marker_follows_the_pins_not_the_prose(self, tmp_path):
+        mine = _fast_clone(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        constraints = mine / "constraints-api.txt"
+        constraints.write_text("# why the pin exists\nfastapi==0.162.2\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        assert "unconstrained" not in stamped
+
+        constraints.write_text("# why the pin exists, reworded\nfastapi==0.162.2\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() == stamped  # a comment edit provisions nothing again
+
+        constraints.write_text("# why the pin exists, reworded\nfastapi==0.163.0\npydantic==2.14.3\n")
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() != stamped  # a moved pin does
+
+    def test_a_missing_constraints_file_ends_nothing(self, tmp_path):
+        # The wrapper exports PIP_CONSTRAINT only when its own file exists, so
+        # this value comes from the caller and names a missing file.
+        mine = _fast_clone(tmp_path)
+        rc, out = _run_once(mine, PIP_CONSTRAINT=str(tmp_path / "absent-constraints.txt"))
+        assert rc == 0, out
+        assert (mine / ".venv" / ".wip-test-deps-fake").read_text().endswith("unconstrained\n")
+
+    def test_a_recipe_bump_provisions_again(self, tmp_path):
+        # Bumping the recipe constant in the copied wrapper stands for changing
+        # one of its pip commands: the marker records the recipe, so a checkout
+        # that already provisioned runs the new commands.
+        mine = _fast_clone(tmp_path)
+        marker = mine / ".venv" / ".wip-test-deps-fake"
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        stamped = marker.read_text()
+        wrapper = mine / "scripts" / "wip-test.sh"
+        bumped = re.sub(r"(?m)^_DEPS_RECIPE=\d+$", "_DEPS_RECIPE=2", wrapper.read_text())
+        assert bumped != wrapper.read_text()
+        wrapper.write_text(bumped)
+        rc, out = _run_once(mine)
+        assert rc == 0, out
+        assert marker.read_text() != stamped
 
 
 class TestWrapperStopsASupersededRun:

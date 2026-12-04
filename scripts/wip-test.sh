@@ -46,7 +46,7 @@
 # fetch never touches the working tree. When commits that arrived since the
 # run started touch what it depends on — the component, the libs its
 # requirements.txt installs editable, pyproject.toml, this script — or what
-# this clone changed itself, the run is stopped (pytest and every xdist
+# what this clone changed itself, the run is stopped (pytest and every xdist
 # worker, before the clone lock is released) and the wrapper exits 75 with a
 # one-line "superseded: …" reason. The same check runs once when pytest ends
 # on its own. On 75: rebase onto upstream and run again. Every suite's
@@ -399,14 +399,28 @@ _pip_check_tripwire() {
     fi
 }
 
-# A marker holds the checksum of the constraints its deps were installed
-# under, so a changed pin provisions the component again instead of leaving
-# the venv on the versions it had.
+# The install recipes in _ensure_component_test_deps, numbered. Bump it when
+# one of those pip commands changes: every marker records it, so each checkout
+# provisions once on the new commands instead of keeping what an earlier recipe
+# left in its shared venv.
+_DEPS_RECIPE=1
+
+# A marker holds the recipe and the checksum of the pins its deps were
+# installed under, so a changed pin or recipe provisions the component again
+# instead of leaving the venv on the versions it had. Only the pin lines are
+# hashed: constraints-api.txt is mostly prose, and editing a comment is not a
+# reason to reinstall every component. Stripping uses sed rather than grep -v
+# because grep exits 1 when it keeps no line, and pipefail would turn an
+# all-comments constraints file into a failed run.
 _deps_stamp() {
-    if [[ -n "${PIP_CONSTRAINT:-}" ]]; then
-        cksum < "$PIP_CONSTRAINT"
+    # Gate on the file, as the export above does: PIP_CONSTRAINT can come from
+    # the caller's environment naming a file this tree does not have, and a
+    # failed redirect ends the run under set -e.
+    if [[ -f "${PIP_CONSTRAINT:-}" ]]; then
+        echo "$_DEPS_RECIPE $(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' \
+            "$PIP_CONSTRAINT" | cksum)"
     else
-        echo "unconstrained"
+        echo "$_DEPS_RECIPE unconstrained"
     fi
 }
 
