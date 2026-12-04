@@ -10,9 +10,11 @@
 #      under ~/.wip-deploy/*/secrets/ (not .DS_Store or *.crt) plus each key
 #      file the local config names (*_FILE entries in .env, kb_api_key_file in
 #      .claude/kb.json), whose value is 12 characters or longer. Catches a
-#      real key pasted anywhere, whatever its shape. A listed file that can no
-#      longer be opened is skipped with a note; when none can be opened, the
-#      commit is refused.
+#      real key pasted anywhere, whatever its shape. A file or secrets folder
+#      that exists but cannot be read is counted, and named in a note while
+#      other files are still read; the commit is refused when the host has such
+#      paths and none of them could be read. A host with no secret files at all
+#      passes this check.
 #   3. Shapes of known credentials (Anthropic keys, private-key blocks), and
 #      gitleaks when it is installed.
 #
@@ -57,11 +59,28 @@ done
 vals="$(mktemp)"; chmod 600 "$vals"
 trap 'rm -f "$vals"' EXIT
 key_files=()
+# Paths here that exist but this user cannot read, so their values could not be
+# collected: dropped from the list and counted, never passed over in silence.
+unread=0
 add_val_file() {
   local p="$1"
   p="${p/#\~/$HOME}"
-  [ -f "$p" ] && [ -r "$p" ] && key_files+=("$p")
+  if [ -f "$p" ] && [ -r "$p" ]; then
+    key_files+=("$p")
+  elif [ -e "$p" ] && [ ! -r "$p" ]; then
+    unread=$((unread + 1))
+  fi
 }
+# A secrets folder this user cannot open contributes no file to the glob below:
+# without read the names cannot be listed, and without execute a name that was
+# listed cannot be stat'd, so `[ -f ]` fails on each. ~/.wip-deploy is looked at
+# for the same reason — an unlistable one leaves the `*/secrets` pattern
+# unexpanded, and an unexpanded pattern fails `-d`, so nothing is counted twice.
+for d in "$HOME"/.wip-deploy "$HOME"/.wip-deploy/*/secrets; do
+  if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then
+    unread=$((unread + 1))
+  fi
+done
 for p in "$HOME"/.wip-deploy/*/secrets/*; do
   case "$p" in *.DS_Store|*.crt) continue ;; esac
   add_val_file "$p"
@@ -87,7 +106,8 @@ fi
 # cannot open, and the values of the files before it were lost with it. Its
 # operand is emptied, which POSIX awk skips. When none can be opened, or awk
 # fails in any other way, the commit is refused rather than checked against
-# nothing or a partial list.
+# nothing or a partial list. The paths counted at the listing above are put
+# through the same rule: nothing was checked against them either.
 if [ "${#key_files[@]}" -gt 0 ]; then
   awk 'BEGIN { nul = sprintf("%c", 0)
                for (n = 1; n < ARGC; n++)
@@ -104,6 +124,15 @@ if [ "${#key_files[@]}" -gt 0 ]; then
              if (skipped) printf "pre-commit: note: %d secret file(s) could not be read and were not checked\n", skipped > "/dev/stderr" }' \
     "${key_files[@]}" >> "$vals" \
     || report "this host's secret files could not be read (none could be opened, or awk failed), so check 2 cannot run"
+  if [ "$unread" -gt 0 ]; then
+    echo "pre-commit: note: $unread secret file(s) or folder(s) on this host could not be read" \
+         "and were not checked" >&2
+  fi
+elif [ "$unread" -gt 0 ]; then
+  # Secret paths exist here and not one of them could be read: check 2 has
+  # nothing to read, so the commit is refused rather than passed unchecked.
+  report "this host has $unread secret file(s) or folder(s) but none could be" \
+         "read, so the commit was not checked against them"
 fi
 
 # Checks 2 and 3 read the same added lines: one diff per staged file. Only

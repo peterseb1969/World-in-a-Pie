@@ -1,0 +1,30 @@
+---
+section: fixes
+cases: [1569]
+---
+
+### The app pre-commit gate refuses a commit when this host's secrets are closed to the committing user
+
+The `.githooks/pre-commit` gate the scaffold installs in every app collects this
+host's secret values from every file under `~/.wip-deploy/*/secrets/` it can
+read, plus each key file `.env` or `.claude/kb.json` names. A path it could not
+read fell off that collection silently: so did every file behind a secrets
+folder the committing user cannot open, which is what a folder left by a deploy
+run as another user looks like — wip-deploy creates each secrets folder `0700`.
+Where nothing readable was left, the value check had nothing to compare
+against, and the commit passed. CASE-1512 covers the narrower shape: a file
+that was listed and then failed to open.
+
+Paths that exist but cannot be read are now counted, both the files and the
+secrets folders. The commit is refused when this host has such paths and none of
+them could be read, with the count named; when some could be read, those are
+still checked and the count is printed as a note. A host with no secret files at
+all passes, as it did.
+
+A scaffold refresh replaces a `.githooks/pre-commit` that is still any earlier
+shipped gate byte for byte, and says so.
+
+**Action:** an app clone refreshes to the new gate. A commit refused on this
+note means the install's secrets are closed to the committing user: open them as
+their owner (`chmod 700 ~/.wip-deploy/<install>/secrets`, `chmod 600` the files)
+or commit as that user.
