@@ -39,9 +39,23 @@ def test_ordinary_names_are_kept(name):
     assert header_safe_groups([name], "u@x.org") == [name]
 
 
-def test_a_non_list_claim_gives_no_groups():
-    assert header_safe_groups("wip-admins", "u@x.org") == []
+def test_one_name_instead_of_a_list_is_that_one_group():
+    assert header_safe_groups("wip-admins", "u@x.org") == ["wip-admins"]
+    # Read as a name, it is held to the same checks as one inside a list.
+    assert header_safe_groups("staff,wip-admins", "u@x.org") == []
+    assert header_safe_groups(" wip-admins", "u@x.org") == []
+    assert header_safe_groups("", "u@x.org") == []
+
+
+def test_anything_else_that_is_not_a_list_gives_no_groups():
     assert header_safe_groups(None, "u@x.org") == []
+    assert header_safe_groups(5, "u@x.org") == []
+    assert header_safe_groups({"a": 1}, "u@x.org") == []
+
+
+def test_a_login_whose_claim_is_one_name_keeps_that_group(monkeypatch):
+    claims = {"sub": dex_sub("admin-001", "local"), "email": "admin@wip.local", "groups": "wip-admins"}
+    assert _exchange(monkeypatch, claims, POLICY_JSON)["groups"] == ["wip-admins"]
 
 
 @pytest.mark.parametrize("name", ["staff,wip-admins", "x, wip-services", " wip-admins"])

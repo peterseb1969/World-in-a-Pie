@@ -73,7 +73,14 @@ def header_safe_groups(groups: object, email: str) -> list[str]:
     at all (outside latin-1) made every /auth/verify for that user a 500.
     Such names are dropped with a warning, for local and federated users
     alike; the login keeps the user's other groups.
+
+    A single string is that one group, checked as any name in a list is:
+    wip-auth reads a provider's claim the same way (`_claimed_groups` in
+    wip_auth.providers.oidc), so a string reaches no more than the same name
+    inside a list. The federated policy still applies to the result.
     """
+    if isinstance(groups, str):
+        groups = [groups]
     if not isinstance(groups, list):
         if groups:
             logger.warning("Ignoring a non-list groups claim for %s", email)
