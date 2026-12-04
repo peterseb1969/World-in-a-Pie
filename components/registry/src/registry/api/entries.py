@@ -2135,12 +2135,6 @@ async def export_entries(
             )
         return permission_by_namespace[namespace]
 
-    # Every namespace's permission is resolved before any item is answered, so
-    # an id in a namespace the caller cannot read costs what a missing id
-    # costs: the answer, not its timing, is all an item reveals.
-    for entry_namespace in {e.namespace for e in entries_by_id.values()}:
-        await _permission_on(entry_namespace)
-
     results: list[ExportEntryItem] = []
     found = not_found = forbidden = 0
     for i, entry_id in enumerate(request.entry_ids):
@@ -2761,8 +2755,8 @@ async def reactivate_entries(
     while this one was retired stays with that entity: that synonym stays
     inactive and a warning names it and its holder. The status is
     reactivated when a synonym was claimed again, else unchanged, so a
-    repeated call reports unchanged, with the same warnings while a holder
-    keeps the key.
+    repeated call reports unchanged, with a warning for each synonym a holder
+    still keeps.
     """
     results: list[EntryLifecycleResponse] = []
     for i, item in enumerate(items):

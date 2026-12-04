@@ -247,14 +247,7 @@ async def _check_reserved_upsert(
         if value is None or field == "description":
             continue
         if value != reserved[field]:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"Namespace '{prefix}': {field} {value!r} differs from its "
-                    f"reservation ({reserved[field]!r}); omit it to use the "
-                    "reserved value"
-                ),
-            )
+            raise _differs_from_reservation(prefix, field, value, reserved[field], ns)
         if ns is not None and value != getattr(ns, field):
             raise HTTPException(
                 status_code=403,
@@ -533,6 +526,22 @@ async def upsert_namespace(
     # The authenticated caller acted; what it says about who acted is a note.
     return await _update_namespace(
         prefix, ns, update_data, identity.identity_string, request.updated_by, dry_run,
+    )
+
+
+def _differs_from_reservation(
+    prefix: str, field: str, value: Any, reserved: Any, ns: Namespace | None,
+) -> HTTPException:
+    """The 403 for a setting that differs from the reservation. An existing
+    namespace's id_config is compared as the namespace stores it (the
+    reservation's, when both mint the same ids), and the message says so."""
+    stored = " as this namespace stores it" if ns is not None and field == "id_config" else ""
+    return HTTPException(
+        status_code=403,
+        detail=(
+            f"Namespace '{prefix}': {field} {value!r} differs from its "
+            f"reservation{stored} ({reserved!r}); omit it to use the reserved value"
+        ),
     )
 
 

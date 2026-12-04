@@ -1,6 +1,7 @@
 """The service serves one version: its package __version__, in OpenAPI and at
-its root, build block included. Nothing else pinned it, so a version bumped in
-one place and not the others went unnoticed."""
+its root, build block included. The build block's version was pinned before;
+the OpenAPI and root versions were not, so a version bumped in one place and
+not the others went unnoticed."""
 
 import pytest
 

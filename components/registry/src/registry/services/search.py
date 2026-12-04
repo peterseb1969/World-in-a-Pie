@@ -30,7 +30,9 @@ class SearchService:
         """
         # A match is one key holding every field: the primary key, or one
         # active synonym. Each value is compared as a value ($eq), never read
-        # as a query operator.
+        # as a query operator, and only with a stored value that is not a
+        # list: $eq alone also matches a list holding it, which the match
+        # check (_matches_criteria, a whole-value comparison) then drops.
         if not field_criteria:
             raise ValueError("field_criteria needs at least one field")
         primary_condition: dict[str, Any] = {}
@@ -40,8 +42,9 @@ class SearchService:
         }
         for field_name, field_value in field_criteria.items():
             safe_field_name = SearchService._sanitize_field_name(field_name)
-            primary_condition[f"primary_composite_key.{safe_field_name}"] = {"$eq": field_value}
-            synonym_match[f"composite_key.{safe_field_name}"] = {"$eq": field_value}
+            whole_value = {"$eq": field_value, "$not": {"$type": "array"}}
+            primary_condition[f"primary_composite_key.{safe_field_name}"] = whole_value
+            synonym_match[f"composite_key.{safe_field_name}"] = dict(whole_value)
 
         # Add namespace/entity_type restriction to synonym search
         if restrict_to_namespaces:

@@ -5,9 +5,10 @@ The registry's own listing surface (``GET /entries`` browse and
 ``GET /entries/search`` unified search) previously applied no namespace
 filter: a non-privileged, namespace-scoped api-key could enumerate every
 namespace's entry inventory. That contradicts the convention that *listing*
-a namespace's data requires a grant (cross-namespace *reference resolution*
-stays open — that is a separate, deliberate guarantee gated by isolation,
-not grants, and enforced at the stores).
+a namespace's data requires a grant. Resolution is grant-gated too, per item
+(a lookup or synonym resolution answers an entry in a namespace the caller
+cannot read as not found); the stores' reference validation applies the
+isolation and inbound gates on top.
 
 These tests cover:
   - ``resolve_accessible_namespaces`` (the scoping decision): always a list —

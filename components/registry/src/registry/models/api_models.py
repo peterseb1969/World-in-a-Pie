@@ -99,8 +99,10 @@ class NamespaceUpdate(StrictModel):
             "namespace: the id of the namespace an ID-preserving restore or "
             "import re-creates, from its archive. It is adopted unless a live "
             "namespace holds it (then a new id, and a warning); onto a name "
-            "reserved here under another id the create is refused (409). On an "
-            "existing namespace it is not applied: a namespace keeps its id."
+            "reserved here under another id the create is refused (409). Such a "
+            "create takes the body's id_config as the archive stored it, without "
+            "checking it against the current id_config rules. On an existing "
+            "namespace it is not applied: a namespace keeps its id."
         ),
     )
     updated_by: str | None = Field(

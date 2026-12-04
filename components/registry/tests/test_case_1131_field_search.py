@@ -95,3 +95,17 @@ async def test_empty_criteria_and_dotted_names_are_refused(client, auth_headers)
     r = await client.post(f"{BASE}/search/by-fields", headers=auth_headers, json=[{"field_criteria": {}}])
     assert r.status_code == 422, r.text
     await _search(client, auth_headers, {"value.inner": "x"}, status="error")
+
+
+@pytest.mark.asyncio
+async def test_a_stored_list_is_not_matched_by_one_of_its_elements(client, auth_headers, tag, caplog):
+    """A criterion is a scalar and compares a whole value: a key whose stored
+    value is a list is no match for one of its elements, and the query does
+    not find it only for the match check to drop it."""
+    import logging
+
+    await _register(client, auth_headers, {"value": [f"L1-{tag}", f"L2-{tag}"], "kind": f"K-{tag}"})
+    with caplog.at_level(logging.WARNING):
+        found = await _search(client, auth_headers, {"value": f"L1-{tag}"})
+    assert found["results"] == []
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "registry" in r.name]

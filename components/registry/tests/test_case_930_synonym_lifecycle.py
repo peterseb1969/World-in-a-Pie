@@ -217,6 +217,25 @@ class TestRevivalReclaimsSynonyms:
         assert again["not_reclaimed"] == revived["not_reclaimed"]
 
     @pytest.mark.asyncio
+    async def test_one_synonym_reclaimed_and_one_taken(self, client: AsyncClient, auth_headers: dict):
+        extra = {"legacy_930": "L-930"}
+        doc = await _register_doc(client, auth_headers, "term-old")
+        assert (await _add_synonym(client, auth_headers, doc["registry_id"], extra))["status"] == "added"
+        assert (await _lifecycle(client, auth_headers, "deactivate", doc["registry_id"]))["status"] == "deactivated"
+        new = await _register_doc(client, auth_headers, "term-new")
+        assert new["status"] == "created"
+
+        revived = await _lifecycle(client, auth_headers, "reactivate", doc["registry_id"])
+        assert revived["status"] == "reactivated"
+        assert revived["reclaimed"] == [extra]
+        assert revived["not_reclaimed"] == [{"composite_key": SPELLING, "held_by": new["registry_id"]}]
+        assert len(revived["warnings"]) == 1
+        again = await _lifecycle(client, auth_headers, "reactivate", doc["registry_id"])
+        assert again["status"] == "unchanged"
+        assert again["not_reclaimed"] == revived["not_reclaimed"]
+        assert len(again["warnings"]) == 1
+
+    @pytest.mark.asyncio
     async def test_reactivate_without_retirement_is_unchanged(
         self, client: AsyncClient, auth_headers: dict,
     ):
