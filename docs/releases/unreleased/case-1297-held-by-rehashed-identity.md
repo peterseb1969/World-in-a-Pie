@@ -1,6 +1,6 @@
 ---
 section: fixes
-cases: [1096]
+cases: [1297]
 ---
 
 ### An aligned merge under on_clash=skip recognises a held document by the identity it is written under

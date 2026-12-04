@@ -229,9 +229,11 @@ async def test_a_later_template_in_the_archive_sees_the_earlier_ones_mapping(db)
 
 @pytest.mark.asyncio
 async def test_an_unplaceable_template_does_not_stop_the_search_for_the_others(db):
-    # The shape above, plus GAMMA, whose archived version matches no target
-    # version. GAMMA has nothing to map onto from the start; that settles
-    # GAMMA alone and must not keep ALPHA and BETA from the mapping they have.
+    # The target rows of test_a_mapping_that_needs_a_non_preferred_choice_is_found
+    # (ALPHA and BETA, each with two versions pinning the other's), plus GAMMA,
+    # whose archived version matches no target version. GAMMA has nothing to
+    # map onto from the start; that settles GAMMA alone and must not keep ALPHA
+    # and BETA from the mapping they have.
     plan = await _plan(
         db,
         target=[_tpl("T-a", "ALPHA", 1, _ref("beta", "T-b", 5)),
