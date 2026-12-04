@@ -1611,7 +1611,7 @@ If using SSH stdio and the connection drops:
 | "unable to open database file" on Dex | §5.4 Container user mapping | `podman unshare chown 1001:1001 "$(podman volume inspect <install>_wip-dex-db --format '{{.Mountpoint}}')"` |
 | App returns 502 calling WIP from inside its container | §6.3 gotcha 2 | Use `http://wip-caddy:8080`, not `https://wip-caddy:8443` |
 | App's static assets return 404 with MIME-type errors | §6.3 gotcha 1 | Rebuild the image with Vite's default base `/` |
-| Non-privileged API key gets 403 on every call | §4.5 Namespace scoping | Add a `namespaces` field; or put the key in `wip-admins` / `wip-services` |
+| Non-privileged API key gets 403 on every call | §4.5 Namespace scoping | Add a `namespaces` field naming what the app needs — key creation writes a grant on each listed namespace, `read` unless the call grants more. `wip-admins` clears this by being admin everywhere; `wip-services` does not: at a store's per-namespace check such a key gets no further than its grant rows, and with none it still sees no namespace |
 | MongoDB won't start on a network filesystem | §5.3 Network storage | WiredTiger doesn't like some NFS configurations; prefer local storage for MongoDB |
 
 ---
