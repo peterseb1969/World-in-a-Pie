@@ -227,9 +227,9 @@ class DefStoreError(Exception):
 class DefStoreAmbiguousError(DefStoreError):
     """Def-Store answered, with 409 (or 400 on a value lookup): the
     identifier names several terminologies. An answer about the reference, not
-    a failure to fetch it; the message carries Def-Store's candidates, and
-    ``candidates`` the structured list (entry_id, namespace, …) a caller
-    filters by what the writer may reference."""
+    a failure to fetch it. The message is Def-Store's own explanation;
+    ``candidates`` is the structured list (entry_id, namespace, …) a caller
+    filters by what the writer may reference, which only the 409 sends."""
 
     def __init__(self, message: str = "", candidates: list[dict[str, Any]] | None = None) -> None:
         super().__init__(message)
