@@ -77,6 +77,19 @@ async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityErro
     )
 
 
+def _hidden_bearers_phrase(truncated: bool) -> str:
+    """Why a hidden ambiguity leaves a miss, sized to what the Registry listed.
+
+    The caller may read none of the candidates, so every bearer the Registry
+    named is hidden from it. A list the cap cut short says nothing about the
+    bearers past it, which the caller may be able to read: there only the
+    listed bearers are claimed hidden.
+    """
+    if truncated:
+        return "every bearer the Registry listed is hidden from the caller and the list stops at its cap"
+    return "every entity bearing it is hidden from the caller"
+
+
 def _ambiguous_409(e: AmbiguousEntityError) -> HTTPException:
     """409 for an identifier that names several entities, with its candidates.
 
@@ -662,9 +675,8 @@ async def _resolve_string_door(
             elif key not in warned:
                 warned.add(key)
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         elif (item_ns, raw_id) not in warned:
             warned.add((item_ns, raw_id))
@@ -702,9 +714,8 @@ async def _resolve_field_door(
                 ambiguous[index] = visible
             else:
                 logger.warning(
-                    "Could not resolve %s '%s' in namespace '%s' — every entity bearing "
-                    "it is hidden from the caller, so it passes through as a miss",
-                    entity_type, raw_id, item_ns,
+                    "Could not resolve %s '%s' in namespace '%s' — %s, so it passes through as a miss",
+                    entity_type, raw_id, item_ns, _hidden_bearers_phrase(error.truncated),
                 )
         except EntityNotFoundError:
             logger.warning(
