@@ -1415,7 +1415,10 @@ does not land in a terminal log or an agent's transcript; `--show-key` also
 prints the plaintext once. It then names the services the apply
 restarted, and probes the install's public URL: the Registry must
 accept the new key and refuse the old one, or the command fails (`--no-check`
-skips the probe). There is no grace window — once the apply completes, the
+skips the probe). When the probe cannot ask over TLS — no trust anchor, a
+certificate that does not verify against it, or a TLS handshake that fails
+on every attempt — the check is reported as not run and the command exits 0:
+the rotation is done, and the keys are never sent unverified. There is no grace window — once the apply completes, the
 old value gets 401.
 
 After rotating:

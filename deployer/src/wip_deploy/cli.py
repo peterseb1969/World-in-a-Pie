@@ -1664,7 +1664,15 @@ def verify(
                 "namespace upsert (it parses first; a missing check would "
                 "create 'wip-canary-probe'); app-key writes carry "
                 "recognisable values (wip-verify-*, WIP_VERIFY_PROBE). A "
-                "failure names anything that may have been written."
+                "failure names anything that may have been written. The "
+                "probes send the admin key only to a certificate that "
+                "verifies against the install's trust anchor: the system "
+                "trust store (tls letsencrypt or external), the internal CA "
+                "read from its Caddy container (internal), or the TLS Secret "
+                "read from the cluster the install records (k8s "
+                "self-signed). Without the "
+                "anchor, or when that cluster cannot be selected, the live "
+                "checks are reported as not run, a failed check."
             ),
         ),
     ] = False,
@@ -1701,7 +1709,9 @@ def verify(
 
     Exit codes:
       0 — all checks passed
-      1 — at least one check failed; fix-hints printed per failure
+      1 — at least one check failed, or the --live checks could not run
+          (no trust anchor, or the install's cluster could not be
+          selected); fix-hints printed per failure
       2 — couldn't start (no install / no persisted state)
 
     Examples:
@@ -1775,12 +1785,15 @@ def verify(
 
         refused = _select_cluster(previous, mutating=False)
         with _install_trust(previous) if refused is None else contextlib.nullcontext(
-            Untrusted(f"the install's cluster could not be selected: {refused}")
+            Untrusted(
+                f"the install's cluster could not be selected ({refused}), and "
+                "its trust anchor is read from that cluster"
+            )
         ) as verify:
             if isinstance(verify, Untrusted):
                 report.results.append(CheckResult(
                     "live checks", False,
-                    f"not run: {verify.why}; they send the admin key, which is never "
+                    f"not run: {verify.why}. They send the admin key, which is never "
                     "sent unverified",
                 ))
             else:
@@ -3432,8 +3445,9 @@ def _await_app_key(deployment: Deployment, key: SpecAPIKey) -> None:
             typer.echo(f"  - {problem}", err=True)
         typer.echo(
             "  A last answer of 401 means the key has not arrived; no response "
-            "or a 5xx means the install did not answer, so check that it is "
-            "reachable. When the key is accepted, restart the app so it "
+            "means the install did not answer, so check that it is reachable; "
+            "a 5xx means a service behind its edge answered with an error, "
+            "often one still restarting. When the key is accepted, restart the app so it "
             "connects again; `wip-deploy verify --security --live` probes it.",
             err=True,
         )
@@ -4385,8 +4399,9 @@ def rotate_key(
     # longer window — the three minutes `_key_arrival_note` names, rather than
     # the one a restart needs. The probe asks the Registry; other services
     # follow within one key sync.
-    # A check that could not ask (no trust anchor, or a certificate that does
-    # not verify against it) is reported as not run: the rotation is done,
+    # A check that could not ask over TLS (no trust anchor, one that cannot be
+    # loaded, a certificate that does not verify against it, or a handshake
+    # every attempt failed) is reported as not run: the rotation is done,
     # and only an answer from the install, or its silence, can fail it.
     acceptance = _probe_key_at_registry(
         deployment, new_plaintext, old_plaintext,

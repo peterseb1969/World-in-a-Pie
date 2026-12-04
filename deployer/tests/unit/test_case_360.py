@@ -141,7 +141,7 @@ class TestExportCaddyInternalCA:
         return result
 
     def test_happy_path_returns_pem_bytes(self) -> None:
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 self._ps_mock(running=True),
@@ -151,13 +151,13 @@ class TestExportCaddyInternalCA:
 
     def test_raises_when_podman_missing(self) -> None:
         with (
-            patch("wip_deploy.export_ca.shutil.which", return_value=None),
+            patch("wip_deploy.apply.shutil.which", return_value=None),
             pytest.raises(ExportCAError, match="neither podman nor docker"),
         ):
             export_caddy_internal_ca("wip-caddy")
 
     def test_raises_when_container_not_running(self) -> None:
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.return_value = self._ps_mock(running=False)
             with pytest.raises(ExportCAError, match="is not running"):
@@ -166,7 +166,7 @@ class TestExportCaddyInternalCA:
     def test_raises_when_ca_not_yet_generated(self) -> None:
         """`podman exec cat` returns non-zero when the file doesn't
         exist (Caddy hasn't received any HTTPS request yet)."""
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 self._ps_mock(running=True),
@@ -179,7 +179,7 @@ class TestExportCaddyInternalCA:
         """podman exec succeeded but the file was empty — unusual but
         worth a distinct error so the operator doesn't write a 0-byte
         cert and waste time debugging trust."""
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 self._ps_mock(running=True),
@@ -194,7 +194,7 @@ class TestExportCaddyInternalCA:
         def which(name: str) -> str | None:
             return "/usr/bin/docker" if name == "docker" else None
 
-        with patch("wip_deploy.export_ca.shutil.which", side_effect=which), \
+        with patch("wip_deploy.apply.shutil.which", side_effect=which), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 self._ps_mock(running=True),
@@ -204,7 +204,7 @@ class TestExportCaddyInternalCA:
         assert [c[0][0][0] for c in run.call_args_list] == ["docker", "docker"]
 
     def test_a_longer_name_holding_the_container_name_is_not_it(self) -> None:
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0, stdout="wip-caddy-old\n", stderr="")
             with pytest.raises(ExportCAError, match="is not running"):
@@ -213,7 +213,7 @@ class TestExportCaddyInternalCA:
     def test_custom_container_name(self) -> None:
         """Allow the container name to be overridden — useful if the
         user customized the compose project name."""
-        with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+        with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 MagicMock(returncode=0, stdout="my-caddy\n", stderr=""),
@@ -306,7 +306,7 @@ class TestExportCaCLI:
         out_path = tmp_path / "ca.crt"
 
         with patch(
-            "wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"
+            "wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"
         ), patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 MagicMock(returncode=0, stdout="ok-inst_wip-caddy\n", stderr=""),
@@ -327,7 +327,7 @@ class TestExportCaCLI:
         install = _seed_install(isolated_home, name="stdout-inst")
 
         with patch(
-            "wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"
+            "wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"
         ), patch("wip_deploy.export_ca.subprocess.run") as run:
             run.side_effect = [
                 MagicMock(returncode=0, stdout="stdout-inst_wip-caddy\n", stderr=""),
@@ -345,7 +345,7 @@ class TestExportCaCLI:
         _seed_install(isolated_home, name="down-inst")
 
         with patch(
-            "wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"
+            "wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"
         ), patch("wip_deploy.export_ca.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0, stdout="", stderr="")
             r = runner.invoke(app, ["export-ca", "--name", "down-inst"])

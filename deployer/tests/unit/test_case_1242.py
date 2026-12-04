@@ -75,7 +75,7 @@ def test_a_mounted_service_without_a_watcher_is_noted(tmp_path: Path, disc: Disc
     notes = _render(tmp_path, disc).notes
     assert any(
         n.startswith("mcp-server: its source is mounted but it does not hot-reload")
-        and "podman restart t1242_wip-mcp-server" in n
+        and "`wip-deploy restart mcp-server --name t1242`" in n
         for n in notes
     ), notes
 

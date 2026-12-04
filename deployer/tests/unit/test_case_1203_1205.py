@@ -169,7 +169,7 @@ def _ps() -> MagicMock:
 
 
 def test_export_ca_refuses_another_installs_caddy(tmp_path: Path) -> None:
-    with patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"), \
+    with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \
          patch("wip_deploy.export_ca.subprocess.run") as run:
         run.side_effect = [_ps(), MagicMock(returncode=0, stdout="/elsewhere/config/caddy/Caddyfile\n", stderr="")]
         with pytest.raises(ExportCAError, match="does not serve this install"):
@@ -178,7 +178,7 @@ def test_export_ca_refuses_another_installs_caddy(tmp_path: Path) -> None:
 
 def test_export_ca_bounds_each_podman_call(tmp_path: Path) -> None:
     with (
-        patch("wip_deploy.export_ca.shutil.which", return_value="/usr/bin/podman"),
+        patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"),
         patch("wip_deploy.export_ca.subprocess.run",
               side_effect=subprocess.TimeoutExpired("podman", 30)) as run,
         pytest.raises(ExportCAError, match="did not answer"),

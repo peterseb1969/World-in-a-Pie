@@ -1202,26 +1202,31 @@ def verify_live(
 
 
 class RotationNotChecked(Exception):  # noqa: N818 - an outcome, not a fault of the rotation
-    """The post-rotation probe could not ask the install: its certificate did
-    not verify against the trust anchor (tls_trust.trust_anchor). The rotation
-    itself is done; only the check is missing, and the keys are never sent
-    unverified to try again."""
+    """The post-rotation probe could not ask the install over TLS: its
+    certificate did not verify against the trust anchor
+    (tls_trust.trust_anchor), the anchor file could not be loaded, or every
+    attempt failed in the TLS handshake. The rotation itself is done; only the
+    check is missing, and the keys are never sent unverified to try again."""
+
+
+def _in_chain(exc: BaseException, kind: type[BaseException]) -> bool:
+    seen: BaseException | None = exc
+    while seen is not None:
+        if isinstance(seen, kind):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
 
 
 def _tls_failure(exc: BaseException) -> bool:
     """Whether an httpx error comes from TLS verification: an
     ssl.SSLCertVerificationError somewhere in its cause chain. Any other ssl
-    error (a connection torn down mid-handshake while services restart) is a
-    failure to connect, answered like one, not a certificate the anchor
-    refused."""
+    error (a connection torn down mid-handshake while services restart) is
+    retried like a failure to connect; one that every attempt met is a TLS
+    failure, answered by check_key_rotation once the attempts run out."""
     import ssl
 
-    seen: BaseException | None = exc
-    while seen is not None:
-        if isinstance(seen, ssl.SSLCertVerificationError):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
+    return _in_chain(exc, ssl.SSLCertVerificationError)
 
 
 def check_key_rotation(
@@ -1239,9 +1244,16 @@ def check_key_rotation(
     The Registry validates every API key the install knows, so one
     authenticated read against it answers both questions: is the new key
     accepted (retried while restarted services come back), and is the old
-    one refused. An empty list means both held. A certificate that does not
-    verify raises RotationNotChecked: that is "could not ask", not an answer.
+    one refused. An empty list means both held.
+
+    RotationNotChecked ("could not ask", not an answer) is raised when the
+    trust anchor cannot be loaded, when the certificate does not verify while
+    the new key is probed, or when the last attempt at the new key still
+    failed in the TLS handshake. Once the new key has been refused, a
+    certificate failure on the old key's probe is listed as a problem instead:
+    the refusal already fails the rotation.
     """
+    import ssl
     import time
 
     import httpx
@@ -1250,9 +1262,14 @@ def check_key_rotation(
 
     url = f"{_public_base(deployment)}/api/registry/namespaces"
     problems: list[str] = []
-    with httpx.Client(
-        transport=transport, verify=verify, timeout=10.0, follow_redirects=False
-    ) as client:
+    try:
+        client_cm = httpx.Client(
+            transport=transport, verify=verify, timeout=10.0, follow_redirects=False
+        )
+    except OSError as e:  # ssl.SSLError is one: an anchor file that holds no certificate
+        raise RotationNotChecked(f"the install's trust anchor could not be loaded ({e})") from e
+    last_error: list[BaseException] = []
+    with client_cm as client:
 
         def status(key: str) -> int | None:
             try:
@@ -1263,15 +1280,21 @@ def check_key_rotation(
                         f"the certificate at {url} did not verify against the "
                         f"install's trust anchor ({e})"
                     ) from e
+                last_error[:] = [e]
                 return None
 
         new_status: int | None = None
         for attempt in range(attempts):
+            last_error.clear()
             new_status = status(new_key)
             if new_status == 200:
                 break
             if attempt < attempts - 1:
                 time.sleep(delay_seconds)
+        if new_status is None and last_error and _in_chain(last_error[0], ssl.SSLError):
+            raise RotationNotChecked(
+                f"every attempt at {url} failed in the TLS handshake ({last_error[0]})"
+            ) from last_error[0]
         if new_status != 200:
             problems.append(
                 f"the new key is not accepted at {url} "

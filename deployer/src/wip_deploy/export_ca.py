@@ -20,7 +20,6 @@ later via cert-manager's CA Secret.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -42,12 +41,12 @@ class ExportCAError(Exception):
 
 
 def _runtime() -> str | None:
-    """The container runtime CLI on PATH, as the apply path picks it: podman,
-    else docker (the documented fallback), else None. Both take the ps,
-    inspect and exec calls below unchanged."""
-    if shutil.which("podman"):
-        return "podman"
-    return "docker" if shutil.which("docker") else None
+    """The container runtime CLI the apply path drives (`apply.runtime_cli`:
+    the one matching the compose command), else None. Both podman and docker
+    take the ps, inspect and exec calls below unchanged."""
+    from .apply import runtime_cli
+
+    return runtime_cli()
 
 
 def _podman(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:

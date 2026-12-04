@@ -951,12 +951,17 @@ def _deliver_proxy_configs(
         if not reload or container in started or _reload_proxy(container):
             delivered[ctr] = digest
         else:
+            cli = runtime_cli()
+            why = (
+                f"`{cli} logs {container}` says why." if cli
+                else "No podman or docker is on PATH."
+            )
             print(
-                f"  warning: {container} is still serving its previous Caddyfile: "
+                f"  warning: {container} did not take its new Caddyfile: "
                 "`caddy reload` failed (a config Caddy refuses, a stopped "
-                "container, or no podman/docker on PATH). It was not restarted, "
-                "so the old config keeps serving; the next apply tries again. "
-                f"`podman logs {container}` says why.",
+                "container, or no podman/docker on PATH). It was not restarted: "
+                "if it is running, it still serves its previous config. The next "
+                f"apply tries again. {why}",
                 file=sys.stderr,
             )
     if delivered != recorded:
@@ -979,9 +984,7 @@ def _reload_proxy(container: str) -> bool:
     visible and recoverable, killing the whole mutation over it is not
     proportionate.
     """
-    cli = "podman" if shutil.which("podman") else (
-        "docker" if shutil.which("docker") else None
-    )
+    cli = runtime_cli()
     if cli is None:
         return False
     result = subprocess.run(
@@ -1361,6 +1364,17 @@ def _inspect_runtime(compose_cmd: list[str]) -> str | None:
         return "docker"
     # Last-ditch fallback.
     return shutil.which("podman") or shutil.which("docker")
+
+
+def runtime_cli() -> str | None:
+    """The container runtime CLI the apply path drives: the one matching its
+    compose command (podman-compose → podman, docker compose → docker), so a
+    host with both CLIs reaches the containers the apply started. None when
+    there is no compose command or no matching CLI."""
+    try:
+        return _inspect_runtime(_detect_compose_cmd())
+    except ApplyError:
+        return None
 
 
 def _parse_ps_output(stdout: str) -> dict[str, str]:

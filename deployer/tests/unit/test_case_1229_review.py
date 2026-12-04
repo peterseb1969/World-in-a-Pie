@@ -106,7 +106,7 @@ class TestProxyReloadFollowsWhatTheProxyServes:
     ) -> None:
         first = _apply_compose(tmp_path, "edge-v2", reload_ok=False)
         assert first.call_count == 1
-        assert "test-install_wip-caddy is still serving its previous Caddyfile" in capsys.readouterr().err
+        assert "test-install_wip-caddy did not take its new Caddyfile" in capsys.readouterr().err
         # The file on disk is already v2; the proxy is not.
         second = _apply_compose(tmp_path, "edge-v2")
         assert second.call_args_list == [(("test-install_wip-caddy",),)]
@@ -415,7 +415,7 @@ def test_a_refused_reload_keeps_the_old_config_and_is_retried(
         "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile",
     ]]
     err = capsys.readouterr().err
-    assert "tc01_wip-caddy is still serving its previous Caddyfile" in err
+    assert "tc01_wip-caddy did not take its new Caddyfile" in err
     assert "was not restarted" in err
     assert not (tmp_path / _PROXY_DELIVERED_FILE).exists()
 

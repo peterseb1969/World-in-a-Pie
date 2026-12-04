@@ -341,7 +341,7 @@ def _dev_render_notes(
             ):
                 notes.append(
                     f"{c.metadata.name}: its source is mounted but it does not "
-                    f"hot-reload; after an edit, `podman restart {install}_wip-{c.metadata.name}`."
+                    f"hot-reload; after an edit, `wip-deploy restart {c.metadata.name} --name {install}`."
                 )
     enabled = {r.name for r in deployment.spec.apps if r.enabled}
     for a in apps:

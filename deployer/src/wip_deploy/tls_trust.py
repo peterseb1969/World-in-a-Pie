@@ -9,15 +9,17 @@ went out with verification off.
 `trust_anchor` names what to verify against instead:
 
 - `letsencrypt` and `external`: the system's trust store. An external
-  terminator with a private CA then fails verification, which the callers
-  treat as "could not ask", never as a reason to retry unverified.
+  terminator with a private CA then fails verification. The pre-apply checks,
+  `rotate-key` and `add-app` report their check as not run ("could not ask");
+  `verify --security --live` reports a failed check. None retries unverified.
 - `internal` (compose and dev): the root CA the install's own Caddy issued,
   read from its `wip-caddy` container (what `wip-deploy export-ca` reads).
 - `self-signed` (k8s): the certificate the deployer itself put in the
   install's TLS Secret.
 
 When no anchor can be had — the first install, before Caddy has made its CA;
-a cluster that cannot be asked — it returns `Untrusted` with the reason, and
+a cluster that cannot be asked, or was never selected — it returns
+`Untrusted` with the reason, and
 the caller skips the request that would carry the key and says so. The key
 is never sent unverified.
 """
@@ -72,7 +74,7 @@ def _caddy_root_ca(deployment: Deployment) -> str | Untrusted:
 
 
 def _tls_secret_cert(deployment: Deployment) -> str | Untrusted:
-    from wip_deploy.kube import kubectl
+    from wip_deploy.kube import KubeError, kubectl
 
     k8s = deployment.spec.platform.k8s
     if k8s is None:
@@ -83,6 +85,8 @@ def _tls_secret_cert(deployment: Deployment) -> str | Untrusted:
              "-o", r"jsonpath={.data.tls\.crt}"],
             capture_output=True, text=True, timeout=_KUBECTL_TIMEOUT_SECONDS,
         )
+    except KubeError as e:
+        return Untrusted(f"the install's cluster could not be asked ({e})")
     except (OSError, subprocess.TimeoutExpired) as e:
         return Untrusted(f"the install's TLS Secret could not be read ({type(e).__name__})")
     if proc.returncode != 0 or not proc.stdout.strip():
