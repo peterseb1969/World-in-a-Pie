@@ -60,6 +60,14 @@ def _repos(tmp_path: Path) -> tuple[Path, Path]:
     _commit(seed, "components/fake/requirements.txt", "-e ../../libs/shared\n", "reqs")
     _commit(seed, "libs/shared/src/shared.py", "y = 1\n", "lib")
     _commit(seed, "components/other/src/other.py", "z = 1\n", "other")
+    # A stdlib-only component (app-edge shape): no requirements.txt, so the
+    # wrapper installs nothing beside pytest.
+    _commit(seed, "components/plain/src/plain.py", "p = 1\n", "no reqs")
+    # A lib with no requirements.txt of its own (wip-auth shape).
+    _commit(seed, "libs/wip-auth/pyproject.toml", '[project]\nname = "wip-auth"\n', "auth")
+    # The committed OpenAPI document a service's spec gate compares against.
+    _commit(seed, "schemas/fake.json", '{"paths": {}}\n', "spec")
+    _commit(seed, "components/mcp-server/src/wip_mcp/__init__.py", "", "mcp")
     _git(seed, "push", "-q", "origin", "develop")
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     for clone in (mine, theirs):
@@ -89,6 +97,45 @@ class TestWatchPaths:
         # the pins a run installs under and the type check it ends with
         assert "constraints-api.txt" in paths and "scripts/check-types.sh" in paths
         assert "components/other" not in paths
+
+    def test_a_component_watches_the_registry_its_install_pulls_in(self, tmp_path):
+        # wip-test.sh installs components/registry/requirements.txt into the
+        # shared venv beside every component's own, and the service suites
+        # import registry source.
+        mine, _ = _repos(tmp_path)
+        assert "components/registry" in upstream_overlap.watch_paths(mine, "fake")
+
+    def test_a_component_without_requirements_does_not(self, tmp_path):
+        # The wrapper returns before the install for a stdlib-only component,
+        # so the registry never enters its venv.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "plain")
+        assert "components/plain" in paths
+        assert "components/registry" not in paths
+
+    def test_wip_auth_watches_the_registry_of_its_ci_recipe(self, tmp_path):
+        # wip-auth has no requirements.txt; its recipe adds the registry deps
+        # its transport-injection tests import.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "wip-auth")
+        assert "libs/wip-auth" in paths
+        assert "components/registry" in paths
+
+    def test_a_service_watches_its_committed_spec(self, tmp_path):
+        # A spec gate compares the document the app builds with schemas/, so a
+        # change there invalidates the run even when no source moved.
+        mine, _ = _repos(tmp_path)
+        assert "schemas/fake.json" in upstream_overlap.watch_paths(mine, "fake")
+        assert not any(p.startswith("schemas/")
+                      for p in upstream_overlap.watch_paths(mine, "plain"))
+
+    def test_the_mcp_server_watches_the_whole_spec_directory(self, tmp_path):
+        # Its tool schemas are generated from every spec committed there, so a
+        # document belonging to another service invalidates this run too.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "mcp-server")
+        assert "components/mcp-server" in paths
+        assert "schemas" in paths
 
     def test_all_watches_everything(self, tmp_path):
         mine, _ = _repos(tmp_path)
@@ -121,6 +168,28 @@ class TestOverlapCheck:
         mine, theirs = _repos(tmp_path)
         _push(theirs, "libs/shared/src/shared.py")
         assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_the_registry_overlaps(self, tmp_path):
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "components/registry/src/registry/models.py")
+        assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_the_committed_spec_overlaps(self, tmp_path):
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/fake.json")
+        assert _check(mine, "fake").returncode == 75
+
+    def test_a_commit_touching_an_unwatched_spec_does_not(self, tmp_path):
+        # plain has no document of its own under schemas/.
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/plain.json")
+        assert _check(mine, "plain").returncode == 0
+
+    def test_a_commit_touching_another_service_spec_overlaps_the_mcp_server(self, tmp_path):
+        # That suite regenerates its tool schemas from every spec in schemas/.
+        mine, theirs = _repos(tmp_path)
+        _push(theirs, "schemas/other.json")
+        assert _check(mine, "mcp-server").returncode == 75
 
     def test_an_unrelated_commit_does_not(self, tmp_path):
         mine, theirs = _repos(tmp_path)
