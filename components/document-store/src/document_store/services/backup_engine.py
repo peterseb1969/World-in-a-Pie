@@ -2461,9 +2461,9 @@ def _refuse_unresolved_references(
     be answerable for: an edge document ``drop_unresolved_edges`` left out
     because its endpoint is not on this install. Such an edge is a document, so
     this rides a refusal only when a document is missing. It sends the operator
-    to the job's warnings, which say how many edges were left out that way: a
-    refused merge stores no result, so that count is all the record holds of
-    them.
+    to the job's warnings, which say how many edges were left out that way: this
+    refusal carries no structured account, so that count is all the record holds
+    of them.
     """
     more = f" and {total - 5} more" if total > 5 else ""
     message = (

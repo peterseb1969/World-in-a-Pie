@@ -4,7 +4,7 @@ The general reference refusal names an edge document the merge itself left out
 under drop_unresolved_edges only when a missing document is among what it
 names: an edge left out is a document, so a terms or template refusal cannot be
 about one. That advice points at the job's warnings, which say how many edges
-were left out that way — a refusal carries no structured account, so the
+were left out that way — this refusal carries no structured account, so the
 per-edge list the plan assembled is not on the job record.
 
 Provenance: CASE-1194 (3-R11, 3-R12), CASE-1441 (G38 row 7), CASE-1481 (G80
