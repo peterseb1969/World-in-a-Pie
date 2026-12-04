@@ -6,7 +6,9 @@ when the caller happened to pass `namespace` — omitting it searched every
 namespace with no check at all. CASE-579 routes both through
 `resolve_namespace_filter` (the `list_templates` contract): explicit
 namespace → permission-checked single-namespace scope; omitted → search
-restricted to the caller's accessible namespaces (superadmin unrestricted).
+restricted to the caller's accessible namespaces. Either way the filter is a
+`namespace $in` list, an administrator's included: there is no unrestricted
+filter, because a namespace closed to everyone must drop out of every listing.
 
 Three assertions per route, mirroring the CASE-386 test shape:
 
@@ -66,8 +68,9 @@ _NS_IDS = ["namespace_omitted", "namespace_explicit"]
 @pytest.mark.parametrize("label,call", SPECS, ids=_IDS)
 @pytest.mark.asyncio
 async def test_admin_passthrough(label, call, params, client: AsyncClient, auth_headers: dict):
-    """Admin keys pass the gate (superadmin short-circuit) with or without
-    an explicit namespace — the new gating is transparent to admin callers."""
+    """Admin keys pass the gate with or without an explicit namespace: the
+    Registry answers them admin on every namespace except one closed to
+    everyone, so the new gating is transparent to admin callers."""
     value = f"CASE579_ADMIN_{label.upper()}"
     await _seed(client, auth_headers, value)
 
