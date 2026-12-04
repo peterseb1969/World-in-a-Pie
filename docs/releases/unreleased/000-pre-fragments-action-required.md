@@ -5849,7 +5849,7 @@ rendered `api-keys.json`. Now:
   they never read it;
 - `rotate-key` names the secret file instead of printing the new key;
   `--show-key` prints it. For a declared key it says how the key arrives,
-  and its post-rotation check waits up to 150 s;
+  and its post-rotation check waits about three minutes;
 - an MCP server configured with `WIP_API_KEY_FILE` follows a rotated key
   file: outbound calls use the new key and the network transports accept it,
   without a reconnect.
