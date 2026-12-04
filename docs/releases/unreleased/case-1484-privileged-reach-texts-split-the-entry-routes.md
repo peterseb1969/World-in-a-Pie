@@ -30,8 +30,8 @@ The failure-modes table no longer sends a key that gets 403 on every call to
 `wip-services`: at a store's per-namespace check such a key reaches no further
 than its grant rows, and with none it still sees no namespace. The cure is a
 `namespaces` list, on which key creation writes a grant (`read`, unless the call
-grants more). `wip-admins` answers it another way, by being admin wherever a namespace is not
-locked for deletion.
+grants more). `wip-admins` answers it another way, by being admin wherever a
+namespace is not locked for deletion.
 
 **Action:** none — no gate moved. The routes behaved this way before and do now;
 what was wrong was the words describing them.
