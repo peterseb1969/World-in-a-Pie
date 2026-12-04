@@ -6,8 +6,9 @@ docs/releases/unreleased/ and edits no shared release file, so parallel lanes
 write their notes to different files and adding a note does not conflict on
 rebase. The 000-pre-fragments-*.md files are the exception: they take a
 correction of what they already state, one per commit, naming the case. Nothing
-is appended to them, so the only overlap there is two lanes correcting the same
-entry, and the lane that rebases second resolves it (the rule and its limits:
+is appended to them, but corrections can still overlap, such as two lanes
+correcting the same entry, and the lane that rebases second resolves it (the
+rule and its limits:
 docs/releases/unreleased/README.md). There is no docs/releases/unreleased.md
 any more; `preview` renders it on demand.
 
