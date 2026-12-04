@@ -402,6 +402,47 @@ async def test_after_one_outage_a_bulk_delete_asks_the_registry_no_more(
 
 
 @pytest.mark.asyncio
+async def test_after_one_outage_an_item_that_needs_no_registry_keeps_its_answer(
+    client: AsyncClient, auth_headers: dict, registry, monkeypatch,
+):
+    # A document already deleted needs no Registry to be deleted again:
+    # it answers "deleted" after an earlier item's outage.
+    first, second = (r["document_id"] for r in await _post(client, auth_headers, "750000001", "750000002"))
+    assert (await _delete(client, auth_headers, second))[0]["status"] == "deleted"
+    _unreachable(monkeypatch, registry, "deactivate")
+    results = await _delete(client, auth_headers, first, second)
+    assert results[0]["status"] == "error", results
+    assert results[0]["details"] == {"rule": "registry_unavailable"}
+    assert results[1]["status"] == "deleted", results
+    assert registry.calls["deactivate"][-1:] == [[first]]
+    assert await _active(first)
+
+
+@pytest.mark.asyncio
+async def test_after_one_outage_an_older_active_version_is_refused_without_asking(
+    client: AsyncClient, auth_headers: dict, registry, monkeypatch,
+):
+    # The latest row is inactive but an older one is active: the soft delete
+    # would retire that one and ask the Registry, so it is refused unasked.
+    first, second = (r["document_id"] for r in await _post(client, auth_headers, "760000001", "760000002"))
+    resp = await client.post(URL, headers=auth_headers, json=[
+        {"namespace": "wip", "template_id": PERSON, "data": _person("760000002", "Jane")},
+    ])
+    assert resp.json()["results"][0]["version"] == 2, resp.text
+    collection = Document.get_motor_collection()
+    await collection.update_one({"document_id": second, "version": 2},
+                                {"$set": {"status": DocumentStatus.INACTIVE.value}})
+    await collection.update_one({"document_id": second, "version": 1},
+                                {"$set": {"status": DocumentStatus.ACTIVE.value}})
+    _unreachable(monkeypatch, registry, "deactivate")
+    results = await _delete(client, auth_headers, first, second)
+    assert [r["status"] for r in results] == ["error", "error"], results
+    assert results[1]["details"] == {"rule": "registry_unavailable"}
+    assert registry.calls["deactivate"] == [[first]]
+    assert await _active(second)
+
+
+@pytest.mark.asyncio
 async def test_a_failed_revival_gives_back_a_concurrent_head_its_retry_retired(
     client: AsyncClient, auth_headers: dict, registry,
 ):

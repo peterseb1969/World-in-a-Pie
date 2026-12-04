@@ -100,6 +100,23 @@ async def test_validate_bulk_survives_a_warm_up_outage(
 
 
 @pytest.mark.asyncio
+async def test_validate_bulk_names_the_dependency_of_an_item_outage(
+    client: AsyncClient, auth_headers: dict, monkeypatch,
+):
+    monkeypatch.setattr(ds, "get_template_store_client", lambda: _Down())
+    monkeypatch.setattr(vs, "get_template_store_client", lambda: _Down())
+    response = await client.post(
+        "/api/document-store/validation/validate-bulk",
+        headers=auth_headers,
+        json={"template_id": "CHAPTER_Q", "namespace": "wip", "items": [{"title": "a"}]},
+    )
+    assert response.status_code == 200, response.text
+    error = response.json()["results"][0]["errors"][0]
+    assert error["code"] == "dependency_unavailable", error
+    assert error["details"] == {"dependency": "template-store"}, error
+
+
+@pytest.mark.asyncio
 async def test_subtypes_meeting_an_outage_refuse_and_are_not_cached(monkeypatch):
     monkeypatch.setattr(vs, "get_template_store_client", lambda: _Down())
     cache: dict[str, list[str]] = {}

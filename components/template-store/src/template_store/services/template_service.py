@@ -3926,9 +3926,11 @@ class TemplateService:
     @staticmethod
     def _partial_activation(
         activation_set: list[Template], activated: list[str], failed: Template, exc: Exception,
+        warnings: list[Any],
     ) -> Any:
         """The answer to an activation that stopped part-way: what was
-        activated, and the drafts left, each to be activated on its own."""
+        activated, the drafts left, each to be activated on its own, and the
+        warnings gathered before it stopped."""
         from ..models.api_models import ActivateTemplateResponse, ActivationDetail, ValidationError
 
         remaining = [t for t in activation_set if t.template_id not in activated]
@@ -3949,7 +3951,7 @@ class TemplateService:
                     f"Still drafts: {', '.join(t.value for t in remaining)}; activate them again."
                 ),
             )],
-            warnings=[],
+            warnings=warnings,
         )
 
     @staticmethod
@@ -4052,7 +4054,9 @@ class TemplateService:
                     await t.save()
             except Exception as e:
                 logger.exception("Activation stopped at %s", t.template_id)
-                return TemplateService._partial_activation(activation_set, activated_ids, t, e)
+                return TemplateService._partial_activation(
+                    activation_set, activated_ids, t, e, warnings,
+                )
             activated_ids.append(t.template_id)
             # A revival the Registry recorded without a synonym another
             # entity took meanwhile: reported, not refused.

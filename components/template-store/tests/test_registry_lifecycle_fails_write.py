@@ -248,3 +248,43 @@ async def test_activating_a_draft_reports_the_registrys_warning(
     body = resp.json()
     assert body["activated"] == [tid], body
     assert {"field": "", "code": "synonym_not_reclaimed", "message": TAKEN} in body["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_an_activation_that_stops_part_way_keeps_the_warnings_gathered(
+    client: AsyncClient, auth_headers: dict, registry, monkeypatch,
+):
+    # The first member is activated with the Registry's warning; the save of
+    # the second fails. The answer still carries the first member's warning.
+    target = {**_declaration("LIFE_TPL_WARN_PART_B"), "status": "draft"}
+    source = {
+        **_declaration("LIFE_TPL_WARN_PART_A"), "status": "draft",
+        "fields": [
+            {"name": "code", "label": "Code", "type": "string", "mandatory": True},
+            {"name": "link", "label": "Link", "type": "reference",
+             "reference_type": "document", "target_templates": ["LIFE_TPL_WARN_PART_B"]},
+        ],
+    }
+    for draft in (target, source):
+        resp = await client.post("/api/template-store/templates", headers=auth_headers, json=[draft])
+        assert resp.json()["results"][0]["status"] == "created", resp.text
+    tid = resp.json()["results"][0]["id"]
+    _warning_on_revive(monkeypatch, registry)
+    real_save = Template.save
+    saves = {"n": 0}
+
+    async def save_then_fail(self, *args, **kwargs):
+        saves["n"] += 1
+        if saves["n"] == 2:
+            raise RuntimeError("mongo went away")
+        return await real_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(Template, "save", save_then_fail)
+    resp = await client.post(
+        f"/api/template-store/templates/{tid}/activate?namespace=wip", headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["total_activated"] == 1, body
+    assert body["errors"][0]["code"] == "activation_incomplete", body
+    assert {"field": "", "code": "synonym_not_reclaimed", "message": TAKEN} in body["warnings"]

@@ -16,7 +16,8 @@ refusal" for every door:
 
 - document-store's bulk doors: a per-item error, `details.rule:
   registry_unavailable` for an outage. After the first outage a bulk delete
-  stops asking the Registry and refuses the remaining items the same way:
+  stops asking the Registry and refuses the remaining items that would ask
+  it (a hard delete, or a soft delete of an active document) the same way:
   each ask of a Registry that hangs cost the client's timeout twice.
 - template-store's bulk doors: a per-item error for a refusal; an outage is
   a 503 for the whole request.

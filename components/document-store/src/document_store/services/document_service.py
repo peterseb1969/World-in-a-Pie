@@ -566,10 +566,12 @@ async def _latest_peer_documents(peer_ids: set[str]) -> dict[str, Document]:
 
 
 async def _can_read_namespace(identity: Any, ns: str, cache: dict[str, str]) -> bool:
-    """Read on a peer's namespace, resolved once per namespace.
+    """Read on a namespace (a peer's on the relationships read, a
+    referrer's on a hard delete), resolved once per namespace.
 
-    A Registry that cannot answer fails the request (503) instead of reading
-    as "no access": the peer would otherwise be reported as not_found.
+    A Registry that cannot answer raises RegistryUnavailableError instead of
+    reading as "no access": a 503 on the read, a registry_error item on a
+    delete.
     """
     from wip_auth.permissions import (
         PERMISSION_UNAVAILABLE,
@@ -583,7 +585,7 @@ async def _can_read_namespace(identity: Any, ns: str, cache: dict[str, str]) -> 
         cache[ns] = await resolve_permission(identity, ns)
     if cache[ns] == PERMISSION_UNAVAILABLE:
         raise RegistryUnavailableError(
-            f"Registry unavailable (read permission on {ns!r} for a peer)", "permission check",
+            f"Registry unavailable (read permission on {ns!r})", "permission check",
         )
     return permission_sufficient(cache[ns], "read")
 
@@ -3428,6 +3430,14 @@ class DocumentService:
             )
         return await self._soft_delete_document(document_id, actor, warnings, actor_note)
 
+    @staticmethod
+    async def has_active_version(document_id: str) -> bool:
+        """Whether any version of the document is active: what a soft
+        delete retires, and so asks the Registry about."""
+        return await Document.find_one(
+            {"document_id": document_id, "status": DocumentStatus.ACTIVE.value},
+        ) is not None
+
     async def _soft_delete_document(
         self, document_id: str, actor: str, warnings: list[str] | None,
         actor_note: str | None = None,
@@ -5653,7 +5663,10 @@ class DocumentService:
                     fields = error_fields(e)
                     responses.append(ValidationResponse(
                         valid=False,
-                        errors=[ValidationError(code=fields["error_code"], message=fields["error"])],
+                        errors=[ValidationError(
+                            code=fields["error_code"], message=fields["error"],
+                            details=fields.get("details"),
+                        )],
                     ))
                     continue
                 responses.append(self._result_to_validation_response(result))

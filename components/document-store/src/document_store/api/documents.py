@@ -995,10 +995,12 @@ async def delete_documents(
     gate = await _batch_write_refusals(identity, items, "id")
     deleted_with = await _hard_delete_exemptions(service, items, identity)
     results = []
-    # Once the Registry did not answer for one item, the rest are refused as
-    # the same outage without asking it again: each ask of a Registry that
-    # hangs costs the client's timeout twice (the call and its undo), one
-    # item after another.
+    # Once the Registry did not answer for one item, the later items that
+    # would ask it (a hard delete, or a soft delete of a document with an
+    # active version) are refused as the same outage without asking it
+    # again: each ask of a Registry that hangs costs the client's timeout
+    # twice (the call and its undo), one item after another. An item that
+    # needs no Registry, such as a repeated soft delete, keeps its own answer.
     registry_down: RegistryUnavailableError | None = None
     for i, item in enumerate(items):
         try:
@@ -1025,7 +1027,9 @@ async def delete_documents(
                     index=i, status="error", id=item.id, error=refusal[0], error_code=refusal[1],
                 ))
                 continue
-            if registry_down is not None:
+            if registry_down is not None and (
+                item.hard_delete or await service.has_active_version(item.id)
+            ):
                 results.append(BulkResultItem(
                     index=i, status="error", id=item.id, **error_fields(registry_down),
                 ))
