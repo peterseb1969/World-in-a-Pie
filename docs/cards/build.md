@@ -3,7 +3,7 @@ docs/technology-stack.md sha256:5590feb0be212b0e reviewed:ab86795d
 docs/ui-guidance.md sha256:8667dff0c17994c4 reviewed:a66e110f
 docs/WIP_DevGuardrails.md sha256:873d346663908ed7 reviewed:a1e48adc
 docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:a2fb9262
-libs/wip-client/README.md sha256:a84b293abfbabba5 reviewed:b0b81044
+libs/wip-client/README.md sha256:63af232d2abe3e16 reviewed:342ab3b2
 libs/wip-react/README.md sha256:06afc78d43905b4b reviewed:b0b81044
 libs/wip-proxy/README.md sha256:e63cb4241bccc1e7 reviewed:4bb50871
 docs/wip-deployable-app-contract.md sha256:f7356a3989065316 reviewed:72f84c5a
