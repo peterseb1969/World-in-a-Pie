@@ -29,7 +29,8 @@ No decision changed.
   emitted nothing but a warning still reads PENDING. The notes name the first
   non-warning event; a test pins that a warning leaves a PENDING job PENDING.
 
-**Action:** none. No verdict, value or decision changed: two served
-descriptions, two comments and two design-doc lines read differently.
-`schemas/document-store.json` is regenerated with the `namespace_map` wording;
-`BackupJob` is not a response model, so the spec never carried its description.
+**Action:** none. No verdict, value or decision changed: one served
+description (`namespace_map`), one model description, two comments and two
+design-doc lines read differently. `schemas/document-store.json` is regenerated
+with the `namespace_map` wording; `BackupJob` is not a response model, so the
+spec never carried its description.
