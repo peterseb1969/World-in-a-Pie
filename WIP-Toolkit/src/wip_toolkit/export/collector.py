@@ -388,9 +388,8 @@ class EntityCollector:
                 f"(first: {missing[0]}). Its namespace was unreadable when the "
                 "export asked — a namespace locked for deletion reads that way "
                 "to every key — or the entity was hard-deleted and its entry "
-                "with it. The archive restores without these rows, so those "
-                "entities will not resolve by their canonical ids or "
-                "synonyms.[/yellow]"
+                "with it. The archive restores without these rows, so they will "
+                "not resolve by their canonical ids or synonyms.[/yellow]"
             )
         return rows
 
