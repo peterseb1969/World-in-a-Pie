@@ -40,7 +40,7 @@ from wip_deploy.apply import (
     apply_compose,
     apply_k8s,
 )
-from wip_deploy.cli import _upgrade_state_payload, app
+from wip_deploy.cli import app
 from wip_deploy.discovery import Discovery, discover
 from wip_deploy.renderers.base import FileTree
 
@@ -121,44 +121,6 @@ class TestProxyReloadFollowsWhatTheProxyServes:
         reload_proxy = _apply_compose(tmp_path, "edge-v1", started=["test-install_wip-caddy"])
         assert reload_proxy.call_count == 0
         assert _apply_compose(tmp_path, "edge-v1").call_count == 0
-
-
-# ────────────────────────────────────────────────────────────────────
-# State steps: loud, and never a traceback
-# ────────────────────────────────────────────────────────────────────
-
-
-class TestStateV3ToV4IsLoud:
-    @pytest.mark.parametrize("value", ["warn", "continue"])
-    def test_a_hand_set_on_timeout_is_dropped_and_named(
-        self, value: str, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        out = _upgrade_state_payload(
-            t1229._v3_state({"wait": True, "timeout_seconds": 300, "on_timeout": value})
-        )
-        assert "on_timeout" not in out["deployment"]["spec"]["apply"]
-        assert f"apply.on_timeout {value!r}" in capsys.readouterr().err
-
-    def test_a_saved_no_wait_is_announced(self, capsys: pytest.CaptureFixture[str]) -> None:
-        out = _upgrade_state_payload(
-            t1229._v3_state({"wait": False, "timeout_seconds": 300, "on_timeout": "fail"})
-        )
-        assert out["deployment"]["spec"]["apply"]["wait"] is True
-        assert "install --no-wait" in capsys.readouterr().err
-
-    def test_the_saved_default_says_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
-        _upgrade_state_payload(
-            t1229._v3_state({"wait": True, "timeout_seconds": 300, "on_timeout": "fail"})
-        )
-        assert capsys.readouterr().err == ""
-
-
-@pytest.mark.parametrize("version,block", [(3, "apply"), (2, "network"), (5, "network"), (4, "network")])
-def test_a_string_block_is_left_for_validation_not_a_traceback(version: int, block: str) -> None:
-    payload = t1229._v3_state({"wait": True, "timeout_seconds": 300})
-    payload["wip_deploy_format_version"] = version
-    payload["deployment"]["spec"][block] = "wait"
-    _upgrade_state_payload(payload)  # no ValueError
 
 
 # ────────────────────────────────────────────────────────────────────

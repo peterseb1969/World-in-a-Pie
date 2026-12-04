@@ -80,7 +80,7 @@ async def test_journal_builds_the_step_without_any_storage_env(client, monkeypat
             yield k
 
     monkeypatch.setattr(svc, "_iter_storage_keys", keys)
-    journal = await svc._build_journal("probe-ns", False, None, [])
+    journal = await svc._build_journal("probe-ns", False, None, [], namespace_id="test-namespace-id")
 
     first = journal.steps[0]
     assert first.store == "file_storage"
@@ -214,7 +214,7 @@ async def test_a_resumed_step_keeps_the_batch_counts_of_earlier_runs(
     from registry.models.deletion_journal import DeletionJournal
 
     prefix = "batch-counts"
-    journal = DeletionJournal(namespace=prefix, status="completed_with_warnings", steps=[
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings", steps=[
         DeletionStep(order=1, store="file_storage", storage_keys=[f"k{i}" for i in range(1500)],
                      status="completed_with_errors", deleted_count=1000,
                      deleted_per_batch=[1000, 0], error="400 refused"),

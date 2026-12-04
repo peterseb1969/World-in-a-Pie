@@ -222,7 +222,7 @@ def _fixture_app_tags(monkeypatch: pytest.MonkeyPatch) -> None:
 def _write_state(install_dir: Path, *, apps: list[str], overrides: dict) -> Path:
     install_dir.mkdir(parents=True, exist_ok=True)
     payload = {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "test-install"},
             "spec": {

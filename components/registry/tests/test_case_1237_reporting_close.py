@@ -52,7 +52,7 @@ def _http(status: int, body: dict | None = None) -> MagicMock:
 @pytest.mark.asyncio
 async def test_closing_in_reporting_is_the_first_step(client, auth_headers, monkeypatch):
     prefix = await _namespace(client, auth_headers)
-    journal = await _svc(monkeypatch)._build_journal(prefix, False, "t", [])
+    journal = await _svc(monkeypatch)._build_journal(prefix, False, "t", [], namespace_id="test-namespace-id")
 
     first = journal.steps[0]
     assert (first.store, first.action) == ("postgresql", mod._CLOSE_REPORTING)
@@ -67,7 +67,7 @@ async def test_closing_in_reporting_is_the_first_step(client, auth_headers, monk
 @pytest.mark.asyncio
 async def test_no_close_step_without_reporting(client, auth_headers, monkeypatch):
     prefix = await _namespace(client, auth_headers)
-    journal = await _svc(monkeypatch, reporting=False)._build_journal(prefix, False, "t", [])
+    journal = await _svc(monkeypatch, reporting=False)._build_journal(prefix, False, "t", [], namespace_id="test-namespace-id")
     assert all(s.store != "postgresql" for s in journal.steps)
     assert journal.steps[0].order == 1
 

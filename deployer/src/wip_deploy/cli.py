@@ -7449,191 +7449,25 @@ def _default_install_dir(name: str) -> Path:
 # ────────────────────────────────────────────────────────────────────
 
 
-# An older file is upgraded on load (`_upgrade_state_payload`), one step per
-# version, and written at the current version by the next persist, so each
-# step runs once per install:
-#   2 — the app edge became an optional module (`_state_v1_to_v2`).
-#   3 — network.app_origins was dropped (`_state_v2_to_v3`).
-#   4 — spec.apply.on_timeout was dropped and a saved `wait: false` reset
-#       (`_state_v3_to_v4`).
-#   5 — the apps-only install shape was retired (`_state_v4_to_v5`).
-#   6 — network.http_port was dropped (`_state_v5_to_v6`).
+# The deployer reads only its current state format; a file written by an older
+# deployer is refused (`_state_version_reason`), and re-specifying the install
+# with `install --reconcile` writes it anew.
 _DEPLOYMENT_JSON_VERSION = 6
 
 
-def _upgrade_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Bring an older deployer-state envelope up to the current format, in
-    memory. Unknown or newer versions are returned unchanged, for the caller's
-    version check to refuse."""
-    if payload.get("wip_deploy_format_version") == 1:
-        payload = _state_v1_to_v2(payload)
-    if payload.get("wip_deploy_format_version") == 2:
-        payload = _state_v2_to_v3(payload)
-    if payload.get("wip_deploy_format_version") == 3:
-        payload = _state_v3_to_v4(payload)
-    if payload.get("wip_deploy_format_version") == 4:
-        payload = _state_v4_to_v5(payload)
-    if payload.get("wip_deploy_format_version") == 5:
-        payload = _state_v5_to_v6(payload)
-    return _drop_wip_namespace_access(payload)
-
-
-def _state_v5_to_v6(payload: dict[str, Any]) -> dict[str, Any]:
-    """Version 5 saved `network.http_port`, a port no target binds or reads
-    (only preflight reserved it and the drift guard compared it). It is gone;
-    every saved state carries it, and the step drops it."""
-    try:
-        network = dict(payload["deployment"]["spec"]["network"])
-    except (KeyError, TypeError, ValueError):
-        # Malformed: leave it for model validation to report.
-        return {**payload, "wip_deploy_format_version": 6}
-    network.pop("http_port", None)
-    spec = {**payload["deployment"]["spec"], "network": network}
-    return {
-        **payload,
-        "deployment": {**payload["deployment"], "spec": spec},
-        "wip_deploy_format_version": 6,
-    }
-
-
-class RetiredInstallShape(ValueError):
-    """A saved install of a shape this deployer no longer supports."""
-
-
-def _state_v4_to_v5(payload: dict[str, Any]) -> dict[str, Any]:
-    """Version 4 could save an apps-only install: `modules.suppress_core`
-    (no local backend), `network.remote_wip_url` (the WIP its apps talked to)
-    and `network.external_ca_mount` (that WIP's CA, from a bootstrap bundle).
-    Apps-only is retired: an app that runs away from its WIP is attached to it
-    through the app edge instead. Every saved state carries the three fields at
-    their defaults, which are dropped; a state saved as apps-only, or pointed
-    at a remote WIP, is refused (RetiredInstallShape) with that path named.
-    The external-CA flag was set from a file at each render, never chosen, so
-    it is dropped whatever it held."""
-    try:
-        spec = payload["deployment"]["spec"]
-        modules = dict(spec.get("modules") or {})
-        network = dict(spec["network"])
-    except (KeyError, TypeError, ValueError, AttributeError):
-        # Malformed: leave it for model validation to report.
-        return {**payload, "wip_deploy_format_version": 5}
-    if modules.pop("suppress_core", False):
-        raise RetiredInstallShape(
-            "this install is apps-only (its apps talk to a remote WIP with no "
-            "backend here), which wip-deploy no longer supports. Attach the apps "
-            "to the WIP they use instead: run them with their own deployment and "
-            "have that WIP's platform admin record them (app-edge module, `POST "
-            "/api/registry/attachments`). Remove this install with `wip-deploy "
-            "nuke --name <install> --remove-data --remove-secrets`: its secret "
-            "store holds the remote WIP's api-key, which a later install into the "
-            "same store would otherwise take as its own master key."
+def _state_version_reason(target: Path, version: Any) -> str:
+    """Why a state file at another format version is not read."""
+    if isinstance(version, int) and version < _DEPLOYMENT_JSON_VERSION:
+        return (
+            f"{target} carries format version {version}, written by an older "
+            f"wip-deploy; this deployer reads only version {_DEPLOYMENT_JSON_VERSION}. "
+            "Re-specify the install with `wip-deploy install --name <install> … "
+            "--reconcile` and the flags it was installed with"
         )
-    if network.get("remote_wip_url"):
-        raise RetiredInstallShape(
-            f"this install runs its own WIP but points its apps at another one "
-            f"(network.remote_wip_url = {network['remote_wip_url']!r}), which "
-            "wip-deploy no longer supports. Its data and backend are untouched: "
-            "re-install it with the same flags minus --remote-wip "
-            "(`wip-deploy install --name <install> … --reconcile`), so its apps "
-            "use this install's WIP, or attach them to the other WIP (app-edge "
-            "module, `POST /api/registry/attachments`)."
-        )
-    network.pop("remote_wip_url", None)
-    network.pop("external_ca_mount", None)
-    spec = {**spec, "modules": modules, "network": network}
-    return {
-        **payload,
-        "deployment": {**payload["deployment"], "spec": spec},
-        "wip_deploy_format_version": 5,
-    }
-
-
-def _state_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
-    """Version 3 saved `spec.apply.on_timeout`, and kept `install --no-wait` as
-    `spec.apply.wait: false`. A health wait that runs out now always fails the
-    apply, so the field is gone and is dropped whatever it held; a value other
-    than the saved default "fail" (only a hand edit could set one) is
-    announced. `--no-wait` now belongs to its own run, and nothing else ever
-    set `wait` to false, so a saved false becomes true, announced too: later
-    applies wait again. Loud, never silent, as `_drop_wip_namespace_access`."""
-    try:
-        apply_spec = payload["deployment"]["spec"]["apply"]
-    except (KeyError, TypeError):
-        return {**payload, "wip_deploy_format_version": 4}
-    if not isinstance(apply_spec, dict):
-        # Malformed: leave it for model validation to report.
-        return {**payload, "wip_deploy_format_version": 4}
-    apply_spec = dict(apply_spec)
-    metadata = payload["deployment"].get("metadata")
-    install = metadata.get("name", "?") if isinstance(metadata, dict) else "?"
-    on_timeout = apply_spec.pop("on_timeout", "fail")
-    if on_timeout != "fail":
-        typer.echo(
-            f"warning: install {install!r} is saved with apply.on_timeout "
-            f"{on_timeout!r}, a setting that no longer exists — dropping it. A "
-            "health wait that runs out now always fails the apply.",
-            err=True,
-        )
-    if apply_spec.get("wait") is False:
-        apply_spec["wait"] = True
-        typer.echo(
-            f"warning: install {install!r} was saved by `install --no-wait`, which "
-            "made every later apply skip the health wait and the post-install "
-            "hooks. The flag now covers its own run only: redeploy, add-app and "
-            "the other applies wait for health again.",
-            err=True,
-        )
-    spec = {**payload["deployment"]["spec"], "apply": apply_spec}
-    return {
-        **payload,
-        "deployment": {**payload["deployment"], "spec": spec},
-        "wip_deploy_format_version": 4,
-    }
-
-
-def _state_v2_to_v3(payload: dict[str, Any]) -> dict[str, Any]:
-    """Version 2 chose where apps were served (network.app_origins: path or
-    subdomain). Every app is now served at the root of its own origin, so the
-    choice is dropped; an install saved with path moves to app origins on
-    its next apply, and one whose hostname cannot carry them is refused
-    there, naming why."""
-    try:
-        network = dict(payload["deployment"]["spec"]["network"])
-    except (KeyError, TypeError, ValueError):
-        # Malformed: leave it for model validation to report.
-        return {**payload, "wip_deploy_format_version": 3}
-    network.pop("app_origins", None)
-    spec = {**payload["deployment"]["spec"], "network": network}
-    return {
-        **payload,
-        "deployment": {**payload["deployment"], "spec": spec},
-        "wip_deploy_format_version": 3,
-    }
-
-
-def _state_v1_to_v2(payload: dict[str, Any]) -> dict[str, Any]:
-    """Version 1 had no app-edge module: every install with the auth gateway
-    on and core not suppressed ran the edge. Such an install gets `app-edge`
-    in modules.optional, so the next apply keeps serving its attached apps;
-    any other install never had an edge and gets none. After this, the module
-    list alone decides, and a later `remove-module app-edge` sticks."""
-    try:
-        spec = payload["deployment"]["spec"]
-        had_edge = bool(spec["auth"]["gateway"]) and not spec.get("modules", {}).get(
-            "suppress_core", False
-        )
-    except (KeyError, TypeError, AttributeError):
-        # Malformed: leave it for model validation to report.
-        return {**payload, "wip_deploy_format_version": 2}
-    if had_edge:
-        modules = dict(spec.get("modules") or {})
-        optional = list(modules.get("optional") or [])
-        if APP_EDGE_MODULE not in optional:
-            optional.append(APP_EDGE_MODULE)
-        modules["optional"] = optional
-        spec = {**spec, "modules": modules}
-        payload = {**payload, "deployment": {**payload["deployment"], "spec": spec}}
-    return {**payload, "wip_deploy_format_version": 2}
+    return (
+        f"{target} carries format version {version!r}; this deployer "
+        f"expects {_DEPLOYMENT_JSON_VERSION}"
+    )
 
 
 def _drop_wip_namespace_access(payload: dict[str, Any]) -> dict[str, Any]:
@@ -7821,9 +7655,8 @@ def _cwd_repo_root(*, exit_code: int = 1) -> Path:
 
 
 def _load_deployment(install_dir: Path) -> Deployment:
-    """Load a previously-persisted Deployment, upgrading an older format
-    version in memory. Refuses missing or unknown-version files with an
-    actionable error."""
+    """Load a previously-persisted Deployment. Refuses a missing file, or one
+    at another format version, with an actionable error."""
     target = install_dir / _DEPLOYMENT_STATE_FILENAME
     # Fall back to the legacy filename so installs done with the
     # earlier CASE-294 build can still --diff. _persist_deployment
@@ -7844,20 +7677,11 @@ def _load_deployment(install_dir: Path) -> Deployment:
     except json.JSONDecodeError as e:
         typer.echo(f"error: {target} is not valid JSON: {e}", err=True)
         raise typer.Exit(2) from e
-    try:
-        payload = _upgrade_state_payload(payload)
-    except RetiredInstallShape as e:
-        typer.echo(f"error: {target}: {e}", err=True)
-        raise typer.Exit(2) from e
     version = payload.get("wip_deploy_format_version")
     if version != _DEPLOYMENT_JSON_VERSION:
-        typer.echo(
-            f"error: {target} is version {version!r}; this deployer "
-            f"expects {_DEPLOYMENT_JSON_VERSION}. Re-run `wip-deploy "
-            "install` to refresh.",
-            err=True,
-        )
+        typer.echo(f"error: {_state_version_reason(target, version)}.", err=True)
         raise typer.Exit(2)
+    payload = _drop_wip_namespace_access(payload)
     try:
         return Deployment.model_validate(payload["deployment"])
     except Exception as e:
@@ -7865,28 +7689,8 @@ def _load_deployment(install_dir: Path) -> Deployment:
         raise typer.Exit(2) from e
 
 
-def _without_retired_shape(payload: dict[str, Any]) -> dict[str, Any]:
-    """The state with the retired install shape's fields removed, for a
-    teardown: nuke needs the install's target, cluster and secret store, which
-    the retired fields do not change, and refusing to read the state would
-    leave the install the refusal tells the operator to remove impossible to
-    remove."""
-    try:
-        spec = dict(payload["deployment"]["spec"])
-    except (KeyError, TypeError):
-        return payload
-    spec["modules"] = {
-        k: v for k, v in dict(spec.get("modules") or {}).items() if k != "suppress_core"
-    }
-    spec["network"] = {
-        k: v for k, v in dict(spec.get("network") or {}).items()
-        if k not in ("remote_wip_url", "external_ca_mount")
-    }
-    return {**payload, "deployment": {**payload["deployment"], "spec": spec}}
-
-
 def _previous_deployment_or_unreadable(
-    install_dir: Path, *, teardown: bool = False,
+    install_dir: Path,
 ) -> tuple[Deployment | None, str | None]:
     """(deployment, None) when the state reads; (None, None) when there is no
     state at all — a first install, with nothing to compare against; and
@@ -7908,18 +7712,10 @@ def _previous_deployment_or_unreadable(
         payload = json.loads(target.read_text())
     except (json.JSONDecodeError, OSError) as e:
         return None, f"{target} is not readable ({type(e).__name__}: {e})"
-    if teardown:
-        payload = _without_retired_shape(payload)
-    try:
-        payload = _upgrade_state_payload(payload)
-    except RetiredInstallShape as e:
-        return None, f"{target}: {e}"
     version = payload.get("wip_deploy_format_version")
     if version != _DEPLOYMENT_JSON_VERSION:
-        return None, (
-            f"{target} carries format version {version!r}; this deployer "
-            f"expects {_DEPLOYMENT_JSON_VERSION}"
-        )
+        return None, _state_version_reason(target, version)
+    payload = _drop_wip_namespace_access(payload)
     try:
         return Deployment.model_validate(payload["deployment"]), None
     except Exception as e:
@@ -8017,10 +7813,9 @@ def _park_unreadable_state(install_dir: Path) -> None:
 
 def _load_for_teardown(install_dir: Path) -> Deployment | None:
     """The saved Deployment as nuke reads it: like
-    `_try_load_previous_deployment`, but a state of a retired install shape is
-    read without the retired fields instead of refused, since removing such
-    an install is exactly what the refusal asks for."""
-    deployment, reason = _previous_deployment_or_unreadable(install_dir, teardown=True)
+    `_try_load_previous_deployment`, but a state it cannot read is named in a
+    warning."""
+    deployment, reason = _previous_deployment_or_unreadable(install_dir)
     if reason is not None:
         typer.echo(f"warning: {reason}", err=True)
     return deployment

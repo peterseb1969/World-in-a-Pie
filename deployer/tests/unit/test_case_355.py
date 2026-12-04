@@ -208,7 +208,7 @@ def _write_state(
     if target != "dev":
         platform = {"compose": {"data_dir": str(install_dir / "data")}}
     payload = {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": name},
             "spec": {

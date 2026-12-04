@@ -35,7 +35,7 @@ def _write_deployment_state(install_dir: Path, *, target: str = "compose") -> No
         {"k8s": {}} if target == "k8s" else {"compose": {"data_dir": "/tmp/wip-test-data"}}
     )
     payload = {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "test-install"},
             "spec": {

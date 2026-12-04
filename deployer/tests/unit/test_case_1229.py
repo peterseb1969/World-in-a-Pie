@@ -197,14 +197,8 @@ class TestNoWaitIsNotGreen:
 # Item 2: --no-wait belongs to its own run; on_timeout is gone
 # ────────────────────────────────────────────────────────────────────
 
-import json  # noqa: E402
 
-from wip_deploy.cli import (  # noqa: E402
-    _DEPLOYMENT_JSON_VERSION,
-    _for_this_run,
-    _load_deployment,
-    _upgrade_state_payload,
-)
+from wip_deploy.cli import _for_this_run  # noqa: E402
 from wip_deploy.spec.deployment import (  # noqa: E402
     ApplySpec,
     AuthSpec,
@@ -234,12 +228,6 @@ def _deployment() -> Deployment:
     )
 
 
-def _v3_state(apply_block: dict) -> dict:
-    payload = {"wip_deploy_format_version": 3, "deployment": _deployment().model_dump(mode="json")}
-    payload["deployment"]["spec"]["apply"] = apply_block
-    return payload
-
-
 class TestNoWaitIsThisRunOnly:
     def test_the_saved_deployment_still_waits(self) -> None:
         saved = _deployment()
@@ -254,21 +242,7 @@ class TestNoWaitIsThisRunOnly:
         assert _for_this_run(d, no_wait=False) is d
 
 
-class TestStateV3ToV4:
-    def test_saved_fail_is_dropped_and_a_sticky_no_wait_is_cleared(self, tmp_path: Path) -> None:
-        state = _v3_state({"wait": False, "timeout_seconds": 600, "on_timeout": "fail"})
-        out = _upgrade_state_payload(state)
-        assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-        assert out["deployment"]["spec"]["apply"] == {"wait": True, "timeout_seconds": 600}
-
-        (tmp_path / "deployment.deployer-state").write_text(json.dumps(state))
-        loaded = _load_deployment(tmp_path)
-        assert loaded.spec.apply.wait is True
-        assert loaded.spec.apply.timeout_seconds == 600
-
-    # A hand-set warn/continue is dropped with a warning naming it: see
-    # test_case_1229_review.py (it used to be refused at load).
-
+class TestOnTimeoutIsGone:
     def test_the_model_has_no_on_timeout(self) -> None:
         assert "on_timeout" not in ApplySpec.model_fields
 

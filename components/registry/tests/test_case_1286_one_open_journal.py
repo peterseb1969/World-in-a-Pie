@@ -83,7 +83,7 @@ class _FlakyHeartbeats:
 def _stub_build(monkeypatch, svc, journal) -> None:
     """A journal build that returns ``journal`` as if it had counted the
     namespace, and inbound references that need no force."""
-    async def build(prefix_, force, requested_by, inbound_refs, batches):
+    async def build(prefix_, force, requested_by, inbound_refs, batches, *, namespace_id):
         return journal
 
     monkeypatch.setattr(svc, "_build_journal", build)
@@ -95,13 +95,13 @@ def _stub_build(monkeypatch, svc, journal) -> None:
 @pytest.mark.asyncio
 async def test_the_store_holds_one_open_journal_per_namespace(client):
     prefix = _prefix()
-    await DeletionJournal(namespace=prefix, status="in_progress").insert()
+    await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress").insert()
     for status in ("in_progress", "failed"):
         with pytest.raises(DuplicateKeyError):
-            await DeletionJournal(namespace=prefix, status=status).insert()
+            await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status=status).insert()
     # Finished journals are history: any number of them may name the prefix.
-    await DeletionJournal(namespace=prefix, status="completed").insert()
-    await DeletionJournal(namespace=prefix, status="completed_with_warnings").insert()
+    await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed").insert()
+    await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings").insert()
     assert await DeletionJournal.find({"namespace": prefix}).count() == 3
 
 
@@ -126,14 +126,14 @@ async def test_a_resume_that_loses_the_build_race_stores_and_runs_nothing(
 
     loser_batch = str(ObjectId())
 
-    async def build(prefix_, force, requested_by, inbound_refs, batches):
+    async def build(prefix_, force, requested_by, inbound_refs, batches, *, namespace_id):
         batches.append(loser_batch)
         # The deletion stores its journal while this resume builds.
-        await DeletionJournal(
+        await DeletionJournal(namespace_id="test-namespace-id",
             namespace=prefix_, status="in_progress",
             run_token="the-deletion", run_heartbeat=datetime.now(UTC),
         ).insert()
-        return DeletionJournal(namespace=prefix_, steps=[_step(prefix_)])
+        return DeletionJournal(namespace_id="test-namespace-id", namespace=prefix_, steps=[_step(prefix_)])
 
     monkeypatch.setattr(svc, "_check_inbound_references", lambda p: asyncio.sleep(0, []))
     monkeypatch.setattr(svc, "_build_journal", build)
@@ -159,7 +159,7 @@ async def test_a_deletion_meeting_an_unfinished_earlier_one_changes_nothing(
     leaves the namespace as it was and names resume-delete."""
     prefix = _prefix()
     await _namespace(client, auth_headers, prefix)
-    await DeletionJournal(
+    await DeletionJournal(namespace_id="test-namespace-id",
         namespace=prefix, status="failed", steps=[_step(prefix, status="failed", error="x")],
     ).insert()
 
@@ -177,9 +177,9 @@ async def test_a_claim_the_store_refuses_is_not_taken(client, monkeypatch):
     refuses while another journal of the prefix is open: not claimed, and
     answered as running."""
     prefix = _prefix()
-    await DeletionJournal(namespace=prefix, status="failed",
+    await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="failed",
                           requested_at=datetime.now(UTC) - timedelta(hours=1)).insert()
-    newer = DeletionJournal(namespace=prefix, status="completed_with_warnings",
+    newer = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings",
                             steps=[_step(prefix, status="completed_with_errors")])
     await newer.insert()
 
@@ -192,7 +192,7 @@ async def test_a_claim_the_store_refuses_is_not_taken(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_deletion_that_finished_meanwhile_is_not_reported_running(client):
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="completed")
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed")
     await journal.insert()
     answer = await mod._why_not_claimed(journal)
     assert isinstance(answer, ValueError) and "finished" in str(answer)
@@ -201,7 +201,7 @@ async def test_a_deletion_that_finished_meanwhile_is_not_reported_running(client
 @pytest.mark.asyncio
 async def test_a_resume_never_claims_a_journal_this_process_runs(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix)])
     await journal.insert()
     svc = _svc(monkeypatch)
     svc._running.add(str(journal.id))
@@ -215,7 +215,7 @@ async def test_a_resume_never_claims_a_journal_this_process_runs(client, monkeyp
 @pytest.mark.asyncio
 async def test_a_long_step_keeps_its_claim(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix)])
     await journal.insert()
     svc = _svc(monkeypatch)
     monkeypatch.setattr(mod, "_HEARTBEAT_INTERVAL", timedelta(milliseconds=40))
@@ -257,8 +257,8 @@ async def test_existing_duplicates_fail_the_index_build(client):
     await collection.drop_index(name)
     prefix = _prefix()
     try:
-        await DeletionJournal(namespace=prefix, status="in_progress").insert()
-        await DeletionJournal(namespace=prefix, status="failed").insert()
+        await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress").insert()
+        await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="failed").insert()
         with pytest.raises(OperationFailure) as raised:
             await ensure_one_open_journal_index()
         assert raised.value.code == 11000
@@ -278,7 +278,7 @@ async def test_a_heartbeat_that_fails_is_retried_and_the_run_still_cleans_up(
     it up and flushes the caches. Skipped cleanup would leave the deletion
     reading as running here until the process restarts."""
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix)])
     await journal.insert()
     svc = _svc(monkeypatch)
     monkeypatch.setattr(mod, "_HEARTBEAT_INTERVAL", timedelta(milliseconds=20))
@@ -313,7 +313,7 @@ async def test_a_claim_that_cannot_be_released_still_flushes_the_caches(
     """Each part of the run's cleanup stands on its own: a release the store
     refuses must not be the reason other services keep a deleted namespace."""
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix)])
     await journal.insert()
     svc = _svc(monkeypatch)
 
@@ -346,7 +346,7 @@ async def test_a_deletion_that_loses_to_this_namespace_s_stopped_deletion_change
         namespace=prefix, namespace_id=ns.namespace_id, status="failed",
         steps=[_step(prefix, status="failed", error="boom")],
     ).insert()
-    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace=prefix))
+    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace_id="test-namespace-id", namespace=prefix))
 
     r = await client.delete(f"{BASE}/{prefix}", headers=auth_headers)
 
@@ -371,7 +371,7 @@ async def test_a_deletion_that_loses_to_a_live_run_on_this_namespace_changes_not
         run_token="the-other-run", run_heartbeat=datetime.now(UTC),
         steps=[_step(prefix, status="failed", error="boom")],
     ).insert()
-    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace=prefix))
+    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace_id="test-namespace-id", namespace=prefix))
 
     r = await client.delete(f"{BASE}/{prefix}", headers=auth_headers)
 
@@ -394,7 +394,7 @@ async def test_a_deletion_that_loses_to_an_earlier_namespace_of_the_name_changes
         namespace=prefix, namespace_id="NS-the-previous-one", status="failed",
         steps=[_step(prefix, status="failed", error="boom")],
     ).insert()
-    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace=prefix))
+    _stub_build(monkeypatch, api_mod._deletion_service, DeletionJournal(namespace_id="test-namespace-id", namespace=prefix))
 
     r = await client.delete(f"{BASE}/{prefix}", headers=auth_headers)
 

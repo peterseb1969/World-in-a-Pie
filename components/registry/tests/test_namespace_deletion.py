@@ -1101,7 +1101,7 @@ class TestPoisonedJournalHydration:
         from registry.models.deletion_journal import DeletionJournal
 
         journal = DeletionJournal.model_validate(
-            {"namespace": "poisoned", "summary": {"postgres_rows": None,
+            {"namespace": "poisoned", "namespace_id": "test-namespace-id", "summary": {"postgres_rows": None,
                                                   "entries": 7}}
         )
         assert journal.summary == {"postgres_rows": 0, "entries": 7}
@@ -1174,7 +1174,7 @@ class TestJournalStepPersistence:
         from registry.models.deletion_journal import DeletionJournal, DeletionStep
         from registry.services.namespace_deletion import NamespaceDeletionService
 
-        journal = DeletionJournal(
+        journal = DeletionJournal(namespace_id="test-namespace-id",
             namespace="journal-fail",
             steps=[
                 DeletionStep(order=1, store="mongodb",

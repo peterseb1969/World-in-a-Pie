@@ -27,7 +27,6 @@ under.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from unittest.mock import patch
@@ -35,7 +34,6 @@ from unittest.mock import patch
 import pytest
 
 from wip_deploy.build import BuildInputs, build_deployment
-from wip_deploy.cli import _load_deployment, _persist_deployment
 from wip_deploy.config_gen.caddy import generate_caddy_config
 from wip_deploy.discovery import Discovery, discover
 from wip_deploy.renderers.compose_caddy import render_caddyfile
@@ -123,17 +121,6 @@ def test_without_the_edge_there_is_no_wildcard_site(discovery: Discovery) -> Non
 
 
 # ── no mode, no base path ───────────────────────────────────────────────
-
-
-def test_a_saved_spec_loses_its_mode_on_load(tmp_path: Path) -> None:
-    _persist_deployment(_build(), tmp_path, repo_root=REPO_ROOT)
-    state = tmp_path / "deployment.deployer-state"
-    payload = json.loads(state.read_text())
-    payload["wip_deploy_format_version"] = 2
-    payload["deployment"]["spec"]["network"]["app_origins"] = "path"
-    state.write_text(json.dumps(payload))
-    loaded = _load_deployment(tmp_path)
-    assert "app_origins" not in loaded.spec.network.model_dump()
 
 
 def test_an_app_cannot_be_told_a_base_path(tmp_path: Path, discovery: Discovery) -> None:

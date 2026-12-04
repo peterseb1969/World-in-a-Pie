@@ -56,7 +56,7 @@ def _dev_install(tmp_path: Path) -> Path:
     install = tmp_path / "install"
     install.mkdir(parents=True)
     (install / "deployment.deployer-state").write_text(
-        json.dumps({"wip_deploy_format_version": 1, "deployment": _STATE}, indent=2)
+        json.dumps({"wip_deploy_format_version": 6, "deployment": _STATE}, indent=2)
     )
     return install
 

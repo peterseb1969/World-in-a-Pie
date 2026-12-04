@@ -72,7 +72,7 @@ async def test_a_failed_deletion_is_resumed(client, auth_headers, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_degraded_deletion_is_resumed(client, monkeypatch):
     prefix = f"del-{uuid.uuid4().hex[:8]}"
-    journal = DeletionJournal(namespace=prefix, status="completed_with_warnings", steps=[
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings", steps=[
         DeletionStep(order=1, store="mongodb", collection="registry_entries",
                      filter={"namespace": prefix}, status="completed_with_errors",
                      error="was degraded"),
@@ -95,7 +95,7 @@ async def test_a_lock_with_no_journal_gets_one_at_resume(client, auth_headers, m
 @pytest.mark.asyncio
 async def test_a_running_journal_is_not_run_twice(client, auth_headers, monkeypatch):
     prefix = f"del-{uuid.uuid4().hex[:8]}"
-    journal = DeletionJournal(namespace=prefix, steps=[
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, steps=[
         DeletionStep(order=1, store="mongodb", collection="registry_entries",
                      filter={"namespace": prefix}),
     ])
@@ -114,7 +114,7 @@ async def test_file_keys_are_split_across_steps(client, auth_headers, monkeypatc
     svc = _svc(monkeypatch)
     keys = [f"k{i}" for i in range(2500)]
     monkeypatch.setattr(svc, "_iter_storage_keys", _streamed(keys))
-    journal = await svc._build_journal(prefix, False, "t", [])
+    journal = await svc._build_journal(prefix, False, "t", [], namespace_id="test-namespace-id")
     storage = [s for s in journal.steps if s.store == "file_storage"]
     batches = [await mod.step_storage_keys(s) for s in storage]
     assert [len(b) for b in batches] == [1000, 1000, 500]
@@ -126,8 +126,12 @@ async def test_re_creation_is_judged_by_namespace_id(client, monkeypatch):
     prefix = f"del-{uuid.uuid4().hex[:8]}"
     svc = _svc(monkeypatch)
     journal = DeletionJournal(namespace=prefix, namespace_id="same-id")
-    # The deletion's own record: locked before any step runs.
-    await Namespace(prefix=prefix, namespace_id="same-id", status="locked").insert()
+    await journal.insert()
+    # The deletion's own record: locked, and stamped, before any step runs.
+    await Namespace(
+        prefix=prefix, namespace_id="same-id", status="locked",
+        deletion_journal_id=str(journal.id),
+    ).insert()
     assert await svc._namespace_recreated(journal) is False
     await Namespace.get_motor_collection().update_one(
         {"prefix": prefix}, {"$set": {"namespace_id": "another-id", "status": "active"}})
@@ -182,7 +186,7 @@ async def test_the_keys_live_outside_the_journal(client, auth_headers, monkeypat
     keys = [str(uuid.uuid4()) for _ in range(300_000)]
     monkeypatch.setattr(svc, "_iter_storage_keys", _streamed(keys))
 
-    journal = await svc._build_journal(prefix, False, "t", [])
+    journal = await svc._build_journal(prefix, False, "t", [], namespace_id="test-namespace-id")
 
     storage = [s for s in journal.steps if s.store == "file_storage"]
     assert len(storage) == 300 and all(s.storage_keys is None for s in storage)
@@ -217,7 +221,7 @@ async def test_a_resumed_deletion_leaves_a_namespace_created_again_alone(
     templates = Namespace.get_motor_collection().database.client["wip_template_store"]["templates"]
     await templates.insert_one({"namespace": prefix, "template_id": "old"})
     old = await Namespace.find_one({"prefix": prefix})
-    journal = await svc._build_journal(prefix, False, "t", [])
+    journal = await svc._build_journal(prefix, False, "t", [], namespace_id="test-namespace-id")
     journal.namespace_id = old.namespace_id
     journal.status = "failed"
     await journal.insert()

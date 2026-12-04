@@ -10,4 +10,4 @@ cases: [1243]
 **Action:**
 
 - Drop `--http-port` from install scripts; the deployer now refuses it as an unknown option.
-- Saved install state moves to format 6 on the next apply, dropping the field. As before, an older deployer cannot read it.
+- An install saved by an earlier deployer is re-specified before this one acts on it (see the CASE-1566 note); an older deployer cannot read the state this one writes.

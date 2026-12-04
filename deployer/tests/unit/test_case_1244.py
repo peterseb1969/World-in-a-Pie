@@ -23,11 +23,6 @@ from typer.testing import CliRunner
 
 from wip_deploy.build import BuildInputs, build_deployment
 from wip_deploy.cli import (
-    _DEPLOYMENT_JSON_VERSION,
-    RetiredInstallShape,
-    _load_deployment,
-    _previous_deployment_or_unreadable,
-    _upgrade_state_payload,
     app,
 )
 from wip_deploy.config_gen import make_spec_context, resolve_from_spec
@@ -102,129 +97,24 @@ def test_an_app_reaches_the_wip_through_the_router_with_its_own_key(discovery) -
     assert env["WIP_API_KEY"].name == "app-wip-cooking-api-key"
 
 
-# ── saved state: format 5 drops the defaults and refuses an apps-only install ─
+# ── a state an older deployer saved ───────────────────────────────────────
 
 
-def _v4_state(*, suppress_core: bool = False, remote: str | None = None,
-              ca_mount: bool = False) -> dict:
-    payload = {"wip_deploy_format_version": 4, "deployment": _deployment().model_dump(mode="json")}
-    spec = payload["deployment"]["spec"]
-    spec["modules"]["suppress_core"] = suppress_core
-    spec["network"]["remote_wip_url"] = remote
-    spec["network"]["external_ca_mount"] = ca_mount
-    return payload
-
-
-def test_a_full_installs_defaults_are_dropped(tmp_path: Path) -> None:
-    out = _upgrade_state_payload(_v4_state())
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert "suppress_core" not in out["deployment"]["spec"]["modules"]
-    assert not {"remote_wip_url", "external_ca_mount"} & set(out["deployment"]["spec"]["network"])
-    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_v4_state()))
-    assert _load_deployment(tmp_path).spec.network.hostname == "wip-pi.local"
-
-
-@pytest.mark.parametrize("kw", [
-    {"suppress_core": True},
-    {"suppress_core": True, "remote": "https://cloud.example", "ca_mount": True},
-])
-def test_an_apps_only_install_is_refused_with_the_attach_path(
-    tmp_path: Path, kw: dict, capsys: pytest.CaptureFixture[str]
+def test_nuke_of_an_older_k8s_state_names_the_namespace_to_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with pytest.raises(RetiredInstallShape, match="no longer supports"):
-        _upgrade_state_payload(_v4_state(**kw))
-
-    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_v4_state(**kw)))
-    with pytest.raises(typer.Exit) as exc:
-        _load_deployment(tmp_path)
-    assert exc.value.exit_code == 2
-    err = capsys.readouterr().err
-    assert "apps-only" in err and "attachments" in err
-
-    previous, why = _previous_deployment_or_unreadable(tmp_path)
-    assert previous is None and "apps-only" in (why or "")
-
-
-def test_a_stray_ca_flag_on_a_full_install_is_dropped() -> None:
-    # Set from a file at each render, never chosen: nothing to refuse.
-    out = _upgrade_state_payload(_v4_state(ca_mount=True))
-    assert "external_ca_mount" not in out["deployment"]["spec"]["network"]
-
-
-def test_the_apps_only_refusal_names_the_secrets_to_remove() -> None:
-    # The store holds the remote WIP's api-key; a bare nuke keeps it, and a
-    # later install into the same store would take it as its master key.
-    with pytest.raises(RetiredInstallShape) as refused:
-        _upgrade_state_payload(_v4_state(suppress_core=True))
-    assert "--remove-secrets" in str(refused.value)
-
-
-def test_a_full_install_given_a_remote_wip_is_not_called_apps_only(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(RetiredInstallShape) as refused:
-        _upgrade_state_payload(_v4_state(remote="https://cloud.example"))
-    message = str(refused.value)
-    assert "apps-only" not in message and "nuke" not in message
-    assert "runs its own WIP" in message and "https://cloud.example" in message
-    assert "--reconcile" in message
-
-
-# ── nuke reads a retired state instead of refusing it ───────────────────────
-
-
-def _saved(tmp_path: Path, payload: dict) -> Path:
-    (tmp_path / "deployment.deployer-state").write_text(json.dumps(payload))
-    return tmp_path
-
-
-@pytest.mark.parametrize("kw", [{"suppress_core": True}, {"remote": "https://cloud.example"}])
-def test_teardown_reads_a_retired_state(tmp_path: Path, kw: dict) -> None:
-    from wip_deploy.cli import _load_for_teardown
-
-    install = _saved(tmp_path, _v4_state(**kw))
-    deployment = _load_for_teardown(install)
-    assert deployment is not None
-    assert deployment.spec.network.hostname == "wip-pi.local"
-    # Every other loader still refuses it.
-    assert _previous_deployment_or_unreadable(install)[0] is None
-
-
-def test_nuke_finds_a_retired_installs_own_secret_store(tmp_path: Path) -> None:
-    from wip_deploy.cli import _nuke_secrets_location
-
-    state = _v4_state(suppress_core=True)
-    store = tmp_path / "elsewhere" / "secrets"
-    state["deployment"]["spec"]["secrets"]["location"] = str(store)
-    (tmp_path / "install").mkdir()
-    install = _saved(tmp_path / "install", state)
-
-    location, source = _nuke_secrets_location(install, "old", None, True)
-    assert location == store
-    assert source == "from the install's saved spec"
-
-
-def test_nuke_selects_a_retired_k8s_installs_cluster(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    """A state below the current format is not read: nuke cannot tell which
+    cluster a k8s install lives on, so it stops and names the namespace."""
     import wip_deploy.cli as cli
 
-    # The saved target is read raw (patched to k8s here); what matters is that
-    # the spec nuke needs for the cluster loads despite the retired shape.
-    install = _saved(tmp_path, _v4_state(suppress_core=True))
-    selected: list = []
+    payload = {"wip_deploy_format_version": 4, "deployment": _deployment().model_dump(mode="json")}
+    (tmp_path / "deployment.deployer-state").write_text(json.dumps(payload))
     monkeypatch.setattr(cli, "_read_saved_target_and_namespace", lambda d: ("k8s", "wip"))
-
-    def select(deployment, mutating):
-        selected.append(deployment)
-        raise typer.Exit(0)  # stop before anything is torn down
-
-    monkeypatch.setattr(cli, "_select_cluster_or_exit", select)
-
     with pytest.raises(typer.Exit) as stopped:
-        cli.nuke(name="old", install_dir=install)
-    assert stopped.value.exit_code == 0
-    assert len(selected) == 1
+        cli.nuke(name="old", install_dir=tmp_path)
+    assert stopped.value.exit_code == 2
+    err = capsys.readouterr().err
+    assert "format version 4" in err and "'wip'" in err
 
 
 # ── a render reference nothing can resolve is an operator error ─────────────

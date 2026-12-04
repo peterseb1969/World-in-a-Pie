@@ -132,7 +132,7 @@ def test_nothing_is_named_without_a_previous_render(tmp_path: Path) -> None:
 def _state(install_dir: Path, modules: list[str]) -> None:
     install_dir.mkdir(parents=True, exist_ok=True)
     (install_dir / "deployment.deployer-state").write_text(json.dumps({
-        "wip_deploy_format_version": 2,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "t"},
             "spec": {
@@ -221,7 +221,7 @@ def _k8s_state(install_dir: Path, ranges: dict[str, list[str]] | None = None) ->
     if ranges:
         d.spec.platform.k8s.cluster_ranges = K8sClusterRanges(**ranges)
     (install_dir / "deployment.deployer-state").write_text(json.dumps({
-        "wip_deploy_format_version": 2, "deployment": d.model_dump(mode="json"),
+        "wip_deploy_format_version": 6, "deployment": d.model_dump(mode="json"),
     }))
 
 

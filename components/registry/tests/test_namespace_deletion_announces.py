@@ -24,7 +24,7 @@ def _prefixes(announce: AsyncMock) -> list[str]:
 
 
 async def _journal(prefix: str) -> DeletionJournal:
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace=prefix,
         steps=[DeletionStep(order=1, store="mongodb", collection="registry_entries",
                             filter={"namespace": prefix}, detail="entries")],

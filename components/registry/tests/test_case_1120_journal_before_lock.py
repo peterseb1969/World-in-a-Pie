@@ -55,10 +55,12 @@ async def _abandoned_journal(ns: Namespace, *, force: bool = False) -> DeletionJ
     return journal
 
 
-async def _lock(ns: Namespace) -> None:
-    await Namespace.get_motor_collection().update_one(
-        {"prefix": ns.prefix}, {"$set": {"status": "locked"}},
-    )
+async def _lock(ns: Namespace, journal: DeletionJournal | None = None) -> None:
+    """Lock the namespace, stamped with ``journal`` as a deletion locks it."""
+    fields: dict = {"status": "locked"}
+    if journal is not None:
+        fields["deletion_journal_id"] = str(journal.id)
+    await Namespace.get_motor_collection().update_one({"prefix": ns.prefix}, {"$set": fields})
 
 
 @pytest.mark.asyncio
@@ -89,8 +91,8 @@ async def test_recovery_finishes_a_deletion_whose_run_died_after_the_lock(
     client, auth_headers, monkeypatch,
 ):
     ns = await _namespace(client, auth_headers)
-    await _lock(ns)
     abandoned = await _abandoned_journal(ns, force=True)
+    await _lock(ns, abandoned)
     svc = _svc(monkeypatch)
 
     assert await svc.recover_incomplete_deletions() == 0

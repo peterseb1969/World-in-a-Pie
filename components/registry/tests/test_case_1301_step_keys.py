@@ -49,7 +49,7 @@ def app_key():
 
 
 async def _journal(prefix: str, *steps: DeletionStep, status: str = "in_progress"):
-    journal = DeletionJournal(namespace=prefix, status=status, steps=list(steps))
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status=status, steps=list(steps))
     await journal.insert()
     return journal
 

@@ -49,7 +49,7 @@ _DEV_DEPLOYMENT = {
 def _write_state(install_dir: Path, repo_root: Path) -> None:
     install_dir.mkdir(parents=True, exist_ok=True)
     (install_dir / "deployment.deployer-state").write_text(json.dumps({
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": _DEV_DEPLOYMENT,
         "repo_root": str(repo_root),
     }))

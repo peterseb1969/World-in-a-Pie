@@ -40,7 +40,7 @@ def _step(prefix: str, order: int, **kw) -> DeletionStep:
 @pytest.mark.asyncio
 async def test_a_resume_while_another_run_holds_the_journal_writes_nothing(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace=prefix, status="failed", steps=[_step(prefix, 1, status="failed", error="x")],
         run_token="another-run", run_heartbeat=datetime.now(UTC),
     )
@@ -56,7 +56,7 @@ async def test_a_resume_while_another_run_holds_the_journal_writes_nothing(clien
 @pytest.mark.asyncio
 async def test_a_claim_whose_run_stopped_is_taken_over(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace=prefix, status="in_progress", steps=[_step(prefix, 1)],
         run_token="a-dead-run", run_heartbeat=datetime.now(UTC) - timedelta(hours=1),
     )
@@ -71,7 +71,7 @@ async def test_a_claim_whose_run_stopped_is_taken_over(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_the_loop_does_not_run_a_stale_copy_of_a_finished_journal(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix, 1)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix, 1)])
     await journal.insert()
     stale = await DeletionJournal.get(journal.id)  # read while still in progress
 
@@ -104,7 +104,7 @@ async def test_the_loop_does_not_run_a_stale_copy_of_a_finished_journal(client, 
 @pytest.mark.asyncio
 async def test_a_run_that_lost_its_claim_stops_without_writing(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace=prefix, status="in_progress", steps=[_step(prefix, 1), _step(prefix, 2)],
     )
     await journal.insert()
@@ -130,7 +130,7 @@ async def test_a_run_that_lost_its_claim_stops_without_writing(client, monkeypat
 @pytest.mark.asyncio
 async def test_writes_set_only_the_fields_of_the_step_they_record(client, monkeypatch):
     prefix = _prefix()
-    journal = DeletionJournal(namespace=prefix, status="in_progress", steps=[_step(prefix, 1)])
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="in_progress", steps=[_step(prefix, 1)])
     await journal.insert()
     svc = _svc(monkeypatch)
 

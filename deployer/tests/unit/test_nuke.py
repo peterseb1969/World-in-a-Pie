@@ -847,7 +847,7 @@ class TestHasK8sInstall:
         (install_dir / "deployment.deployer-state").write_text(
             json.dumps(
                 {
-                    "wip_deploy_format_version": 1,
+                    "wip_deploy_format_version": 6,
                     "deployment": {
                         "metadata": {"name": install_dir.name},
                         "spec": {"target": target},

@@ -157,7 +157,9 @@ async def test_the_journal_keeps_the_first_references_and_counts_them_all(client
     refs += [_ref("synonym_link", "b", i) for i in range(600)]
     svc = _svc(monkeypatch)
     monkeypatch.setattr(svc, "_iter_storage_keys", _streamed([]))
-    journal = await svc._build_journal(f"rv-{uuid.uuid4().hex[:8]}", True, None, refs)
+    journal = await svc._build_journal(
+        f"rv-{uuid.uuid4().hex[:8]}", True, None, refs, namespace_id="test-namespace-id",
+    )
 
     assert len(journal.broken_references) == mod._BROKEN_REFS_KEPT
     assert journal.broken_references_truncated is True
@@ -192,7 +194,7 @@ async def test_the_sweep_drops_only_batches_no_step_needs(client):
     })).inserted_id
     needed = (await coll.insert_one({"namespace": prefix, "keys": ["c"], "created_at": old})).inserted_id
     done = (await coll.insert_one({"namespace": prefix, "keys": ["d"], "created_at": old})).inserted_id
-    await DeletionJournal(namespace=prefix, status="failed", steps=[
+    await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="failed", steps=[
         DeletionStep(order=1, store="file_storage", storage_keys_batch=str(needed), status="pending"),
         DeletionStep(order=2, store="file_storage", storage_keys_batch=str(done), status="completed"),
     ]).insert()
@@ -215,7 +217,7 @@ async def test_a_file_step_naming_no_keys_is_degraded(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_rerun_counts_each_object_once_and_steps_left_undone_count(client, monkeypatch):
     prefix = f"rv-{uuid.uuid4().hex[:8]}"
-    journal = DeletionJournal(namespace=prefix, status="completed_with_warnings", steps=[
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings", steps=[
         DeletionStep(order=1, store="file_storage", storage_keys=["k"] * 1000,
                      status="completed_with_errors", deleted_count=600, error="400 refused"),
         DeletionStep(order=2, store="mongodb", collection="registry_entries",

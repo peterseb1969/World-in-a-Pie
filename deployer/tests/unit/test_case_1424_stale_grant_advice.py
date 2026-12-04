@@ -356,7 +356,7 @@ def _stale_song_install(directory: Path) -> Path:
     asked for the master key — with the grant on it, sitting at `directory`."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "deployment.deployer-state").write_text(json.dumps({
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "test-install"},
             "spec": {
@@ -442,7 +442,7 @@ def test_add_app_without_the_flag_keeps_an_existing_grant(tmp_path: Path) -> Non
     exactly why the refusal has to name remove-and-re-add."""
     state = tmp_path / "deployment.deployer-state"
     state.write_text(json.dumps({
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "test-install"},
             "spec": {

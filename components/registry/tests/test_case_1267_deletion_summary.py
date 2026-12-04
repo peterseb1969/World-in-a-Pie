@@ -39,7 +39,7 @@ async def _journal_with_objects(client, monkeypatch, total: int):
 
     monkeypatch.setattr(svc, "_iter_storage_keys", keys)
     monkeypatch.setattr(NamespaceDeletionService, "_execute_step", execute)
-    journal = await svc._build_journal(prefix, False, None, [])
+    journal = await svc._build_journal(prefix, False, None, [], namespace_id="test-namespace-id")
     await journal.insert()
     return svc, journal
 

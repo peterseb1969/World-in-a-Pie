@@ -48,7 +48,7 @@ async def test_postgres_step_refusal_fails_the_journal(client, monkeypatch):
     svc = NamespaceDeletionService()
     svc._postgres_url = "http://unreachable-reporting-sync:8005"
 
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace="ns-x-646",
         steps=[DeletionStep(order=1, store="postgresql", detail="postgres rows")],
     )
@@ -76,7 +76,7 @@ async def test_clean_journal_stays_completed(client, monkeypatch):
     """A journal whose steps all succeed cleanly still terminates as plain
     'completed' — the new status only appears on real degradation."""
     svc = NamespaceDeletionService()
-    journal = DeletionJournal(
+    journal = DeletionJournal(namespace_id="test-namespace-id",
         namespace="ns-clean-646",
         steps=[DeletionStep(order=1, store="mongodb", collection="registry_entries",
                             detail="entries")],

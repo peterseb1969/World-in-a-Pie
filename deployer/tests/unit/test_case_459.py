@@ -61,7 +61,7 @@ def _write_deployment_state(
 ) -> None:
     install_dir.mkdir(parents=True, exist_ok=True)
     payload: dict = {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": _DEPLOYMENT_DICT,
     }
     if repo_root is not None:

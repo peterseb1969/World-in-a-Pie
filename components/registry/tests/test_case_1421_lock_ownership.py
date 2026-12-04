@@ -56,15 +56,14 @@ async def _namespace(client, headers) -> Namespace:
 
 async def _lock_under(prefix: str, namespace_id: str, stamp: str | None) -> None:
     """A namespace record locked for a deletion, as the store holds it. A
-    ``stamp`` of None leaves the field absent, as records locked before locks
-    were stamped hold it."""
+    ``stamp`` of None leaves the field absent."""
     fields: dict = {"status": "locked"}
     if stamp is not None:
         fields["deletion_journal_id"] = stamp
     await Namespace.get_motor_collection().update_one({"prefix": prefix}, {"$set": fields})
 
 
-async def _journal_with_steps(prefix: str, namespace_id: str | None) -> DeletionJournal:
+async def _journal_with_steps(prefix: str, namespace_id: str) -> DeletionJournal:
     """A journal whose run died with its steps stored and its claim given up:
     what the recovery loop picks up."""
     journal = DeletionJournal(
@@ -266,9 +265,28 @@ async def test_a_refused_delete_answers_its_own_status_when_its_journal_sticks(
 
 
 @pytest.mark.asyncio
+async def test_an_unstamped_lock_is_not_its_journals_even_with_the_same_id(
+    client, auth_headers,
+):
+    """Only the stamp names the deletion that owns a lock: a journal of the
+    same namespace id does not resume onto a lock that carries none."""
+    ns = await _namespace(client, auth_headers)
+    await _lock_under(ns.prefix, ns.namespace_id, None)
+    await _entry_in(ns.prefix)
+    await _journal_with_steps(ns.prefix, ns.namespace_id)
+
+    r = await client.post(f"{NS}/{ns.prefix}/resume-delete", headers=auth_headers)
+
+    assert r.status_code == 409, r.text
+    assert await _entries(ns.prefix) == 1
+    kept = await Namespace.find_one({"prefix": ns.prefix})
+    assert kept is not None and kept.status == "locked"
+
+
+@pytest.mark.asyncio
 async def test_a_lock_stamped_by_nobody_is_still_freed_by_resume(client, auth_headers):
-    """A namespace locked before locks carried a stamp, with no journal, is the
-    remedy resume-delete names: it builds the journal and finishes the deletion."""
+    """A namespace locked with no stamp and no journal is freed by
+    resume-delete: it builds the journal and finishes the deletion."""
     ns = await _namespace(client, auth_headers)
     await _lock_under(ns.prefix, ns.namespace_id, None)
 

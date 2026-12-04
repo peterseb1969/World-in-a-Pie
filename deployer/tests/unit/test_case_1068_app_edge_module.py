@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import typer
 import yaml
 from typer.testing import CliRunner
 
@@ -24,9 +25,7 @@ from wip_deploy.cli import (
     _DEPLOYMENT_JSON_VERSION,
     _load_deployment,
     _persist_deployment,
-    _state_v1_to_v2,
     _try_load_previous_deployment,
-    _upgrade_state_payload,
     app,
 )
 from wip_deploy.config_gen.api_keys import APP_EDGE_KEY, app_edge_active, effective_api_keys
@@ -184,12 +183,12 @@ def test_an_explicit_add_stays_for_the_validator_to_refuse(discovery: Discovery)
     assert [m for m in _errors(d, discovery) if APP_EDGE_MODULE in m]
 
 
-# ── The one-time saved-spec migration ─────────────────────────────────
+# ── A saved spec from an older deployer ───────────────────────────────
 
 
-def _v1(*, gateway: bool, optional: list[str] | None = None) -> dict:
+def _saved(*, gateway: bool, optional: list[str] | None = None, version: int = _DEPLOYMENT_JSON_VERSION) -> dict:
     return {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": version,
         "deployment": {
             "metadata": {"name": "old"},
             "spec": {
@@ -211,67 +210,35 @@ def _v1(*, gateway: bool, optional: list[str] | None = None) -> dict:
     }
 
 
-def test_v1_with_the_gateway_keeps_its_edge() -> None:
-    out = _upgrade_state_payload(_v1(gateway=True))
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert out["deployment"]["spec"]["modules"]["optional"] == ["mcp-server", APP_EDGE_MODULE]
+def test_an_older_format_is_refused_by_both_loaders(tmp_path: Path) -> None:
+    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_saved(gateway=True, version=1)))
+    assert _try_load_previous_deployment(tmp_path) is None
+    with pytest.raises(typer.Exit) as refused:
+        _load_deployment(tmp_path)
+    assert refused.value.exit_code == 2
 
 
-@pytest.mark.parametrize("kw", [{"gateway": False}])
-def test_v1_without_an_edge_gets_none(kw: dict) -> None:
-    out = _upgrade_state_payload(_v1(**kw))
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert APP_EDGE_MODULE not in out["deployment"]["spec"]["modules"]["optional"]
-
-
-def test_the_upgrade_does_not_mutate_its_input_and_does_not_duplicate() -> None:
-    raw = _v1(gateway=True, optional=["mcp-server", APP_EDGE_MODULE])
-    before = json.dumps(raw, sort_keys=True)
-    out = _state_v1_to_v2(raw)
-    assert json.dumps(raw, sort_keys=True) == before
-    assert out["deployment"]["spec"]["modules"]["optional"].count(APP_EDGE_MODULE) == 1
-
-
-def test_a_v2_spec_without_the_edge_stays_without_it() -> None:
-    payload = _v1(gateway=True)
-    payload["wip_deploy_format_version"] = 2
-    out = _upgrade_state_payload(payload)
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert out["deployment"]["spec"]["modules"] == payload["deployment"]["spec"]["modules"]
-
-
-def test_an_unknown_version_is_left_for_the_loader_to_refuse(tmp_path: Path) -> None:
-    payload = _v1(gateway=True)
-    payload["wip_deploy_format_version"] = 99
-    assert _upgrade_state_payload(payload) == payload
-    (tmp_path / "deployment.deployer-state").write_text(json.dumps(payload))
+def test_an_unknown_version_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_saved(gateway=True, version=99)))
     assert _try_load_previous_deployment(tmp_path) is None
 
 
-def test_both_loaders_upgrade_and_the_next_persist_writes_the_current_version(tmp_path: Path) -> None:
-    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_v1(gateway=True)))
+def test_a_saved_module_list_is_what_loads(tmp_path: Path) -> None:
+    (tmp_path / "deployment.deployer-state").write_text(json.dumps(_saved(gateway=True)))
     loaded = _load_deployment(tmp_path)
-    assert APP_EDGE_MODULE in loaded.spec.modules.optional
-    previous = _try_load_previous_deployment(tmp_path)
-    assert previous is not None and APP_EDGE_MODULE in previous.spec.modules.optional
-
+    assert APP_EDGE_MODULE not in loaded.spec.modules.optional
+    loaded.spec.modules.optional.append(APP_EDGE_MODULE)
     _persist_deployment(loaded, tmp_path)
     saved = json.loads((tmp_path / "deployment.deployer-state").read_text())
     assert saved["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert APP_EDGE_MODULE in saved["deployment"]["spec"]["modules"]["optional"]
-
-    # The operator removes it; it stays removed on the next load.
-    loaded.spec.modules.optional.remove(APP_EDGE_MODULE)
-    _persist_deployment(loaded, tmp_path)
-    assert APP_EDGE_MODULE not in _load_deployment(tmp_path).spec.modules.optional
+    assert APP_EDGE_MODULE in _load_deployment(tmp_path).spec.modules.optional
 
 
 # ── remove-module app-edge ────────────────────────────────────────────
 
 
 def test_remove_module_app_edge_warns_about_attached_apps(tmp_path: Path) -> None:
-    payload = _v1(gateway=True, optional=["mcp-server", APP_EDGE_MODULE])
-    payload["wip_deploy_format_version"] = 2
+    payload = _saved(gateway=True, optional=["mcp-server", APP_EDGE_MODULE])
     (tmp_path / "deployment.deployer-state").write_text(json.dumps(payload))
     with (
         patch("wip_deploy.apply.stop_and_remove_container") as stop,

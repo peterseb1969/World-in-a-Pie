@@ -781,7 +781,7 @@ class TestStatusDiff:
         legacy.write_text(
             json.dumps(
                 {
-                    "wip_deploy_format_version": 1,
+                    "wip_deploy_format_version": 6,
                     "deployment": d.model_dump(mode="json"),
                 }
             )

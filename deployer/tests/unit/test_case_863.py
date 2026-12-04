@@ -39,7 +39,7 @@ def _write_deployment_state(
     if tag is not None:
         images["tag"] = tag
     payload = {
-        "wip_deploy_format_version": 1,
+        "wip_deploy_format_version": 6,
         "deployment": {
             "metadata": {"name": "test-install"},
             "spec": {

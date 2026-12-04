@@ -57,7 +57,7 @@ def _write_state(
     install_dir: Path, repo_root: str | None, *, target: str = "compose"
 ) -> None:
     install_dir.mkdir(parents=True, exist_ok=True)
-    payload: dict = {"wip_deploy_format_version": 1, "deployment": {
+    payload: dict = {"wip_deploy_format_version": 6, "deployment": {
         **_DEPLOYMENT_DICT, "spec": {**_DEPLOYMENT_DICT["spec"], "target": target},
     }}
     if repo_root is not None:

@@ -22,7 +22,6 @@ import pytest
 import yaml
 
 from wip_deploy.build import BuildInputs, build_deployment
-from wip_deploy.cli import _DEPLOYMENT_JSON_VERSION, _upgrade_state_payload
 from wip_deploy.discovery import Discovery, discover
 from wip_deploy.renderers import render_compose, render_k8s
 from wip_deploy.renderers.compose import conditional_config_paths
@@ -108,13 +107,8 @@ def test_dex_and_garage_config_are_k8s_secrets(disc: Discovery) -> None:
 # ── 5-render R5 ──────────────────────────────────────────────────────────
 
 
-def test_http_port_is_gone_and_a_saved_one_is_dropped(disc: Discovery) -> None:
+def test_http_port_is_gone(disc: Discovery) -> None:
     assert "http_port" not in NetworkSpec.model_fields
-    payload = {"wip_deploy_format_version": 5, "deployment": _deployment("compose").model_dump(mode="json")}
-    payload["deployment"]["spec"]["network"]["http_port"] = 8080
-    out = _upgrade_state_payload(payload)
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION == 6
-    assert "http_port" not in out["deployment"]["spec"]["network"]
 
 
 # ── 5-render R6 ──────────────────────────────────────────────────────────

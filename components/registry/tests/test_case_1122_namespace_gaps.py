@@ -167,7 +167,7 @@ async def test_deletion_removes_only_the_namespaces_own_counters(client, auth_he
     # Named before the prefix rule: a '.' the rule would refuse today.
     tag = uuid.uuid4().hex[:6]
     legacy, neighbour = f"a.{tag}", f"ax{tag}"
-    await Namespace(prefix=legacy, deletion_mode="full").create()
+    await Namespace(prefix=legacy, namespace_id=f"id-{tag}", deletion_mode="full").create()
     await IdCounter(counter_key=f"{legacy}:terms:T", seq=3).create()
     await IdCounter(counter_key=f"{neighbour}:terms:T", seq=7).create()
 

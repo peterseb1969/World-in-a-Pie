@@ -30,7 +30,7 @@ import pytest
 from pydantic import ValidationError as PydanticValidationError
 
 from wip_deploy.build import BuildInputs, build_deployment
-from wip_deploy.cli import _DEPLOYMENT_JSON_VERSION, _load_deployment, _upgrade_state_payload
+from wip_deploy.cli import _DEPLOYMENT_JSON_VERSION, _drop_wip_namespace_access, _load_deployment
 from wip_deploy.config_gen.api_keys import API_KEYS_RENDER_PATH, app_api_key
 from wip_deploy.discovery import Discovery, discover
 from wip_deploy.renderers import render_compose
@@ -120,7 +120,7 @@ def test_a_persisted_spec_carrying_the_grant_is_refused_not_ignored() -> None:
     This is the declaration-level half: nothing can build an `AppRef` holding a
     `wip` access, whether from a manifest, a flag, or a hand-written dict. What
     happens to a spec an older deployer already *saved* is a different question —
-    refusing on load would strand the install, so `_upgrade_state_payload` drops
+    refusing on load would strand the install, so `_drop_wip_namespace_access` drops
     the entry instead; see the sweep tests below.
     """
     with pytest.raises(PydanticValidationError, match="belongs to the platform"):
@@ -170,7 +170,7 @@ def test_a_saved_grant_is_dropped_at_load_and_named_in_the_warning(
     discovery: Discovery, capsys: pytest.CaptureFixture[str]
 ) -> None:
     payload = _state_with_grant(discovery, [{"namespace": "wip", "permission": "write"}])
-    out = _upgrade_state_payload(payload)
+    out = _drop_wip_namespace_access(payload)
 
     assert out["deployment"]["spec"]["apps"][0]["namespace_access"] == []
     assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION, "the sweep is a value fix, not a format change"
@@ -188,10 +188,10 @@ def _spec_without_apps(payload: dict[str, Any]) -> dict[str, Any]:
 def test_the_sweep_does_not_edit_the_callers_payload_in_place(
     discovery: Discovery,
 ) -> None:
-    """`_upgrade_state_payload` hands back a new envelope; the dict it was given
+    """`_drop_wip_namespace_access` hands back a new envelope; the dict it was given
     stays as it was read, so a caller comparing before/after sees the truth."""
     payload = _state_with_grant(discovery, [{"namespace": "wip", "permission": "write"}])
-    _upgrade_state_payload(payload)
+    _drop_wip_namespace_access(payload)
     assert payload["deployment"]["spec"]["apps"][0]["namespace_access"] == [
         {"namespace": "wip", "permission": "write"}
     ]
@@ -245,24 +245,11 @@ def test_the_swept_spec_is_what_gets_written_back(
     assert capsys.readouterr().err.count("namespace access on 'wip'") >= 1
 
 
-def test_an_older_envelope_is_swept_on_the_way_up(
-    discovery: Discovery, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A version-1 state runs the whole chain and still loses the grant."""
-    payload = _state_with_grant(discovery, [{"namespace": "wip", "permission": "write"}])
-    payload["wip_deploy_format_version"] = 1
-    out = _upgrade_state_payload(payload)
-
-    assert out["wip_deploy_format_version"] == _DEPLOYMENT_JSON_VERSION
-    assert out["deployment"]["spec"]["apps"][0]["namespace_access"] == []
-    assert "wip" in capsys.readouterr().err
-
-
 def test_a_state_without_the_entry_is_returned_untouched_and_silent(
     discovery: Discovery, capsys: pytest.CaptureFixture[str]
 ) -> None:
     payload = _state_with_grant(discovery, [{"namespace": "library", "permission": "write"}])
-    assert _upgrade_state_payload(payload) == payload
+    assert _drop_wip_namespace_access(payload) == payload
     assert capsys.readouterr().err == ""
 
 
@@ -276,7 +263,7 @@ def test_the_sweep_matches_wip_exactly_and_keeps_the_others_in_order(
         {"namespace": "wip", "permission": "read"},
         {"namespace": "wipp", "permission": "write"},
     ])
-    out = _upgrade_state_payload(payload)
+    out = _drop_wip_namespace_access(payload)
     kept = out["deployment"]["spec"]["apps"][0]["namespace_access"]
     assert [a["namespace"] for a in kept] == ["wip-kb", "wipp"]
 
@@ -296,7 +283,7 @@ def test_a_malformed_envelope_is_left_for_model_validation_to_report(
 ) -> None:
     """The sweep is a security fix, not a repair shop: it never swallows a
     malformed spec, and never warns about an entry it could not read."""
-    assert _upgrade_state_payload(payload) == payload
+    assert _drop_wip_namespace_access(payload) == payload
     assert capsys.readouterr().err == ""
 
 
@@ -306,7 +293,7 @@ def test_unreadable_metadata_still_loses_the_grant(
     """Naming the install is decoration; the drop itself does not depend on it."""
     payload = _state_with_grant(discovery, [{"namespace": "wip", "permission": "write"}])
     payload["deployment"]["metadata"] = "not-a-mapping"
-    out = _upgrade_state_payload(payload)
+    out = _drop_wip_namespace_access(payload)
 
     assert out["deployment"]["spec"]["apps"][0]["namespace_access"] == []
     err = capsys.readouterr().err

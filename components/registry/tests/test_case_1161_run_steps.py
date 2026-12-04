@@ -25,7 +25,7 @@ def _step(order: int, store: str, *, status: str = "pending", count: int = 0, co
 
 
 async def _journal(*steps: DeletionStep) -> DeletionJournal:
-    journal = DeletionJournal(namespace=f"rs1161-{uuid.uuid4().hex[:6]}", steps=list(steps), status="in_progress")
+    journal = DeletionJournal(namespace_id="test-namespace-id", namespace=f"rs1161-{uuid.uuid4().hex[:6]}", steps=list(steps), status="in_progress")
     await journal.insert()
     return journal
 

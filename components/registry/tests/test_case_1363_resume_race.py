@@ -48,9 +48,12 @@ async def test_a_restore_landing_after_the_resume_check_keeps_its_data(
 
 @pytest.mark.asyncio
 async def test_the_deletions_own_lock_is_not_a_namespace_created_again(client):
-    """The deletion's own locked record, same id, is the one being deleted."""
+    """The deletion's own locked record, stamped with its journal, is the one
+    being deleted."""
     prefix = f"race-{uuid.uuid4().hex[:8]}"
-    await Namespace(prefix=prefix, namespace_id="old-id", status="locked").insert()
-    journal = type("J", (), {"namespace": prefix, "namespace_id": "old-id"})()
+    journal = type("J", (), {"namespace": prefix, "namespace_id": "old-id", "id": "journal-1"})()
+    await Namespace(
+        prefix=prefix, namespace_id="old-id", status="locked", deletion_journal_id="journal-1",
+    ).insert()
     service = namespace_deletion.NamespaceDeletionService()
     assert await service._namespace_recreated(journal) is False

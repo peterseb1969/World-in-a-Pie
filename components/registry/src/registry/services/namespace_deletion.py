@@ -92,28 +92,30 @@ def _lock_is_this_deletion(ns: Namespace | None, journal: DeletionJournal) -> bo
 
     A deletion stamps its journal id on the namespace in the same write that
     locks it, so the record names the deletion that owns it. A locked record
-    stamped by another journal belongs to that deletion: this run may neither
-    delete under the name nor give the lock back. A record locked before locks
-    were stamped carries no stamp, and the namespace id is the only evidence
-    there is — an ID-preserving restore reproduces that id, which is what the
-    stamp replaces wherever one exists.
+    stamped by another journal, or by none, is not this deletion's: this run
+    may neither delete under the name nor give the lock back.
     """
     if ns is None or ns.status != "locked":
         return False
-    if ns.deletion_journal_id is not None:
-        return ns.deletion_journal_id == str(journal.id)
-    return not (journal.namespace_id and ns.namespace_id) or (
-        journal.namespace_id == ns.namespace_id
-    )
+    return ns.deletion_journal_id == str(journal.id)
+
+
+def _namespace_id_of(ns: Namespace) -> str:
+    """The id a deletion journal of ``ns`` records; a namespace without one
+    cannot have its journal built."""
+    if ns.namespace_id is None:
+        raise DeletionNotStarted(
+            f"Namespace '{ns.prefix}' has no namespace_id, so its deletion journal "
+            "cannot be built. Nothing was deleted; the namespace stays locked."
+        )
+    return ns.namespace_id
 
 
 def _is_another_namespace(ns: Namespace, journal: DeletionJournal) -> bool:
     """Whether the record under the prefix is provably a namespace other than
     the one this journal deletes: created again under the name, or locked by
     another namespace's deletion."""
-    return bool(
-        ns.namespace_id and journal.namespace_id and ns.namespace_id != journal.namespace_id
-    )
+    return bool(ns.namespace_id and ns.namespace_id != journal.namespace_id)
 
 
 async def _refuse_resume_onto_live_namespace(journal: DeletionJournal) -> None:
@@ -1302,12 +1304,12 @@ class NamespaceDeletionService:
         """Store the journal of a deletion about to lock ``ns``: building, and
         claimed by this run. Raises the refusal when another journal of the
         prefix is open, DeletionNotStarted when the store cannot take it."""
-        journal = DeletionJournal(
-            namespace=ns.prefix, namespace_id=ns.namespace_id, force=force,
-            requested_by=requested_by, requested_note=requested_note, building=True,
-        )
-        _claimed_at_creation(journal)
         try:
+            journal = DeletionJournal(
+                namespace=ns.prefix, namespace_id=ns.namespace_id, force=force,
+                requested_by=requested_by, requested_note=requested_note, building=True,
+            )
+            _claimed_at_creation(journal)
             await journal.create()
         except DuplicateKeyError:
             raise await self._lost_to_open_journal(ns.prefix, ns) from None
@@ -1334,7 +1336,7 @@ class NamespaceDeletionService:
                 f"GET /api/registry/namespaces/{prefix}/deletion-status.",
                 409,
             )
-        same_namespace = bool(other.namespace_id) and other.namespace_id == ns.namespace_id
+        same_namespace = other.namespace_id == ns.namespace_id
         if other.status == "in_progress" or (
             same_namespace and await _run_holds_the_claim(other)
         ):
@@ -1374,10 +1376,13 @@ class NamespaceDeletionService:
                 f"Namespace '{prefix}' has {len(high)} inbound reference(s) "
                 "from other namespaces. Use force=true to proceed."
             )
+        namespace_id = _namespace_id_of(ns)
         batches: list[str] = []
         try:
-            journal = await self._build_journal(prefix, force, requested_by, inbound_refs, batches)
-            journal.namespace_id = ns.namespace_id
+            journal = await self._build_journal(
+                prefix, force, requested_by, inbound_refs, batches,
+                namespace_id=namespace_id,
+            )
             _claimed_at_creation(journal)
             await journal.create()
         except DuplicateKeyError:
@@ -1415,6 +1420,7 @@ class NamespaceDeletionService:
         try:
             built = await self._build_journal(
                 journal.namespace, journal.force, journal.requested_by, inbound_refs, batches,
+                namespace_id=journal.namespace_id,
             )
         finally:
             heartbeat.cancel()
@@ -1441,10 +1447,9 @@ class NamespaceDeletionService:
         """Take over a journal whose run died before storing its steps.
 
         The namespace locked by this deletion — the record whose lock names this
-        journal, or, for a lock taken before locks were stamped, one that still
-        carries the namespace id the journal recorded — means the deletion
-        started: its steps are built and stored as its request asked
-        (journal.force, journal.requested_by), and the run goes on. Any other
+        journal — means the deletion started: its steps are built and stored as
+        its request asked (journal.force, journal.requested_by), and the run
+        goes on. Any other
         record means this journal never locked the name, so nothing was deleted:
         the journal is discarded and False is returned. A failure building the
         steps drops their batches and raises; the journal stays building, for
@@ -1703,10 +1708,12 @@ class NamespaceDeletionService:
         requested_by: str | None,
         inbound_refs: list[InboundReference],
         batches: list[str] | None = None,
+        *,
+        namespace_id: str,
     ) -> DeletionJournal:
-        """Build the deletion journal with all steps. The id of every key
-        batch it writes is added to ``batches``, so a caller can drop them
-        when the journal is not stored."""
+        """Build the deletion journal of the namespace ``namespace_id`` with all
+        steps. The id of every key batch it writes is added to ``batches``, so
+        a caller can drop them when the journal is not stored."""
         batches = [] if batches is None else batches
         steps = await self._file_storage_steps(prefix, batches)
         order = len(steps) + 1
@@ -1755,6 +1762,7 @@ class NamespaceDeletionService:
 
         return DeletionJournal(
             namespace=prefix,
+            namespace_id=namespace_id,
             force=force,
             requested_by=requested_by,
             # Persisted unconditionally: the journal is the audit trail, and a
@@ -2068,13 +2076,12 @@ class NamespaceDeletionService:
         namespace this journal deletes: one created again under the name.
 
         While the steps run, the only record that may hold the prefix is this
-        deletion's own lock: the record whose lock names this journal, and for a
-        lock taken before locks were stamped, one that still carries this
-        journal's namespace id. Any other record is a namespace created again,
-        whatever its id — an ID-preserving restore gives the new namespace the
-        deleted one's namespace_id, and a name that lands between a resume's
-        up-front check (_refuse_resume_onto_live_namespace) and its claim must
-        still be kept, as must one another deletion holds locked.
+        deletion's own lock: the record whose lock names this journal. Any other
+        record is a namespace created again, whatever its id — an ID-preserving
+        restore gives the new namespace the deleted one's namespace_id, and a
+        name that lands between a resume's up-front check
+        (_refuse_resume_onto_live_namespace) and its claim must still be kept,
+        as must one another deletion holds locked.
         """
         live = await Namespace.find_one({"prefix": journal.namespace})
         if live is None:

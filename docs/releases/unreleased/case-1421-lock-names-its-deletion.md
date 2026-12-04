@@ -30,8 +30,10 @@ instead of inferring it from the id:
 - the journal `resume-delete` builds for a namespace locked with none stamps the
   lock as it creates it, and will not overwrite a stamp another journal left.
 
-A namespace locked before this change carries no stamp: `resume-delete` frees it
-as before, judging by namespace id, and the next deletion of the name stamps it.
+A namespace locked before this change carries no stamp, and is not read as the
+lock of the journal that took it: `resume-delete` of that journal answers 409.
+A namespace locked with no journal at all is still freed by `resume-delete`,
+which builds the journal and stamps the lock.
 
 Three failures on the same path are settled with it. A key-batch drop that fails
 no longer costs the unlock it followed; the batches go at the next startup

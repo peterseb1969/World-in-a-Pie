@@ -23,8 +23,7 @@ packages: [wip-client]
   409 naming `resume-delete` when a deletion of the name stopped on a failed
   step and is not finished, and nothing is deleted. The namespace stays
   locked when that deletion is its own; it is given back unlocked when the
-  deletion is of an earlier namespace that held the name, or was recorded
-  before deletions stored the namespace's id.
+  deletion is of an earlier namespace that held the name.
   - **Action:** a deletion that stopped on a failed step under an earlier
     release, with an unlocked namespace holding the same name, cannot be
     finished: `DELETE` answers 409 pointing at `resume-delete`, and
