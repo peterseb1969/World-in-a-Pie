@@ -41,8 +41,7 @@ Each of these resolved quietly when the call had failed:
 
 **Action:** code calling the import routes over raw REST must treat the 422
 as the refusal it is, where it used to read `error` from a 200, and take its
-message from `detail.message`. Callers of
-`awaitSync()` without a query must pass one. Callers
-reading `previewImport(...).rows` read `sample_rows`. Callers of
-`deleteNamespace` should check `status`. Code that counted on these calls
-not throwing will now see the error.
+message from `detail.message`. Callers of `awaitSync()` without a query must
+pass one. Callers reading `previewImport(...).rows` read `sample_rows`.
+Callers of `deleteNamespace` should check `status`. Code that counted on these
+calls not throwing will now see the error.
