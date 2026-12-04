@@ -35,9 +35,8 @@ Target = Literal["compose", "k8s", "dev"]
 # local-dev shapes; only explicit operator intent may assert prod.
 Variant = Literal["dev", "prod"]
 
-# The levels Python logging names, spelled as wip-auth's `WIP_LOG_LEVEL` reader
-# expects (it uppercases, so these are the only accepted forms). The seven
-# services that call `wip_auth.configure_logging()` read this env var.
+# What `spec.log_level` accepts: the five levels `WIP_LOG_LEVEL` names. The seven
+# services that call `wip_auth.configure_logging()` read that var.
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 

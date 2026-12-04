@@ -22,8 +22,8 @@ logger = logging.getLogger("wip_auth.trusted_header")
 
 # A proxied identity is logged at INFO the first time a process sees a user and
 # then at most once per this interval, as an API key's use is (api_key.py): the
-# gateway puts these headers on every request it forwards, so at INFO this line
-# would be one per request in every service log. Every use is still at DEBUG.
+# gateway asserts X-WIP-User on every request it takes a session for, so at INFO
+# this was one line per authenticated request. Every use is still at DEBUG.
 _USAGE_LOG_INTERVAL_SECONDS = 3600.0
 
 
