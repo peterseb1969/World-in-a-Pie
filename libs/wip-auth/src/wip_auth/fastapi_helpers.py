@@ -80,10 +80,9 @@ async def _visible_ambiguity(error: AmbiguousEntityError) -> AmbiguousEntityErro
 def _hidden_bearers_phrase(truncated: bool) -> str:
     """Why a hidden ambiguity leaves a miss, sized to what the Registry listed.
 
-    The caller may read none of the candidates, so every bearer the Registry
-    named is hidden from it. A list the cap cut short says nothing about the
-    bearers past it, which the caller may be able to read: there only the
-    listed bearers are claimed hidden.
+    The caller may read none of the candidates. With a complete list that means
+    every bearer of the value is hidden; with one the cap cut short it means
+    only the listed bearers are, since a readable one may sit past the cap.
     """
     if truncated:
         return "every bearer the Registry listed is hidden from the caller and the list stops at its cap"
