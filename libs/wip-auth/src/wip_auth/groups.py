@@ -27,15 +27,14 @@ SERVICES_GROUP: Final = "wip-services"
 # permission: the stores ask the Registry that question, and its answer
 # gives admin everywhere to wip-admins alone, leaving a wip-services key
 # with its grants. At the Registry's own doors the group is wider, read AND
-# write, and the doors split two ways on what they ask. Resolution, search
+# write, and they split on what they ask of the namespace. Resolution, search
 # and synonym add/remove/merge (which ask write through the same flag) reach
-# every namespace not locked for deletion. The entry routes — register,
-# provision, reserve, activate, PUT and DELETE /entries — ask a privileged
-# key and no namespace permission, and go by the namespace's own status:
-# register, provision and reserve read it and run only where the namespace is
-# active, while activate, PUT and DELETE /entries read no status at all, so
-# they reach entries of a namespace locked for deletion as well (a hard
-# DELETE asks that namespace only for its deletion_mode).
+# every namespace not locked for deletion. Register, provision and reserve ask
+# a privileged key and read the namespace besides, running only where it is
+# active — an archived one, a locked one, or one that does not exist is
+# refused. Activate, PUT and DELETE /entries ask a privileged key and no
+# namespace status, so they reach entries of a namespace locked for deletion as
+# well (a hard DELETE asks that namespace only for its deletion_mode).
 #
 # The stores gate a further set of doors by group rather than by a grant, and
 # a services key passes those too: reporting-sync's raw SQL (POST /query,

@@ -23,7 +23,8 @@ the guide, in the two libraries' notes and in the Registry's own text:
   closed to them as to everyone. The entry allocation and mutation routes
   (`/entries/register`, `/provision`, `/reserve`, `/activate`, `PUT` and
   `DELETE /entries`) are gated by "holds a privileged key" alone and ask no
-  namespace permission; they split on the namespace's own status. Register,
+  namespace permission; within that gate they split on the namespace's own
+  status. Register,
   provision and reserve read that status and run only where the namespace is
   `active`, so an archived or locked one, or one that does not exist, is
   refused. Activate, `PUT /entries` and `DELETE /entries` read no status and
