@@ -10,6 +10,7 @@ import contextlib
 import functools
 import json
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -1056,6 +1057,9 @@ def render(
         name=name,
     )
 
+    # No install_dir: this verb writes a preview tree and refuses a directory
+    # that holds a live install (the check below), so it never resolves an
+    # install home for the advice's `--name` to be corrected against.
     _validate_or_exit(deployment, components, apps_list)
     install_dir = output_dir or _default_install_dir(name)
 
@@ -1344,7 +1348,7 @@ def install(
         )
         raise typer.Exit(2)
 
-    _validate_or_exit(deployment, components, apps_list)
+    _validate_or_exit(deployment, components, apps_list, install_dir=target_dir)
 
     # --wait-timeout is the install's own pace and is saved with it;
     # --no-wait belongs to this run and is applied to a copy below, so the
@@ -7361,7 +7365,7 @@ def _validate_or_exit(
         typer.echo(
             f"  this install lives at {install_dir}, not where its name points: "
             f"where a command above says `--name {name}`, pass "
-            f"`--install-dir {install_dir}`.",
+            f"`--install-dir {shlex.quote(str(install_dir))}`.",
             err=True,
         )
     raise typer.Exit(1)
