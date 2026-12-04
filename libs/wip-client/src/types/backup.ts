@@ -104,9 +104,11 @@ export interface BackupJobSnapshot {
   warnings?: string[]
   /**
    * Present on `validate` jobs once they complete. A restore job carries its
-   * own result here: read it as `RestoreJobResult`. An `import` job carries its
-   * row report — `(job.result as ImportJobResult | null)` when `job.kind` is
-   * `'import'` — and while the run is still going, the counts written so far.
+   * own result here: read it as `RestoreJobResult`. A completed `backup` job
+   * carries what its archive left out: read it as `BackupJobResult`. An
+   * `import` job carries its row report — `(job.result as ImportJobResult | null)`
+   * when `job.kind` is `'import'` — and while the run is still going, the
+   * counts written so far.
    */
   result?: NamespaceIntegrityResult | null
   /**
@@ -410,6 +412,22 @@ export interface RestoreReferents {
   unresolved_references?: UnresolvedReference[]
   /** Present when the restore ran with `drop_unresolved_edges`. */
   dropped_edges?: DroppedEdge[]
+}
+
+/**
+ * The `result` of a completed backup job: how many inactive template versions
+ * its archive left out because nothing in the archive needs them.
+ *
+ * The manifest inside the archive names the versions themselves, per namespace;
+ * this is the same fact at counting size, so "what did this backup skip?" is
+ * answered by the job record alone.
+ */
+export interface BackupJobResult {
+  mode: 'backup'
+  /** The per-namespace counts added together: 0 when no namespace left any out. */
+  template_versions_left_out: number
+  /** Only namespaces that left versions out appear; one that left out none is absent. */
+  namespaces: Record<string, { template_versions_left_out: number }>
 }
 
 /**
