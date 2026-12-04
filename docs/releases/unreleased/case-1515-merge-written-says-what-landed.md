@@ -19,7 +19,7 @@ named the steps that had run through, not what they wrote:
   missing — and so did a failure partway through the step's inserts, although
   the batches before it stayed in the live namespace.
 
-A step is now recorded by the rows it lands. The first row that arrives names
+The documents step is now recorded by the rows it lands. The first row that arrives names
 the documents step, so a merge whose second document batch fails after the
 first one is written reports `merge_partial` naming the documents — and a step
 that lands no row names nothing.
