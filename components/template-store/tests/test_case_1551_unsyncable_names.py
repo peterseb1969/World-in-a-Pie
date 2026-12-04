@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from template_store.models.api_models import (
     CreateTemplateRequest,
     UpdateTemplateRequest,
+    reporting_version_table_overflow,
 )
 
 
@@ -68,3 +69,38 @@ async def test_the_create_route_answers_422(client, auth_headers):
     )
     assert r.status_code == 422, r.text
     assert "too long for its reporting tables" in r.text
+
+
+# A version past the limit is refused when it would be created.
+
+
+def test_a_59_byte_base_fits_version_9_and_not_10():
+    value = "V" * 55  # base doc_<value> is 59 bytes
+    assert reporting_version_table_overflow(value, None, 9) is None
+    reason = reporting_version_table_overflow(value, None, 10)
+    assert reason is not None and "64 bytes" in reason
+
+
+def test_the_table_name_override_is_the_base():
+    assert reporting_version_table_overflow("V" * 80, "t" * 58, 10) is None
+    assert reporting_version_table_overflow("V" * 80, "t" * 58, 100) is not None
+
+
+@pytest.mark.asyncio
+async def test_version_10_of_a_59_byte_base_is_refused(client, auth_headers):
+    value = "W" * 55
+    for n in range(1, 11):
+        r = await client.post(
+            "/api/template-store/templates",
+            headers=auth_headers,
+            json=[{"value": value, "label": f"L{n}", "namespace": "wip", "fields": []}],
+        )
+        assert r.status_code == 200, r.text
+        item = r.json()["results"][0]
+        if n < 10:
+            assert item["status"] in ("created", "updated"), item
+            assert item["version"] == n
+    assert item["status"] == "error", item
+    assert item["error_code"] == "validation_failed"
+    assert item["details"]["rule"] == "reporting_name_too_long"
+    assert "Version 10" in item["error"]

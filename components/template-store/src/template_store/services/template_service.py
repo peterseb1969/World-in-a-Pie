@@ -38,6 +38,7 @@ from ..models.api_models import (
     ValidationError,
     ValidationWarning,
     endpoint_lookups,
+    reporting_version_table_overflow,
 )
 from ..models.field import FieldDefinition, FieldType, ReferenceType
 from ..models.rule import ValidationRule
@@ -2088,6 +2089,7 @@ class TemplateService:
             {"namespace": original.namespace, "value": original.value}
         ).sort([("version", SortDirection.DESCENDING)]).limit(1).to_list()
         new_version = max_version_template[0].version + 1 if max_version_template else 1
+        TemplateService._refuse_unsyncable_version(original, new_version)
 
         # References the original already held are carried; every other one
         # passes the inbound gate.
@@ -3460,6 +3462,15 @@ class TemplateService:
         return None
 
     @staticmethod
+    def _refuse_unsyncable_version(template: Template, version: int) -> None:
+        """Refuse a new version whose reporting table could not be named
+        (validation_failed, rule reporting_name_too_long)."""
+        table_name = template.reporting.table_name if template.reporting else None
+        reason = reporting_version_table_overflow(template.value, table_name, version)
+        if reason:
+            raise TemplateError(reason, "validation_failed", rule="reporting_name_too_long")
+
+    @staticmethod
     async def _cascade_child(child: Template, parent: Template, actor: str) -> CascadeResult:
         """Write the next version of ``child``, re-pinned to ``parent``'s
         version and otherwise exactly the child (usage, endpoints, versioned,
@@ -3476,6 +3487,7 @@ class TemplateService:
             latest = await Template.find({"template_id": child.template_id}).sort(
                 [("version", SortDirection.DESCENDING)]
             ).limit(1).to_list()
+            TemplateService._refuse_unsyncable_version(child, latest[0].version + 1)
             now = datetime.now(UTC)
             new_child = child.model_copy(update={
                 "id": None,

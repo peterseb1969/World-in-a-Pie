@@ -30,4 +30,9 @@ start.
 Tables created before this change keep their indexes as they are; an index
 that was skipped is created only for the term-references and full-text columns.
 
-**Action:** none.
+**Action:** for a template with a version table of 59 bytes or more (a value
+of 51 bytes or more without a `reporting.table_name`), the other skipped
+indexes come back with a force rebuild of its reporting tables:
+`POST /api/reporting-sync/sync/batch/{template_value}?force=true&namespace=<ns>`,
+once per namespace that holds its documents. Readers see the template's tables
+missing until the rebuild completes.

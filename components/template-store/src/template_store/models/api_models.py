@@ -149,6 +149,28 @@ def _reject_unsyncable_base(value: str, table_name: str | None) -> None:
         )
 
 
+def reporting_version_table_overflow(
+    value: str, table_name: str | None, version: int,
+) -> str | None:
+    """Why version ``version`` of a template could not be synced, or None.
+
+    Its reporting table is ``<base>__v<version>``; past 63 bytes PostgreSQL
+    cannot name it. A base the create check admits (at most 59 bytes) fits
+    versions 1 to 9; version 10 needs a base of at most 58, and so on."""
+    base = table_name or f"doc_{value.lower()}"
+    name = f"{base}__v{version}"
+    size = len(name.encode("utf-8"))
+    if size <= 63:
+        return None
+    return (
+        f"Version {version} of template {value!r} cannot be synced to "
+        f"reporting: its table name {name!r} would be {size} bytes, over "
+        "PostgreSQL's 63-byte limit. The value and reporting.table_name are "
+        "fixed once the template exists: create a template under a shorter "
+        "value to go on"
+    )
+
+
 # =============================================================================
 # TEMPLATE API MODELS
 # =============================================================================
