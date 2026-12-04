@@ -674,15 +674,27 @@ class DocumentMigrateRequest(StrictModel):
 
 
 class DocumentMigrateResponse(BulkResponse):
-    """Bulk-first migrate result. Always HTTP 200; per-document outcome in ``results``.
+    """Bulk-first migrate result: HTTP 200, with every document's outcome in ``results``.
 
     Per-item status:
     - ``updated`` — a new version was (apply) or would be (dry_run) pinned to to_version.
-    - ``error`` — the document fails validation against to_version (e.g. a now-removed
-      field still present → ``unknown_field``, or a newly-mandatory field missing).
-      ``error_code`` is ``validation_failed`` (details carry the field errors) or
+    - ``error`` — the document fails to migrate. ``error_code`` is one of:
+      ``validation_failed`` (details carry the field errors — e.g. a now-removed
+      field still present → ``unknown_field``, or a newly-mandatory field missing),
       ``identity_hash_stale`` (the stored identity hash is not the one the
-      document's identity produces under to_version; details carry both).
+      document's identity produces under to_version; details carry both),
+      ``cross_namespace_relationship`` (the re-pinned edge's ``source_ref`` sits in
+      another namespace), ``reference_violation`` (a reference the target version
+      makes fails a gate; details carry the rule and violations),
+      ``registry_error`` or ``dependency_unavailable`` (a service the document's
+      validation needed did not answer; ``details`` names it), or
+      ``internal_error``.
+
+    A problem with the request itself is answered by the route with a status and
+    no ``results``: 400 ``invalid_migration``, 404 ``template_not_found``,
+    409 ``target_inactive`` or ``identity_fields_changed``, 422 when no namespace
+    can be derived from the key, 403 without write permission on the cohort's
+    namespace, or 503 when the Registry cannot answer the ``template_id`` resolve.
 
     When ``dry_run`` is true the statuses are PROJECTED — nothing was written.
     """
