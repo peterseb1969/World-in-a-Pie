@@ -1,14 +1,17 @@
 """A service that cannot answer is an outage, never an answer.
 
-- DependencyUnavailableError is the platform's one class for "could not be
-  asked"; RegistryUnavailableError is the Registry's case of it, so one
-  except catches every dependency outage.
+- DependencyUnavailableError is the class for "could not be asked" of the
+  Registry, def-store and template-store; RegistryUnavailableError is the
+  Registry's case of it. Other outages have classes of their own, among
+  them the object store's, a permission read's and document-store's write
+  client's.
 - setup_auth's handlers answer 503: registry_unavailable for the Registry,
   dependency_unavailable (naming the dependency) for any other.
-- A Registry lookup that answers 200 but reports an error for its item has
-  not answered for that value: it raises, it is never "no match". A
-  not_found item is still a miss (the Registry's answer, which also covers
-  a namespace the caller cannot read).
+- A Registry lookup that answers 200 but reports an error for its item
+  raises, it is never "no match": RegistryError when the item's code is an
+  answer about what was sent, RegistryUnavailableError otherwise. An item
+  whose status is not_found is still a miss (the Registry's answer, which
+  also covers a namespace the caller cannot read).
 """
 
 from __future__ import annotations

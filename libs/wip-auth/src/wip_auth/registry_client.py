@@ -107,8 +107,10 @@ class DependencyUnavailableError(Exception):
     opposed to any answer — not found, no access, invalid. A caller that
     catches it refuses the request: ``setup_auth`` registers a handler that
     turns it into HTTP 503, and a bulk write reports it per item. It is
-    never read as a miss, as a warning, or as a pass. Two outages have
-    classes of their own, outside this one: the object store's
+    never read as a miss, as a warning, or as a pass. Other outages have
+    classes of their own, outside this one, among them a Registry outage
+    met by document-store's write client (its RegistryUnreachableError, a
+    RegistryError; see RegistryUnavailableError), the object store's
     (document-store's FileStorageUnavailableError) and a permission read's
     (``reference_policy.PermissionUnavailableError``).
     """
@@ -170,13 +172,15 @@ def registry_row_is_outage(row: dict[str, Any]) -> bool:
 
 
 def _raise_item_error(results: list[dict[str, Any]], operation: str, value: str) -> None:
-    """A lookup answered 200 but its item reports an error: the Registry did
-    not answer for this value, which is an outage for the caller, never "no
-    match". A ``not_found`` item is an answer and passes through.
+    """A lookup answered 200 with an item whose status is ``error``: never
+    "no match". An item of any other status, a ``not_found`` one included,
+    is an answer and passes through.
 
-    An item refused for what the caller sent (an ``invalid_*`` error_code,
-    e.g. an entity type the Registry does not know) is an answer too, and a
-    retry would never change it: RegistryError, not an outage."""
+    registry_row_is_outage decides between the two classes. An error item
+    whose code names an answer about what was sent (an ``invalid_*`` code,
+    or one of _ITEM_ANSWER_CODES) is a refusal a retry would meet again:
+    RegistryError. Any other error item is the Registry's own failure:
+    RegistryUnavailableError."""
     if not results or results[0].get("status") != "error":
         return
     item = results[0]

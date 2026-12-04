@@ -31,8 +31,8 @@ class DocumentStoreError(ValueError):
 
 def _registry_error_fields(exc: BaseException, message: str, unreachable: type) -> dict[str, Any]:
     """A RegistryError's item fields: one that could not reach the Registry
-    carries details.rule registry_unavailable, as every other "could not be
-    reached" does, so a caller can tell the outage from a refusal."""
+    carries details.rule registry_unavailable, as a RegistryUnavailableError
+    does, so a caller can tell the outage from a refusal."""
     fields: dict[str, Any] = {"error": f"Registry error: {message}", "error_code": "registry_error"}
     if isinstance(exc, unreachable):
         fields["details"] = {"rule": "registry_unavailable"}

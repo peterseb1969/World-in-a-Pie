@@ -8,7 +8,9 @@ did not see it: it failed every remaining row as refused. A 5xx now raises
 RegistryUnreachableError, as an unreachable Registry does, so the item reads
 as an outage and the import stops; a 4xx stays a refusal. The auto-synonym
 registration, which turned even an unreachable Registry into a plain refusal,
-draws the same line.
+draws the same line. A 429 is the Registry not answering now too, as
+wip-auth's readers count it, and a namespace or deletion-journal read whose
+200 body is not an object raises the outage class, not a parse error.
 """
 
 from __future__ import annotations
@@ -85,9 +87,9 @@ CALLS: list[tuple[str, Any]] = [
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [500, 503])
+@pytest.mark.parametrize("status", [500, 503, 429])
 @pytest.mark.parametrize("call", [c for _, c in CALLS], ids=[n for n, _ in CALLS])
-async def test_a_5xx_is_an_outage_with_its_rule(call, status):
+async def test_a_5xx_or_429_is_an_outage_with_its_rule(call, status):
     previous = _swap_transport(_answering(status))
     try:
         with pytest.raises(RegistryUnreachableError) as raised:
@@ -97,6 +99,24 @@ async def test_a_5xx_is_an_outage_with_its_rule(call, status):
     fields = error_fields(raised.value)
     assert fields["error_code"] == "registry_error"
     assert fields["details"] == {"rule": "registry_unavailable"}, fields
+
+
+READS = [c for c in CALLS if c[0].startswith("get_namespace")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", ["not json", "[]"])
+@pytest.mark.parametrize("call", [c for _, c in READS], ids=[n for n, _ in READS])
+async def test_a_200_a_reader_cannot_read_is_an_outage(call, body):
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=body)
+
+    previous = _swap_transport(httpx.MockTransport(answer))
+    try:
+        with pytest.raises(RegistryUnreachableError):
+            await call(_client())
+    finally:
+        _restore_transport(previous)
 
 
 WRITES = [c for c in CALLS if c[0] not in ("register_auto_synonyms_per_item",)]

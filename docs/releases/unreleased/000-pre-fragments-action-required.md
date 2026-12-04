@@ -864,16 +864,22 @@ fails its restore with the message naming them; remove or re-key them.
   `template_not_found`, one it refuses to serve `template_unresolvable` /
   `template_error`.
 - **wip-auth:** `DependencyUnavailableError(message, dependency)` is the
-  platform's one class for "could not be asked"; `RegistryUnavailableError`
-  is now its Registry case (`dependency == "registry"`), so one `except`
-  catches every outage a read met. document-store's write client names an
-  outage `RegistryUnreachableError`, a `RegistryError`, so that every write
-  path's per-item handler catches it; the two share no base, so what a
-  caller branches on is the answer carrying `registry_unavailable` under
-  `details.rule`, which both produce. A Registry lookup that answers
-  200 with an `error` item (candidates, by-id, document key) now raises
-  `RegistryUnavailableError` instead of reading as "no match"; a
-  `not_found` item is still a miss.
+  class for "could not be asked" of the Registry, def-store and
+  template-store; `RegistryUnavailableError` is now its Registry case
+  (`dependency == "registry"`). It is not the only outage class; outside it
+  sit, among others, the object store's (`FileStorageUnavailableError`), a
+  permission read's (`PermissionUnavailableError`) and document-store's
+  write client's `RegistryUnreachableError`. That last one is a
+  `RegistryError`, so that every write path's per-item handler catches it;
+  it shares no base with `RegistryUnavailableError`, so what a caller
+  branches on is the answer carrying `registry_unavailable` under
+  `details.rule`, which both produce. A Registry lookup that answers 200
+  with an `error` item (candidates, by-id, document key) no longer reads as
+  "no match": an item coded as an answer about what was sent (an
+  `invalid_*` code, `already_exists`, `ambiguous`, `concurrency_conflict`,
+  `not_found`, `synonym_conflict`) raises `RegistryError`, any other
+  `RegistryUnavailableError`; an item whose status is `not_found` is still
+  a miss.
 - **Nested and array-item templates are never skipped.** A declared
   `template_ref` / `array_template_ref` the store does not find is now a
   `template_not_found` error on the field (the array item was left

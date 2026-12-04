@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 async def _transport_errors(operation: str) -> AsyncIterator[None]:
     """A call the Registry could not be reached for raises
     RegistryUnreachableError, a RegistryError, so every caller reports it per
-    item as registry_error, with the outage's rule. A bare httpx error
-    escaped them as a 500."""
+    item as registry_error with ``details.rule: registry_unavailable``. A
+    bare httpx error escaped them as a 500."""
     try:
         yield
     except httpx.HTTPError as e:
@@ -46,11 +46,13 @@ async def _transport_errors(operation: str) -> AsyncIterator[None]:
 
 class RegistryUnreachableError(RegistryError):
     """A Registry call the Registry did not answer: unreachable, timed out,
-    or an error status (5xx: its restart, overload, an unhandled error). A
+    an error status (5xx: its restart, overload, an unhandled error; 429), or
+    a 200 whose body a reader cannot read. A
     RegistryError, so every write path's handler reports it per item; its
-    item carries ``details.rule: registry_unavailable``, as every other
-    "could not be reached" does, so a caller (an import that stops on an
-    outage) can tell it from a refusal."""
+    item carries ``details.rule: registry_unavailable``, as wip-auth's
+    RegistryUnavailableError does, so a caller (an import that stops on an
+    outage) can tell it from a refusal. An outage of def-store, template-store
+    or the object store is dependency_unavailable instead."""
 
 
 class SynonymFailure(NamedTuple):
@@ -102,12 +104,25 @@ def _auto_synonym_failures(rows: list[Any], count: int) -> list[SynonymFailure |
 
 
 def _status_error(message: str, response: httpx.Response) -> RegistryError:
-    """The error for a Registry answer that is not 200: a 5xx is the
-    Registry not answering (RegistryUnreachableError), a 4xx a refusal."""
+    """The error for a Registry answer that is not 200: a 5xx or a 429 is the
+    Registry not answering now (RegistryUnreachableError), as wip-auth's
+    readers count them; any other status is a refusal."""
     text = f"{message}: {response.status_code} - {response.text}"
-    if response.status_code >= 500:
+    if response.status_code >= 500 or response.status_code == 429:
         return RegistryUnreachableError(text)
     return RegistryError(text)
+
+
+def _answer_object(response: httpx.Response, what: str) -> dict[str, Any]:
+    """The JSON object a 200 answered. A body that is not one is no answer:
+    RegistryUnreachableError, never a bare parse error."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise RegistryUnreachableError(f"{what}: the Registry's 200 answer is not readable")
+    return data
 
 __all__ = [
     "SYSTEM_QUALIFIER_KEY",
@@ -453,9 +468,9 @@ class RegistryClient(RegistryClientBase):
         For documents with identity fields: composite key includes template +
         identity_hash. Without: includes a portable UUID4. Failure raises and
         prevents document creation: a refusal as RegistryError, a Registry
-        that does not answer (unreachable, a 5xx, or an answer whose row
-        codes the Registry's own failure) as RegistryUnreachableError, so the
-        item reads as an outage. The one-item case of
+        that does not answer (unreachable, a 5xx or a 429, or an answer whose
+        row codes the Registry's own failure) as RegistryUnreachableError, so
+        the item reads as an outage. The one-item case of
         register_auto_synonyms_per_item, which draws that line.
         """
         [failure] = await self.register_auto_synonyms_per_item(
@@ -488,9 +503,10 @@ class RegistryClient(RegistryClientBase):
         was), else a SynonymFailure saying why it was not — so a bulk create
         can fail exactly the documents whose synonym the Registry did not
         record, and label each one the way its row read. A refusing status
-        (4xx) fails every document the same way. A Registry that does not
-        answer (unreachable, or a 5xx) raises RegistryUnreachableError: an
-        outage, which the caller reports on every document as one.
+        (a 4xx other than 429) fails every document the same way. A Registry
+        that does not answer (unreachable, a 5xx or a 429) raises
+        RegistryUnreachableError: an outage, which the caller reports on every
+        document as one.
         """
         if not documents:
             return []
@@ -518,7 +534,7 @@ class RegistryClient(RegistryClientBase):
             raise
         except Exception as e:
             return [SynonymFailure(f"Failed to register auto-synonym: {e}", False)] * len(documents)
-        if response.status_code >= 500:
+        if response.status_code >= 500 or response.status_code == 429:
             raise _status_error("Failed to register auto-synonym", response)
         if response.status_code != 200:
             reason = (
@@ -540,8 +556,10 @@ class RegistryClient(RegistryClientBase):
         no grant, or locked for deletion when the key is not a platform admin
         (a platform admin sees "locked"). None never says which.
 
-        Raises RegistryError (or the transport's error) when the Registry
-        cannot answer — callers gating a destructive action must fail closed.
+        Raises RegistryUnreachableError (a RegistryError) when the Registry
+        cannot be reached, answers 5xx or 429, or answers 200 with a body that
+        is not an object; RegistryError when it refuses (any other non-200 but
+        404) — callers gating a destructive action must fail closed.
         """
         async with _transport_errors("namespace status"), self._make_client() as client:
             response = await client.get(
@@ -552,12 +570,14 @@ class RegistryClient(RegistryClientBase):
             return None
         if response.status_code != 200:
             raise _status_error(f"Failed to fetch namespace {namespace}", response)
-        return cast(str, response.json().get("status"))
+        return cast(str, _answer_object(response, f"Namespace {namespace}").get("status"))
 
     async def get_namespace_deletion_journal(self, namespace: str) -> dict[str, Any] | None:
         """The Registry's most recent deletion journal for the namespace, or
         None when it has none (404 — also what a key that is not a platform
-        admin gets). Raises RegistryError when the Registry cannot answer.
+        admin gets). Raises RegistryUnreachableError (a RegistryError) when the
+        Registry cannot be reached, answers 5xx or 429, or answers 200 with a
+        body that is not an object; RegistryError when it refuses.
 
         Among the journal's fields is ``journal_id``: the id the Registry names
         on the storage deletes it sends for that deletion.
@@ -571,7 +591,7 @@ class RegistryClient(RegistryClientBase):
             return None
         if response.status_code != 200:
             raise _status_error(f"Failed to fetch the deletion journal of {namespace}", response)
-        return cast(dict[str, Any], response.json())
+        return _answer_object(response, f"The deletion journal of {namespace}")
 
     async def get_namespace_deletion_step_keys(
         self, namespace: str, step_order: int
@@ -581,7 +601,9 @@ class RegistryClient(RegistryClientBase):
         (404). The body carries ``journal_id``, ``step_order``,
         ``keys_available`` and, when available, ``keys``; when the step's key
         batch no longer exists, ``keys_available`` is false with the reason.
-        Raises RegistryError when the Registry cannot answer."""
+        Raises RegistryUnreachableError (a RegistryError) when the Registry
+        cannot be reached, answers 5xx or 429, or answers 200 with a body that
+        is not an object; RegistryError when it refuses."""
         async with _transport_errors("deletion step keys"), self._make_client() as client:
             response = await client.get(
                 f"{self.base_url}/api/registry/namespaces/{namespace}"
@@ -594,7 +616,7 @@ class RegistryClient(RegistryClientBase):
             raise _status_error(
                 f"Failed to fetch step {step_order} of {namespace}'s deletion journal", response,
             )
-        return cast(dict[str, Any], response.json())
+        return _answer_object(response, f"Step {step_order} of {namespace}'s deletion journal")
 
 
 # ── Singleton ───────────────────────────────────────────────────────────────
