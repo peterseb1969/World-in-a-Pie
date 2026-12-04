@@ -106,7 +106,7 @@ def _run(tmp_path: Path, *args: str, **env: str) -> tuple[subprocess.CompletedPr
         stub.chmod(0o755)
     proc = subprocess.run(
         ["bash", str(SCRIPT), *args],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=30, cwd=tmp_path,
         env={
             **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "STUB_ROOT": str(root), "STUB_LOG": str(log), "HOME": str(tmp_path), **env,
@@ -227,3 +227,4 @@ class TestTheJournalCap:
         assert proc.returncode == 2
         assert "--journal-max takes a whole number" in proc.stderr
         assert not log.exists()  # refused before anything ran on the host
+        assert not (tmp_path / "x").exists()  # the quoted value's command never ran
