@@ -51,8 +51,8 @@ TOOLKIT_EXTRA = ("libs/wip-archive", "components/registry", "components/def-stor
                  "components/template-store", "components/document-store")
 
 # wip-test.sh installs the registry's requirements into the shared venv for
-# every component that has its own, and for wip-auth's CI recipe; the service
-# and wip-auth suites import registry source.
+# every component that has its own, and for wip-auth's CI recipe; def-store,
+# template-store, document-store and wip-auth tests import registry source.
 REGISTRY = "components/registry"
 
 # The MCP server's tool schemas are generated from every spec under schemas/

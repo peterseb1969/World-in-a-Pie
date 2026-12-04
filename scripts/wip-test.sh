@@ -403,10 +403,10 @@ _pip_check_tripwire() {
     fi
 }
 
-# The install recipes in _ensure_component_test_deps, numbered. Bump it when
-# one of those pip commands changes: every marker records it, so each checkout
-# provisions once on the new commands instead of keeping what an earlier recipe
-# left in its shared venv.
+# An identity for the install commands in _ensure_component_test_deps. Bump it
+# when one of them changes: every marker records it, so each checkout provisions
+# once on the new commands instead of keeping what an earlier recipe left in its
+# shared venv.
 _DEPS_RECIPE=1
 
 # A marker holds the recipe and the checksum of the pins its deps were

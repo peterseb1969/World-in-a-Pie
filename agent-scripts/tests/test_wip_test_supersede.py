@@ -100,8 +100,8 @@ class TestWatchPaths:
 
     def test_a_component_watches_the_registry_its_install_pulls_in(self, tmp_path):
         # wip-test.sh installs components/registry/requirements.txt into the
-        # shared venv beside every component's own, and the service suites
-        # import registry source.
+        # shared venv beside every component's own, and def-store,
+        # template-store, document-store and wip-auth tests import its source.
         mine, _ = _repos(tmp_path)
         assert "components/registry" in upstream_overlap.watch_paths(mine, "fake")
 
