@@ -748,7 +748,7 @@ The field-name convention (`source_ref` / `target_ref`) is mandatory — query A
 Documents under an edge type additionally enforce:
 
 - `source_ref` and `target_ref` resolve to documents in templates listed in `source_templates` / `target_templates`
-- Both endpoints live in the same namespace as the relationship document (`cross_namespace_relationship` error otherwise — deferred to post-v2)
+- `source_ref` lives in the edge document's own namespace — an edge is written where its source lives — and a source in another namespace is refused with `cross_namespace_relationship`. `target_ref` may point into another namespace: that side follows the ordinary reference gates (the edge namespace's `isolation_mode` / `allowed_external_refs` outbound, the target namespace's `inbound_references` plus the writer's read)
 - An endpoint may be soft-deleted: the edge is accepted with a warning, as a plain reference to an inactive document is
 
 See `docs/api-conventions.md` for the API surface (the `/relationships` and `/traverse` endpoints) and `docs/design/document-relationships.md` for the design rationale.
@@ -845,7 +845,13 @@ class Document(BaseModel):
     created_by: str
     updated_at: datetime | None = None
     updated_by: str | None = None
+    actor_note: str | None = None
 ```
+
+`actor_note` is the caller's own text on who acted, sent with the write that made
+this version (`created_by`) or the delete that retired it (`updated_by`), and is
+none when that write sent none. It is never the actor: `created_by` and
+`updated_by` hold the authenticated caller.
 
 **Key design decisions:**
 
@@ -1381,7 +1387,7 @@ PATCH returns for the write as a whole (e.g. `validation_failed`, `append_only`,
 | `invalid_reference_template` | Referenced document's template is not in the allowed `target_templates` |
 | `invalid_template_reference` | The referenced template was not found |
 | `reference_not_found` | The referenced document does not exist |
-| `ambiguous_reference` | The value names several documents the field's `target_templates` allow, or a `target_templates` entry names several templates; the details list the candidates |
+| `ambiguous_reference` | The value names several documents the field's `target_templates` allow, or a `target_templates` entry names several templates — the details list the candidates. It is also the answer of a `reference_type: "terminology"` field whose value names several terminologies: def-store's 409 is narrowed to the candidates the writer may reference, and no candidate list travels in `details` |
 | `reference_check_failed` | The reference could not be checked for a reason other than an outage (an outage is `dependency_unavailable` on the write); the reference is never written unchecked |
 | `missing_endpoint_constraint` | An edge type's `source_ref` / `target_ref` has no endpoint constraint to check against |
 

@@ -1433,8 +1433,9 @@ and document-store now follow it too, through one shared rule in wip-auth.
 - The `action` filter on `/audit` and `/audit/terminologies/{id}` accepts
   only `created`, `updated`, `deprecated`, `deleted`, `restored`, `merged`.
 - `/audit/terms/{id}` and `/audit/terminologies/{id}` return only the
-  entity's own namespace's rows (a terminology id is unique per namespace
-  only), and check read on that namespace also when the entity has been
+  entity's own namespace's rows (a canonical id is unique install-wide, so
+  rows recorded under another namespace are not this entity's history), and
+  check read on that namespace also when the entity has been
   hard-deleted — that history was readable without the gate.
 - **Action:** an unknown `action` value is now a 422, not an empty page.
 - `@wip/client` 0.100.0: `AuditLogEntry` gains `namespace`, and `action` (and the
