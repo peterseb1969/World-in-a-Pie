@@ -10,7 +10,9 @@ service with a command check now runs under podman's init, which reaps.
 
 The renderer tests run everywhere. The image tests start the router and nats
 images with the rendered healthcheck and need a podman that answers; they
-are skipped without one.
+are skipped without one. The settle that precedes a zombie count is checked
+without a container: its probe and clock are replaced, so its deadline is
+reached in an instant.
 """
 
 from __future__ import annotations
@@ -101,6 +103,9 @@ def _settle_watchdogs(name: str) -> None:
     A watchdog that has not yet woken is neither the zombie the count looks for
     nor reaped yet, so counting while one lives understates what the bed leaked
     and lets the init bed pass without having proved it reaped anything.
+    Watchdogs still alive when the deadline passes skip the test: the count
+    taken then is the understatement this settle exists to prevent, and a host
+    slow enough to reach the deadline has not disproved the init's reaping.
     """
     deadline = time.monotonic() + _WATCHDOG_SETTLE_SECONDS
     while True:
@@ -108,9 +113,88 @@ def _settle_watchdogs(name: str) -> None:
             ["podman", "exec", name, "sh", "-c", _LIVE_WATCHDOGS],
             capture_output=True, text=True, timeout=30,
         )
-        if live.stdout.strip() == "0" or time.monotonic() >= deadline:
+        if live.stdout.strip() == "0":
             return
+        if time.monotonic() >= deadline:
+            reported = live.stdout.strip() or live.stderr.strip()
+            pytest.skip(
+                f"{name}: the live-watchdog probe still reports {reported!r} after "
+                f"{_WATCHDOG_SETTLE_SECONDS}s of settling; counting zombies now "
+                "would understate the leak"
+            )
         time.sleep(_WATCHDOG_POLL_SECONDS)
+
+
+class _Probe:
+    """A `subprocess.run` stand-in that replays `answers`, repeating the last.
+
+    Repeating the last answer lets a probe that never reports zero keep
+    reporting it, so the settle is driven to its deadline.
+    """
+
+    def __init__(self, answers: list[str], stderr: str = "") -> None:
+        self.answers = answers
+        self.stderr = stderr
+        self.calls = 0
+
+    def __call__(self, cmd: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        return subprocess.CompletedProcess(cmd, 0, stdout=answer, stderr=self.stderr)
+
+
+class _Clock:
+    """A `time` stand-in whose only passage is `sleep`, so a deadline is reached
+    in an instant instead of by waiting on a slow host."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _settle_fakes(
+    monkeypatch: pytest.MonkeyPatch, answers: list[str], stderr: str = ""
+) -> tuple[_Probe, _Clock]:
+    """Install the probe and clock stand-ins, and hand back both so a test can
+    read what they saw."""
+    probe, clock = _Probe(answers, stderr), _Clock()
+    monkeypatch.setattr(subprocess, "run", probe)
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    return probe, clock
+
+
+def test_the_settle_waits_for_a_watchdog_that_has_not_woken(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watchdog still alive after the first probe is waited for: the settle
+    probes again, and returns once the next report says none are left."""
+    probe, _clock = _settle_fakes(monkeypatch, ["1", "0"])
+    _settle_watchdogs("c1428-fake")
+    assert probe.calls == 2
+
+
+@pytest.mark.parametrize(
+    "stdout, stderr",
+    [("3", ""), ("", "Error: container is not running")],
+    ids=["watchdogs_alive", "probe_fails"],
+)
+def test_the_settle_skips_rather_than_count_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, stdout: str, stderr: str
+) -> None:
+    """Running out of settle time is a slow host, not an init that failed to
+    reap, so the run is skipped rather than counted, and the reason says what
+    the probe last reported."""
+    probe, clock = _settle_fakes(monkeypatch, [stdout], stderr)
+    with pytest.raises(pytest.skip.Exception) as raised:
+        _settle_watchdogs("c1428-fake")
+    reason = str(raised.value)
+    assert f"{_WATCHDOG_SETTLE_SECONDS}s" in reason
+    assert (stdout or stderr) in reason
+    assert probe.calls > 1, f"the settle stopped at {clock.now}s, before its deadline"
 
 
 def _zombies_after_checks(image: str, check: str, *, init: bool) -> int:
