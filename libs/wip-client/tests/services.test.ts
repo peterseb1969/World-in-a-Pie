@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createWipClient } from '../src/client'
 import type { WipClient } from '../src/client'
-import { WipBulkItemError, WipError, WipValidationError, wipErrorCode } from '../src/errors'
+import { WipBulkItemError, WipError, WipNetworkError, WipValidationError, wipErrorCode } from '../src/errors'
 import type { BackupProgressMessage as BackupProgressMessageType } from '../src/types/backup'
 
 describe('Service classes via createWipClient', () => {
@@ -2712,18 +2712,71 @@ describe('Service classes via createWipClient', () => {
       expect((err as WipError).detail).toBeUndefined()
     })
 
-    it('awaitSync asks the server to stop at the time left, and a 408 ends the wait', async () => {
-      fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
-        detail: 'Query timed out after 3 seconds',
-      }), { status: 408, headers: { 'Content-Type': 'application/json' } })))
+    it('awaitSync asks the server to stop at the time left, and ends the wait when a 408 lands at the deadline', async () => {
+      vi.useFakeTimers()
+      try {
+        // The server answers 408 once the wait's deadline has passed, so the
+        // 408 ends the wait rather than sending it round again.
+        fetchMock.mockImplementation(() => new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(new Response(JSON.stringify({
+            detail: 'Query timed out after 3 seconds',
+          }), { status: 408, headers: { 'Content-Type': 'application/json' } })), 3_000)
+        }))
 
-      const err = await client.reporting.awaitSync({
-        query: 'SELECT 1 FROM doc_monster', timeout: 2500, interval: 10,
-      }).catch((e: unknown) => e)
-      expect(((err as WipError).detail as WipError).statusCode).toBe(408)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      const [, init] = fetchMock.mock.calls[0]
-      expect(JSON.parse(init.body).timeout_seconds).toBe(3)
+        const err = client.reporting.awaitSync({
+          query: 'SELECT 1 FROM doc_monster', timeout: 2_500, interval: 10,
+        }).catch((e: unknown) => e)
+        await vi.runAllTimersAsync()
+        const caught = await err
+        expect(((caught as WipError).detail as WipError).statusCode).toBe(408)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        const [, init] = fetchMock.mock.calls[0]
+        expect(JSON.parse(init.body).timeout_seconds).toBe(3)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('awaitSync gives a hung poll the time left plus the grace, not the 30 s client default', async () => {
+      vi.useFakeTimers()
+      try {
+        // A poll whose server never answers is cut off at the time left (2 s)
+        // plus the 10 s response grace, not at the client's 30 s default.
+        fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        }))
+
+        let settled: unknown = 'pending'
+        client.reporting.awaitSync({
+          query: 'SELECT 1 FROM doc_monster', timeout: 2_000, interval: 10,
+        }).catch((e: unknown) => { settled = e })
+        await vi.advanceTimersByTimeAsync(20_000)
+
+        expect(settled).toBeInstanceOf(WipError)
+        expect((settled as WipError).detail).toBeInstanceOf(WipNetworkError)
+        expect((settled as WipError).detail).toHaveProperty('message', 'Request timed out after 12000ms')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('awaitSync polls again after a 408 from a poll the 300 s maximum cut short', async () => {
+      // A wait longer than the route's 300 s maximum caps each poll's time left
+      // at 300 s. The first such poll answers 408 while the wait still has time,
+      // so the wait polls again rather than ending.
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+        detail: 'Query timed out after 300 seconds',
+      }), { status: 408, headers: { 'Content-Type': 'application/json' } }))
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+        columns: ['id'], rows: [['D-001']], row_count: 1, truncated: false,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+
+      await client.reporting.awaitSync({
+        query: 'SELECT 1 FROM doc_monster', timeout: 400_000, interval: 10,
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const [, firstInit] = fetchMock.mock.calls[0]
+      expect(JSON.parse(firstInit.body).timeout_seconds).toBe(300)
     })
 
     it('awaitSync query mode resolves when row found', async () => {

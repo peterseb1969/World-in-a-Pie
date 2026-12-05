@@ -76,24 +76,31 @@ function serverBound(seconds: number | undefined, serverDefault: number, max: nu
 //   POST /export/csv                      exportQueryCsv     timeout_seconds (default 120, max 600)
 //   GET  /health/integrity                getIntegrityCheck  the stores' budgets (integrityBound)
 // A new long-running route, or a new call to one, needs a floor here too.
-// A call that gets one makes a single attempt: its timeout is final, because the
-// route's work outlives the client's wait — see the retry rule in http.ts.
+// A call that gets one does not repeat an attempt that ends without an answer —
+// a timeout, or a connection that broke mid-call — because the route's work
+// outlives the client's wait; a 502/503/504 on a GET, where nothing ran, still
+// retries. See the retry rule in http.ts.
+
+// The largest delay a `setTimeout` holds. Past it the delay wraps and the
+// timer fires at once, so a budget beyond it is clamped here, not handed over.
+const MAX_TIMER_MS = 2_147_483_647
 
 /**
  * The client timeout (ms) for the aggregated integrity check. reporting-sync
  * asks both stores at once and waits for each up to its own budget
  * (main.py `_TEMPLATE_STORE_TIMEOUT` 30 s, `_document_store_timeout`): a
  * full document scan (`document_limit` 0, the route's default) 1800 s,
- * otherwise 0.012 s per document but at least 120 s. `document_limit` is read
- * as a number; one that is not a finite number counts as 0 (the server refuses
- * it at once anyway), and the result is capped at the full scan's 1800 s: a
- * limited scan never does more work than a full one.
+ * otherwise 0.012 s per document but at least 120 s, with no upper bound.
+ * `document_limit` is read as a number; one that is not a finite number
+ * counts as 0 (the server refuses it at once anyway). The client matches that
+ * budget, so a limited scan is not capped at the full scan's 1800 s, and
+ * clamps the result at the largest delay a `setTimeout` holds.
  */
 function integrityBound(documentLimit: number | undefined): number {
   const n = Number(documentLimit ?? 0)
   const limit = Number.isFinite(n) ? n : 0
-  const documentStore = limit === 0 ? 1800 : Math.min(1800, Math.max(120, limit * 0.012))
-  return serverBound(Math.max(30, documentStore), 0, 1800)
+  const documentStore = limit === 0 ? 1800 : Math.max(120, limit * 0.012)
+  return Math.min((Math.max(30, documentStore) + RESPONSE_GRACE_S) * 1000, MAX_TIMER_MS)
 }
 
 export class ReportingSyncService extends BaseService {
@@ -384,22 +391,39 @@ export class ReportingSyncService extends BaseService {
     let lastError: WipError | undefined
     while (Date.now() < deadline) {
       const left = Math.min(300, Math.max(1, Math.ceil((deadline - Date.now()) / 1000)))
+      const body: ReportQueryParams = {
+        sql: options.query,
+        params: options.params || [],
+        max_rows: 1,
+        timeout_seconds: left,
+        ...(options.namespace ? { namespace: options.namespace } : {}),
+      }
       try {
-        const result = await this.runQuery(options.query, options.params, {
-          max_rows: 1,
-          timeout_seconds: left,
-          ...(options.namespace ? { namespace: options.namespace } : {}),
-        })
+        // The poll's own timeout is the time left plus the response grace. It
+        // is sent as the request's own timeout, which replaces the client's
+        // default, rather than as a floor, which can only raise it — so a poll
+        // to a server that never answers is cut off at the time left plus the
+        // grace, not at the client's default. It is a POST, made once, so no
+        // retry is introduced.
+        const result = await this.transport.request<ReportQueryResult>(
+          'POST',
+          `${this.basePath}/query`,
+          { body, timeout: (left + RESPONSE_GRACE_S) * 1000 },
+        )
         lastError = undefined
         if (result.row_count > 0) return
       } catch (err) {
-        // 408: the server stopped the query at the time left, so the deadline is reached.
+        // 408: the server stopped the query at the time left. That is the
+        // deadline only when no time is left; a poll the route's 300 s maximum
+        // cut short leaves time, so the wait polls again.
         if (err instanceof WipError && err.statusCode === 408) {
           lastError = err
-          break
+          if (Date.now() >= deadline) break
+        } else if (!isTransientSyncError(err)) {
+          throw err
+        } else {
+          lastError = err
         }
-        if (!isTransientSyncError(err)) throw err
-        lastError = err
       }
       await new Promise((resolve) => setTimeout(resolve, interval))
     }

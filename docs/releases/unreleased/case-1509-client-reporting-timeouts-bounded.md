@@ -12,11 +12,8 @@ packages: [wip-client]
   give a client timeout of about 8 h; a value that is not a positive number
   now gets the server's default.
 - `reporting.getIntegrityCheck` reads `document_limit` as a number: `"0"` is a
-  full scan (1800 s), a value that is not a finite number counts as 0, and the
-  wait is capped at the full scan's 1800 s.
+  full scan (1800 s), and a value that is not a finite number counts as 0.
 - `reporting.awaitSync` waits out a missing table or schema, a 5xx and a network
   failure; any other SQL error, a missing column included, is thrown at once.
-  Each poll asks the server to stop at the time left, so the wait ends at most
-  about 11 s after its deadline (it could overrun by up to 40 s), and a server that
-  stops the query (408) ends the wait. Its timeout message names the last
-  poll's error only when that poll failed.
+  Each poll asks the server to stop at the time left. Its timeout message names
+  the last poll's error only when that poll failed.

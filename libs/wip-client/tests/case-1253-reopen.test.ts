@@ -135,6 +135,9 @@ describe('every reporting call the server may run long outlives the client defau
     ['getIntegrityCheck with document_limit 0 (1800 s)', () => reporting().getIntegrityCheck({ document_limit: 0 }), INTEGRITY, 1_800_000],
     ['getIntegrityCheck with document_limit 1000 (120 s floor)', () => reporting().getIntegrityCheck({ document_limit: 1000 }), INTEGRITY, 120_000],
     ['getIntegrityCheck with document_limit 50000 (600 s)', () => reporting().getIntegrityCheck({ document_limit: 50_000 }), INTEGRITY, 600_000],
+    // A limited scan is given max(120, 0.012 s per document) with no upper
+    // bound, so past 150 000 documents it runs longer than the full scan's 1800 s.
+    ['getIntegrityCheck with document_limit 200000 (2400 s)', () => reporting().getIntegrityCheck({ document_limit: 200_000 }), INTEGRITY, 2_400_000],
   ])('%s', async (_name, call, body, serverMs) => {
     let settled: unknown = 'pending'
     call().then((v) => { settled = v }, (e) => { settled = e })
@@ -182,7 +185,7 @@ describe('the reporting timeouts read their inputs as bounded numbers', () => {
     ['exportTableCsv with timeoutSeconds "600"', () => reporting().exportTableCsv('doc_t', 'ns', { timeoutSeconds: untyped<number>('600') }), 610_000],
     ['getIntegrityCheck with document_limit "0" is a full scan', () => reporting().getIntegrityCheck({ document_limit: untyped<number>('0') }), 1_810_000],
     ['getIntegrityCheck with a NaN document_limit', () => reporting().getIntegrityCheck({ document_limit: Number.NaN }), 1_810_000],
-    ['getIntegrityCheck with a huge document_limit is capped', () => reporting().getIntegrityCheck({ document_limit: 1e15 }), 1_810_000],
+    ['getIntegrityCheck with a huge document_limit clamps at the timer-safe maximum', () => reporting().getIntegrityCheck({ document_limit: 1e15 }), 2_147_483_647],
   ])('%s', async (_name, call, clientMs) => {
     let settled: unknown = 'pending'
     call().then((v) => { settled = v }, (e) => { settled = e })

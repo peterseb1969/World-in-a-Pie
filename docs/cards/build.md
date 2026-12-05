@@ -13,7 +13,7 @@ docs/WIP_DevGuardrails.md § Guide 7: Testing Contract sha256:9ddb27948787b2f5 r
 docs/WIP_PoNIFs.md § 3. Document Identity — The Hash Decides sha256:03b27c013fe0718f reviewed:ad15744b
 docs/WIP_PoNIFs.md § 4. Bulk First — 200 OK Always sha256:4c50b3462cce1eb8 reviewed:ad15744b
 docs/WIP_PoNIFs.md § 8. `versioned: false` — Updates Overwrite In Place sha256:2642742202ae7174 reviewed:ad15744b
-libs/wip-client/README.md § Critical Behaviors sha256:badef0cef081cb39 reviewed:ad15744b
+libs/wip-client/README.md § Critical Behaviors sha256:ea08470041d408d2 reviewed:d152bfa8
 libs/wip-client/README.md § Configuration sha256:c4ea7f6642379e92 reviewed:ad15744b
 libs/wip-client/README.md § Error Handling sha256:f514d8c098655e21 reviewed:ad15744b
 libs/wip-client/README.md § resolveReference sha256:175d33666b0ca225 reviewed:ad15744b

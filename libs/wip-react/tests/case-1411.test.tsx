@@ -1,9 +1,11 @@
 /**
- * The hooks for the long reporting calls make one attempt, like the client
- * method underneath them. TanStack Query retries a failed query 3 times by
- * default, and a report query or an integrity scan keeps running server-side
- * after the client stopped waiting, so a retry at this layer pays for the same
- * work again — one page view could run the same scan four times.
+ * The hooks for the long reporting calls do not retry an attempt that ended
+ * without an answer, as the client method underneath them does not: a timeout
+ * or a dropped connection is final, though a 502/503/504 on a GET still retries.
+ * TanStack Query retries a failed query 3 times by default, and a report query
+ * or an integrity scan keeps running server-side after the client stopped
+ * waiting, so a retry at this layer pays for the same work again — one page view
+ * could run the same scan four times.
  * `useReportQuery` and `useIntegrityCheck` therefore default to `retry: false`;
  * a caller who wants the query layer's retries back passes `retry` itself.
  */
