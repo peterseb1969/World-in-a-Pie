@@ -43,6 +43,18 @@ from wip_deploy.spec.deployment import Runtime
 # The persisted install spec.
 STATE_FILENAMES = ("deployment.deployer-state",)
 
+# Copies of the spec kept beside it: `.copy1` is the spec as last written, and
+# `.copy2`, `.copy3` the versions before it. They are not in STATE_FILENAMES,
+# which says whether a directory holds an install; a copy alone does not make
+# one. The suffix keeps them out of kubectl's recursive apply, which reads only
+# json, yaml and yml.
+STATE_COPIES = 3
+
+
+def state_copy_paths(install_dir: Path) -> list[Path]:
+    """The names the spec's copies take in `install_dir`, newest first."""
+    return [install_dir / f"{STATE_FILENAMES[0]}.copy{n}" for n in range(1, STATE_COPIES + 1)]
+
 
 class NukeError(Exception):
     pass
@@ -591,8 +603,10 @@ def _remove_secrets_dirs(install_dirs: list[Path], *, dry_run: bool) -> list[Pat
 
 
 def _remove_state_files(install_dir: Path, *, dry_run: bool = False) -> list[Path]:
-    """Remove `install_dir`'s saved deployment state; return what went."""
-    removed = [install_dir / n for n in STATE_FILENAMES if (install_dir / n).is_file()]
+    """Remove `install_dir`'s saved deployment state and its copies; return
+    what went. A copy left behind would hold a spec for data that is gone."""
+    candidates = [install_dir / n for n in STATE_FILENAMES] + state_copy_paths(install_dir)
+    removed = [p for p in candidates if p.is_file()]
     if not dry_run:
         for path in removed:
             path.unlink()

@@ -811,7 +811,7 @@ class TestUnreadableCanonicalStateIsParked:
     def test_a_first_install_parks_nothing(self, tmp_path: Path) -> None:
         cli._persist_deployment(_deployment(users=[]), tmp_path)
 
-        assert [p.name for p in tmp_path.iterdir()] == [STATE]
+        assert sorted(p.name for p in tmp_path.iterdir()) == [STATE, f"{STATE}.copy1"]
 
     def test_a_second_unreadable_predecessor_does_not_overwrite_the_first(
         self, tmp_path: Path

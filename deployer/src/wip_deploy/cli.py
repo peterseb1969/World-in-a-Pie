@@ -11,6 +11,7 @@ import functools
 import json
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -59,6 +60,7 @@ from wip_deploy.nuke import (
     NukeReport,
     nuke_install_dir,
     nuke_purge_all,
+    state_copy_paths,
 )
 from wip_deploy.presets import PRESETS
 from wip_deploy.renderers import (
@@ -7692,9 +7694,37 @@ def _persist_deployment(
     # An unreadable predecessor is evidence, not debris: set it aside before the
     # overwrite rather than losing it (CASE-1228 item 2, response #2 finding 2).
     _park_unreadable_state(install_dir)
-    (install_dir / _DEPLOYMENT_STATE_FILENAME).write_text(
-        json.dumps(payload, indent=2, default=str) + "\n"
-    )
+    _write_state(install_dir, json.dumps(payload, indent=2, default=str) + "\n")
+
+
+def _write_state(install_dir: Path, text: str) -> None:
+    """Write the state and keep copies beside it: `.copy1` holds the same text,
+    `.copy2` and `.copy3` the versions before it. The state is the only record
+    of how an install was made; with it gone, no verb after `install` can manage
+    the install, and `.copy1` gives it back as it was. Writing the same spec
+    again does not move the copies, so re-applies keep the earlier versions."""
+    target = install_dir / _DEPLOYMENT_STATE_FILENAME
+    copies = state_copy_paths(install_dir)
+    newest = _read_text_or_none(copies[0])
+    if newest != text:
+        for older, newer in zip(reversed(copies), reversed(copies[:-1]), strict=False):
+            if newer.is_file():
+                newer.replace(older)
+        if newest is None:
+            # No copies yet (an install made before they were kept): what the
+            # state held until now is the version before this one.
+            previous = _read_text_or_none(target)
+            if previous is not None and previous != text:
+                copies[1].write_text(previous)
+    target.write_text(text)
+    shutil.copy2(target, copies[0])
+
+
+def _read_text_or_none(path: Path) -> str | None:
+    try:
+        return path.read_text() if path.is_file() else None
+    except OSError:
+        return None
 
 
 def _load_state_repo_root(install_dir: Path) -> Path | None:
@@ -7762,10 +7792,18 @@ def _load_deployment(install_dir: Path) -> Deployment:
     at another format version, with an actionable error."""
     target = install_dir / _DEPLOYMENT_STATE_FILENAME
     if not target.exists():
+        copy = state_copy_paths(install_dir)[0]
+        if copy.is_file():
+            typer.echo(
+                f"error: {target} not found. Its copy {copy} holds the spec as "
+                f"last written: restore it (cp {copy} {target}) and run the "
+                "command again.",
+                err=True,
+            )
+            raise typer.Exit(2)
         typer.echo(
-            f"error: {install_dir / _DEPLOYMENT_STATE_FILENAME} not found. "
-            "Run `wip-deploy install` first (installs since CASE-294 "
-            "persist the spec).",
+            f"error: {target} not found. Run `wip-deploy install` first "
+            "(installs since CASE-294 persist the spec).",
             err=True,
         )
         raise typer.Exit(2)

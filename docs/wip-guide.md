@@ -80,7 +80,7 @@ You can amend a preset with `--add <module>` and `--remove <module>`. Apps (e.g.
 
 ### Upgrading to a new tag
 
-The install's saved spec (`~/.wip-deploy/<name>/deployment.deployer-state`) records which image tags it runs. Change it only through the commands below, never by editing the file.
+The install's saved spec (`~/.wip-deploy/<name>/deployment.deployer-state`) records which image tags it runs. Change it only through the commands below, never by editing the file. Each write also keeps copies beside it: `.copy1` holds the same spec, `.copy2` and `.copy3` the two versions before. If the file is lost, a verb that needs it stops and names `.copy1`; copy that back to resume.
 
 **1. See what runs, and why.** `images` is read-only:
 
