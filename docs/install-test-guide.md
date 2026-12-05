@@ -51,7 +51,7 @@ That's it — the deployer pulls images from the registry at install time, so th
 
 ### Prerequisites
 
-- Linux, macOS, or Windows (WSL2) with `podman` + `podman-compose` (or Docker + docker-compose)
+- Linux, macOS, or Windows (WSL2) with `podman` + `podman-compose`
 - ~10 GB free disk
 - Network access to wherever the images are hosted (e.g., `gitea.internal:3000`)
 - Python 3.11+ (the deployer is a Python tool)

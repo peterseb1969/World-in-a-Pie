@@ -11,7 +11,7 @@ They now verify against the install's own trust anchor:
 
 | `tls` | Verified against |
 |---|---|
-| `internal` | Caddy's root CA, read through podman, else docker |
+| `internal` | Caddy's root CA, read through podman |
 | `self-signed` (k8s) | the certificate in the install's TLS Secret |
 | `letsencrypt`, `external` | the system store |
 

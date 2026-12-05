@@ -31,10 +31,8 @@ if command -v podman >/dev/null 2>&1; then
     runtime="podman"
     command -v podman-compose >/dev/null 2>&1 \
         || warn "podman found but podman-compose is missing — install it before running 'wip-deploy install'"
-elif command -v docker >/dev/null 2>&1; then
-    runtime="docker"
 else
-    warn "no container runtime found (podman or docker) — the CLI will install, but 'wip-deploy install' needs one"
+    warn "podman not found — the CLI will install, but 'wip-deploy install' needs podman and podman-compose"
 fi
 
 # ── Resolve version ──────────────────────────────────────────────────────
