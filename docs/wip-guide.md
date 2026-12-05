@@ -958,6 +958,10 @@ in §5.5.
   config at all (the namespace had no Registry record when it was backed up)
   is the exception: nothing in it names a namespace, so it is restored under
   the id and settings this install gives the namespace, with a job warning.
+  A namespace archive written by v2.1.0 or earlier is converted first with
+  `python -m wip_toolkit.convert_archive OLD.zip NEW.zip`, which gives each
+  namespace an id and brings the archive's terms, templates and identity
+  synonyms to the shapes this release restores.
 - **A namespace restore creates namespaces as the requester.** A platform
   admin's namespace restore applies the archive's namespace settings. Anyone
   else's never changes a namespace's settings: an existing namespace keeps

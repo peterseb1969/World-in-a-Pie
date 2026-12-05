@@ -18,4 +18,6 @@ Earlier notes in this release that say stored terms or terminologies are
 converted at def-store startup describe passes this change removes.
 
 **Action:** a v2.1.0 install does not upgrade in place: every term it stores
-predates the `names` model. Install this release fresh.
+predates the `names` model. Install this release fresh, and bring its data
+over in archives converted with `python -m wip_toolkit.convert_archive`,
+which gives the terms `names`.

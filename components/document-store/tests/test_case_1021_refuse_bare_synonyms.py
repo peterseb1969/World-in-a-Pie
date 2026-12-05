@@ -58,7 +58,7 @@ async def test_bare_identity_synonyms_are_refused_with_a_count_per_namespace():
         await _engine()._refuse_bare_identity_synonyms(reader, reader.read_manifest())
 
     assert f"{SOURCE}: 1 document(s)" in str(exc.value)
-    assert "earlier WIP release" in str(exc.value)
+    assert "wip_toolkit.convert_archive" in str(exc.value)
     # It names the entry and key, and the current-release remedy
     assert "OLD-DOC {'code': 'X-1'}" in str(exc.value)
     assert "remove them" in str(exc.value)

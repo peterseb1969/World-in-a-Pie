@@ -19,7 +19,7 @@ packages: [wip-archive, wip-toolkit]
 - **The MCP `upload_file` tool declares `.docx`, `.xlsx`, `.pptx` and their templates under their own types.** Without a system `mime.types` (the server's image has none) they were sent as `application/octet-stream`, and a file field allowing only Office types refused them.
 - **Restore archives are judged by what the manifest states.**
   - The empty-archive waiver (a manifest-only zip) now needs the counts stated, for the archive and for each namespace. Previously absent counts read as zero.
-  - The v3 gate needs a stated `format_version` of `3` or `3.N`. A manifest without one, or with `30.0` or `3-`, is refused. `wip_archive.Manifest.is_v3()` is the rule, and `wip convert-archive` uses it too.
+  - The v3 gate needs a stated `format_version` of `3` or `3.N`. A manifest without one, or with `30.0` or `3-`, is refused. `wip_archive.Manifest.is_v3()` is the rule, and `python -m wip_toolkit.convert_archive` checks its output with it.
 - **A restore's namespace prefixes must each be one path segment.** A prefix such as `../x`, or an empty one, is refused with 400. Previously a prefix became part of the Registry URLs the restore calls.
 - **A restore upload corrupt below the JSON layer is a 400, not a 500.** This covers bytes that are not UTF-8, a bad CRC and a broken deflate stream. `wip_archive` now raises `ManifestParseError` / `EntityParseError` for them. A 500 for an archive the service could not read now gives a fixed message, and the cause goes to the log only.
 - **wip-archive:**

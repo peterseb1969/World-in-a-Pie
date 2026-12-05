@@ -45,19 +45,34 @@ Blobs are flat by design (globally-unique ids → no cross-namespace collision; 
 I/O stays namespace-agnostic). A single-namespace archive is just a 1-namespace v3
 archive. The engines speak **only v3** — there is no v2.0 read path.
 
-## ⚠️ Converting pre-v3 archives
+## ⚠️ Converting archives from v2.1.0 and earlier
 
-A pre-v3 (v2.0 *flat*) archive — anything produced before 2026-06-29 — **cannot be
-read by the v3 restore engine.** Convert it once:
+An archive written by WIP v2.1.0 (format 3.0) or earlier (the flat v2.0 layout)
+**is refused by today's restore.** Convert it once:
 
 ```bash
 python -m wip_toolkit.convert_archive OLD.zip NEW.zip
 ```
 
-One-way `v2.0 → v3` (produces a 1-namespace v3 archive). It rewrites the root-level
-`<entity>.jsonl` files under `namespaces/<ns>/`, carries blobs through flat, and
-refuses an input that is already v3. **If you have stored backups from before the v3
-change, convert them before relying on a restore.**
+The converter works offline and one way. It moves a flat archive's root-level
+`<entity>.jsonl` files under `namespaces/<ns>/` and carries blobs through
+flat. For both inputs it then:
+
+- gives each namespace config a new `namespace_id`;
+- turns each term's `aliases` / `translations` into `names`;
+- gives each non-draft template version `referent_identity_paths`, worked out
+  from the archive's own templates;
+- qualifies each document's identity synonym with `@template`.
+
+The output stays format 3.0. The converter refuses an archive that already
+carries namespace ids or states format 3.1 or later, and one with a template
+version whose identity path ends at a term field inside a nested template
+(v2.1.0 never resolved those, so the documents' identity cannot be carried
+forward). A template version whose
+identity path runs into a template the archive does not carry is left
+without `referent_identity_paths`; the converter lists it. After restoring,
+run the document-store's `rehash-identities` maintenance pass: v2.1.0 hashed
+term and reference identity fields from their spelling.
 
 ## Importing an archive
 
@@ -210,7 +225,7 @@ identity rows (fetched through the Registry's admin-gated
 | Module | Purpose |
 |---|---|
 | `wip_toolkit/export/` | the CLI export pipeline (collector, closure, exporter) |
-| `wip_toolkit/convert_archive.py` | v2.0 → v3 converter (lib + CLI) |
+| `wip_toolkit/convert_archive.py` | converter for archives from v2.1.0 and earlier (lib + CLI) |
 | `wip_toolkit/verify.py` | the offline verify behind `verify` and `restore`'s pre-upload gate |
 | `wip_toolkit/transform_view.py` | what every transform verb prints, and its `--json` |
 | `wip_toolkit/seed.py`, `status.py`, `backfill.py` | operator utilities |

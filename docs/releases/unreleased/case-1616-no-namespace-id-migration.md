@@ -9,4 +9,4 @@ The Registry's startup pass that gave namespaces and reservations stored without
 
 A namespace stored without an id keeps none: a namespace backup of it is refused (`has no namespace_id`). An orphaned grant without an id is no longer deleted. It stays orphaned and gives nothing until it is activated (`POST /api/registry/namespaces/{prefix}/grants/activate`) or granted again.
 
-**Action:** a v2.1.0 install does not upgrade in place: every namespace it stores has no id. Install this release fresh.
+**Action:** a v2.1.0 install does not upgrade in place: every namespace it stores has no id. Install this release fresh, and bring its data over in archives converted with `python -m wip_toolkit.convert_archive`, which gives each namespace an id.
