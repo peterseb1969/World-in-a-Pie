@@ -64,7 +64,7 @@ def test_an_apply_ended_by_something_else_puts_the_previous_render_back(
         patch("wip_deploy.apply._run_build"),
         patch("wip_deploy.apply._run_up", side_effect=raised),
         patch("wip_deploy.apply._remove_install_containers"),
-        patch("wip_deploy.apply._container_cli", return_value="podman"),
+        patch("wip_deploy.runtime.cli", return_value="podman"),
         patch("wip_deploy.apply._project_container_state", return_value=state),
         pytest.raises(type(raised)),
     ):

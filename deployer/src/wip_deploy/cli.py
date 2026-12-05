@@ -23,6 +23,7 @@ import yaml
 from pydantic import ValidationError
 
 from wip_deploy import __version__
+from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import (
     ApplyError,
     ApplyResult,
@@ -185,6 +186,18 @@ def _preset_opt() -> typer.models.OptionInfo:
 
 def _target_opt() -> typer.models.OptionInfo:
     return _option("--target", "-t", help="Deployment target: compose | k8s | dev.")
+
+
+def _runtime_opt() -> typer.models.OptionInfo:
+    return _option(
+        "--runtime",
+        help=(
+            "Container runtime for the compose/dev path: podman (default) or "
+            "docker (Docker with the compose v2 plugin). Recorded with the "
+            "install; every later verb drives the recorded runtime. Refused "
+            "with --target k8s, which drives the cluster, not a local runtime."
+        ),
+    )
 
 
 def _variant_opt() -> typer.models.OptionInfo:
@@ -754,6 +767,7 @@ def _resolve_namespace(
 def validate(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
+    runtime: Annotated[str | None, _runtime_opt()] = None,
     variant: Annotated[str, _variant_opt()] = "dev",
     log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
@@ -804,6 +818,7 @@ def validate(
     deployment, components, apps_list = _assemble(
         preset=preset,
         target=target,
+        runtime=runtime,
         variant=variant,
         log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
@@ -882,6 +897,7 @@ def validate(
 def show_spec(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
+    runtime: Annotated[str | None, _runtime_opt()] = None,
     variant: Annotated[str, _variant_opt()] = "dev",
     log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
@@ -934,6 +950,7 @@ def show_spec(
     deployment, _components, _apps = _assemble(
         preset=preset,
         target=target,
+        runtime=runtime,
         variant=variant,
         log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
@@ -985,6 +1002,7 @@ def show_spec(
 def render(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
+    runtime: Annotated[str | None, _runtime_opt()] = None,
     variant: Annotated[str, _variant_opt()] = "dev",
     log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
@@ -1046,6 +1064,7 @@ def render(
     deployment, components, apps_list = _assemble(
         preset=preset,
         target=target,
+        runtime=runtime,
         variant=variant,
         log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
@@ -1147,6 +1166,7 @@ def render(
 def install(
     preset: Annotated[str, _preset_opt()] = "standard",
     target: Annotated[str, _target_opt()] = "compose",
+    runtime: Annotated[str | None, _runtime_opt()] = None,
     variant: Annotated[str, _variant_opt()] = "dev",
     log_level: Annotated[str | None, _log_level_opt()] = None,
     api_key: Annotated[list[str] | None, _api_key_opt()] = None,
@@ -1306,6 +1326,7 @@ def install(
     deployment, components, apps_list = _assemble(
         preset=preset,
         target=target,
+        runtime=runtime,
         variant=variant,
         log_level=log_level,
         api_keys=_parse_api_key_options(api_key, api_keys_file),
@@ -1490,6 +1511,8 @@ def install(
         f"Services:    {len([c for c in components if is_component_active(c, deployment)])} active, "
         f"{len([a for a in apps_list if a.metadata.name in {ref.name for ref in deployment.spec.apps if ref.enabled}])} apps"
     )
+    if deployment.spec.target != "k8s":
+        typer.echo(f"Runtime:     {deployment.spec.runtime}")
     typer.echo("")
 
     apply_fn = apply_k8s if deployment.spec.target == "k8s" else apply_compose
@@ -1586,7 +1609,8 @@ def status(
 ) -> None:
     """Print a compact table of deployed services and their health.
 
-    Compose/dev: reads `podman-compose ps` from the install directory.
+    Compose/dev: reads `compose ps` from the install directory, for the
+    install's recorded runtime (podman-compose, or docker compose).
     K8s: reads `kubectl get pods` from the namespace — given via --namespace,
     or auto-detected from the saved deployer-state when reached by --name.
 
@@ -3568,6 +3592,7 @@ def _after_app_removal(
     key secret, so `add-app` later makes a new key."""
     from wip_deploy.apply import stop_and_remove_container
 
+    container_runtime.select(deployment.spec.runtime)
     stop_and_remove_container(deployment.metadata.name, app_name)
     if key_secret is None:
         return
@@ -3624,6 +3649,7 @@ def _sweep_orphan_app_container(
         return False
     from wip_deploy.apply import stop_and_remove_container
 
+    container_runtime.select(deployment.spec.runtime)
     stop_and_remove_container(deployment.metadata.name, app_name)
     return True
 
@@ -6200,6 +6226,8 @@ def remove_module(
     # rendered compose no longer has the service, so the apply left its
     # container alone; removing it here keeps it from lingering as an orphan.
     from wip_deploy.apply import stop_and_remove_container
+
+    container_runtime.select(deployment.spec.runtime)
     stop_and_remove_container(resolved_name, module_name)
 
 
@@ -7018,7 +7046,7 @@ PRESETS — pick one, then tweak with --add NAME / --remove NAME / --app NAME
   full       analytics + files (Garage) + ingest (NATS streaming)
 
 TARGETS
-  compose   production-style podman-compose deployment
+  compose   production-style compose deployment (podman-compose or docker compose)
   dev       hot-reload for local development (compose + bind-mounts + --reload)
   k8s       Kubernetes manifests (Ingress + Deployment + Service)
 
@@ -7051,6 +7079,7 @@ def _assemble(
     *,
     preset: str,
     target: str,
+    runtime: str | None,
     variant: str,
     log_level: str | None,
     hostname: str,
@@ -7088,6 +7117,23 @@ def _assemble(
     Centralizes the error-to-exit-code mapping so both `validate` and
     `show-spec` share it.
     """
+    # The runtime is a compose/dev decision: a k8s install drives the
+    # cluster's runtime, not a local one, and never reads the field.
+    if runtime is not None:
+        if target == "k8s":
+            typer.echo(
+                "error: --runtime is for compose/dev installs only — a k8s "
+                "install drives the cluster's runtime, not a local one",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if runtime not in ("podman", "docker"):
+            typer.echo(
+                f"error: --runtime must be podman or docker (got {runtime!r})",
+                err=True,
+            )
+            raise typer.Exit(2)
+
     # `--data-dir` reaches nothing: no renderer reads spec.platform.compose, and
     # compose storage is named volumes. Accepting it let `--data-dir /mnt/ssd`
     # report a successful install with the bytes still on the default
@@ -7194,6 +7240,7 @@ def _assemble(
         name=name,
         preset=preset,
         target=target,
+        runtime=runtime or "podman",
         variant=variant,
         log_level=log_level,
         api_keys=api_keys or [],
@@ -7503,7 +7550,7 @@ def _run_preflight_or_exit(deployment: Deployment, install_dir: Path) -> None:
         )
         raise typer.Exit(1) from e
 
-    warnings = check_no_stale_containers(install_dir)
+    warnings = check_no_stale_containers(install_dir, deployment.spec.runtime)
     for w in warnings:
         typer.echo(
             typer.style(f"⚠ {w.message}", fg=typer.colors.YELLOW), err=True

@@ -3,9 +3,10 @@
 Compose target (`apply_compose`):
 
   1. Write the FileTree under the install directory.
-  2. Run `podman-compose up -d`.
+  2. Run `compose up -d` (podman-compose, or docker compose — the install's
+     recorded runtime, see wip_deploy.runtime).
   3. Optionally wait for every service with a healthcheck to report
-     `healthy` via `podman-compose ps`.
+     `healthy` via `compose ps`.
   4. Run post-install hooks via `compose exec`.
 
 K8s target (`apply_k8s`):
@@ -48,6 +49,7 @@ from typing import Any
 
 import yaml
 
+from wip_deploy import runtime as container_runtime
 from wip_deploy.config_gen.garage import (
     GARAGE_BUCKETS,
     GARAGE_KEY_NAME,
@@ -168,6 +170,7 @@ def apply_compose(
     leaves the previous spec saved, so it restores the previous render too.
     """
     root = Path(install_dir)
+    container_runtime.select(deployment.spec.runtime)
     _note_healthcheck_log_level()
     previous = _snapshot_render(root, tree)
     try:
@@ -184,10 +187,11 @@ def apply_compose(
 def _note_healthcheck_log_level() -> None:
     """Say so, before any container is created, when the podman service would
     give every healthcheck this apply creates log level info (see
-    podman_service). Read-only: the level is the host's, not the install's."""
+    podman_service). Read-only: the level is the host's, not the install's.
+    A podman-machine concern: skipped unless the install's runtime is podman."""
     from wip_deploy import podman_service
 
-    if shutil.which("podman-compose") is None:
+    if container_runtime.current() != "podman":
         return
     note = podman_service.healthcheck_log_note()
     if note:
@@ -232,7 +236,7 @@ def _apply_compose(
     install_dir: Path,
     services_scope: list[str] | None = None,
 ) -> ApplyResult:
-    """Materialize the tree and run `podman-compose up -d`.
+    """Materialize the tree and run `compose up -d` for the selected runtime.
 
     Honors `deployment.spec.apply` — wait and timeout; a wait that runs out
     raises ApplyError.
@@ -264,7 +268,7 @@ def _apply_compose(
     compose_cmd = _detect_compose_cmd()
     # Dev target uses local build contexts — always rebuild + recreate
     # so Dockerfile edits and libs/wip-auth changes take effect on every
-    # install. Without --build, podman-compose reuses the cached image
+    # install. Without --build, the compose tool reuses the cached image
     # tag; without --force-recreate, it keeps the existing container
     # even if the image was rebuilt. Both are footguns in dev mode.
     force_build = deployment.spec.target == "dev"
@@ -301,8 +305,8 @@ def _apply_compose(
     compose_file = install_dir / "docker-compose.yaml"
     # This install's container identity, taken before the first step that can
     # destroy a container — the evidence for whether the up below moved the
-    # running deployment. None when no runtime can be asked.
-    runtime_cli = _container_cli()
+    # running deployment. None when the runtime's CLI cannot be asked.
+    runtime_cli = container_runtime.cli()
     containers_before = (
         _project_container_state(runtime_cli, deployment.metadata.name)
         if runtime_cli is not None
@@ -341,7 +345,7 @@ def _apply_compose(
         # provisioning write state. Only a failure raised *by* the up is
         # something the snapshot can speak to; everything past it keeps the
         # blanket stamp. A service the up left without a container is the
-        # up's own failure (podman-compose can exit 0 over a refused create),
+        # up's own failure (a compose tool can exit 0 over a refused create),
         # so that check runs before the step counts as done.
         _check_containers_created(
             deployment.metadata.name, compose_file, services=services_scope
@@ -442,27 +446,19 @@ def _apply_compose(
 
 
 # ────────────────────────────────────────────────────────────────────
-# Compose command detection
+# Compose command
 # ────────────────────────────────────────────────────────────────────
 
 
-# podman-compose otherwise runs every podman call of a step at once — a dev
-# install's dozen image builds open a dozen connections together. On macOS
-# each is an SSH session into the podman machine, whose sshd refuses new
-# sessions beyond its MaxStartups limit (10 by default): the surplus builds
-# fail with "ssh: handshake failed: EOF".
-PODMAN_COMPOSE_PARALLEL = 4
-
-
 def _detect_compose_cmd() -> list[str]:
-    """The compose command every deployer path that drives compose runs:
-    podman-compose. wip-deploy requires podman + podman-compose; docker is
-    not supported."""
-    if shutil.which("podman-compose"):
-        return ["podman-compose", "--parallel", str(PODMAN_COMPOSE_PARALLEL)]
-    raise ApplyError(
-        "podman-compose is required — install podman and podman-compose"
-    )
+    """The compose command every deployer path that drives compose runs, for
+    the selected runtime (container_runtime.select): podman-compose, or
+    docker compose (v2). An ApplyError when the runtime's compose tool is
+    not on PATH."""
+    try:
+        return container_runtime.compose_cmd()
+    except container_runtime.ContainerRuntimeError as e:
+        raise ApplyError(str(e)) from e
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -470,17 +466,9 @@ def _detect_compose_cmd() -> list[str]:
 # ────────────────────────────────────────────────────────────────────
 
 
-def _container_cli() -> str | None:
-    """The container runtime CLI on PATH: podman, the only runtime
-    wip-deploy supports. None when it is absent."""
-    if shutil.which("podman"):
-        return "podman"
-    return None
-
-
 def _project_containers(cli: str, install: str) -> list[str] | None:
     """The containers of ``install``'s compose project, by the project label
-    podman-compose sets; None when the runtime could not list them."""
+    the compose tool sets; None when the runtime could not list them."""
     listing = subprocess.run(
         [cli, "ps", "-a", "--filter", f"label=com.docker.compose.project={install}",
          "--format", "{{.Names}}"],
@@ -544,16 +532,16 @@ def _check_containers_created(
     """Raise ApplyError when `compose up` left a rendered service without a
     container.
 
-    podman-compose exits 0 when podman refuses to create one of the
+    A compose tool exits 0 when the runtime refuses to create one of the
     containers (a name already taken, for instance), leaving the stack half
     created behind a successful-looking up. The rendered file says what must
     exist; this install's containers (its compose project label) say what
     does. Skipped for an empty scope (nothing was brought up), when the file
-    is absent, or when no runtime can be asked.
+    is absent, or when the runtime's CLI cannot be asked.
     """
     if services == [] or not compose_file.is_file():
         return
-    cli = _container_cli()
+    cli = container_runtime.cli()
     present = _project_containers(cli, install) if cli else None
     if present is None:
         return
@@ -578,10 +566,10 @@ def _remove_install_containers(install: str, *, keep: set[str] | None) -> None:
     The project label is the install's name, so containers of another
     install on the host are never matched, whatever their names.
 
-    Best-effort: without ``podman`` on PATH, or when the listing fails,
-    nothing is removed and ``compose up`` surfaces the real error.
+    Best-effort: without the runtime's CLI on PATH, or when the listing
+    fails, nothing is removed and ``compose up`` surfaces the real error.
     """
-    cli = _container_cli()
+    cli = container_runtime.cli()
     if cli is None:
         return
     names = [n for n in _project_containers(cli, install) or [] if keep is None or n not in keep]
@@ -614,7 +602,7 @@ def _run_build(
         subprocess.run(cmd, cwd=install_dir, check=True)
     except subprocess.CalledProcessError as e:
         raise ApplyError(
-            f"{compose_cmd[0]} build failed (exit {e.returncode}) — the "
+            f"{container_runtime.compose_tool()} build failed (exit {e.returncode}) — the "
             "running containers were left untouched"
         ) from e
 
@@ -647,7 +635,7 @@ def _run_up(
         )
     except subprocess.CalledProcessError as e:
         raise ApplyError(
-            f"{compose_cmd[0]} up failed (exit {e.returncode})"
+            f"{container_runtime.compose_tool()} up failed (exit {e.returncode})"
         ) from e
 
 
@@ -681,6 +669,7 @@ def rebuild_compose_services(
     ``compose up`` fails.
     """
     install_dir = Path(install_dir)
+    container_runtime.select(container_runtime.for_install(install_dir))
     compose_file = install_dir / "docker-compose.yaml"
     if not compose_file.is_file():
         raise ApplyError(
@@ -735,6 +724,7 @@ def restart_compose_services(
     ``compose restart`` fails.
     """
     install_dir = Path(install_dir)
+    container_runtime.select(container_runtime.for_install(install_dir))
     compose_file = install_dir / "docker-compose.yaml"
     if not compose_file.is_file():
         raise ApplyError(
@@ -768,7 +758,7 @@ def restart_compose_services(
         )
     except subprocess.CalledProcessError as e:
         raise ApplyError(
-            f"{compose_cmd[0]} restart failed (exit {e.returncode})"
+            f"{container_runtime.compose_tool()} restart failed (exit {e.returncode})"
         ) from e
 
 
@@ -793,6 +783,7 @@ def _compose_run_state(install_dir: Path, verb: str) -> None:
     ApplyError if the compose file is missing or the command fails.
     """
     install_dir = Path(install_dir)
+    container_runtime.select(container_runtime.for_install(install_dir))
     compose_file = install_dir / "docker-compose.yaml"
     if not compose_file.is_file():
         raise ApplyError(
@@ -811,7 +802,7 @@ def _compose_run_state(install_dir: Path, verb: str) -> None:
         subprocess.run(cmd, cwd=install_dir, check=True)
     except subprocess.CalledProcessError as e:
         raise ApplyError(
-            f"{compose_cmd[0]} {verb} failed (exit {e.returncode})"
+            f"{container_runtime.compose_tool()} {verb} failed (exit {e.returncode})"
         ) from e
 
 
@@ -953,14 +944,14 @@ def _deliver_proxy_configs(
             cli = runtime_cli()
             why = (
                 f"`{cli} logs {container}` says why." if cli
-                else "No podman is on PATH."
+                else "No container runtime is on PATH."
             )
             print(
                 f"  warning: {container} did not take its new Caddyfile: "
                 "`caddy reload` failed (a config Caddy refuses, a stopped "
-                "container, or no podman on PATH). It was not restarted: "
-                "if it is running, it still serves its previous config. The next "
-                f"apply tries again. {why}",
+                "container, or no container runtime on PATH). It was not "
+                "restarted: if it is running, it still serves its previous "
+                f"config. The next apply tries again. {why}",
                 file=sys.stderr,
             )
     if delivered != recorded:
@@ -1008,14 +999,14 @@ def stop_and_remove_container(install: str, name: str) -> None:
 
     Not a `compose` operation: when the rendered docker-compose.yaml
     no longer contains the service, compose can't address it. We go
-    directly to `podman rm -f <container>`.
+    directly to `<runtime> rm -f <container>`, the runtime's own CLI.
     """
     container = container_name(install, name)
-    runtime = _container_cli()
-    if runtime is None:
-        return  # No podman — caller likely not running locally.
+    cli = container_runtime.cli()
+    if cli is None:
+        return  # The runtime's CLI is not installed — caller likely not running locally.
     subprocess.run(
-        [runtime, "rm", "-f", container],
+        [cli, "rm", "-f", container],
         check=False,
         capture_output=True,
     )
@@ -1032,8 +1023,8 @@ def up_compose_install(
     Counterpart to `restart_compose_services` and `rebuild_compose_services`
     that operates on the WHOLE install — runs `compose up -d` without
     rebuilding images or re-rendering the spec. Picks up containers
-    left in `exited` after a host reboot / podman-machine restart and
-    bounces them back to running. No state recomputation: the on-disk
+    left in `exited` after a host reboot or a container-runtime restart
+    and bounces them back to running. No state recomputation: the on-disk
     docker-compose.yaml is the source of truth (CASE-331 Fix A).
 
     Raises ApplyError if the install directory or compose file is
@@ -1042,6 +1033,7 @@ def up_compose_install(
     ``timeout_seconds`` (unless ``wait`` is False).
     """
     install_dir = Path(install_dir)
+    container_runtime.select(container_runtime.for_install(install_dir))
     compose_file = install_dir / "docker-compose.yaml"
     if not compose_file.is_file():
         raise ApplyError(
@@ -1317,8 +1309,8 @@ def _supplement_health_from_inspect(
     if not needs_fill:
         return
 
-    runtime = _container_cli()
-    if runtime is None:
+    cli = container_runtime.cli()
+    if cli is None:
         return
 
     # Nil-safe template: when a container has no healthcheck
@@ -1326,12 +1318,13 @@ def _supplement_health_from_inspect(
     # Without `{{with}}`, the Go-template engine errors out on
     # `.State.Health.Status` over a nil base, which fails the whole
     # batched command — we saw this in practice on Pi where wip-dex
-    # and wip-caddy have no healthchecks.
+    # and wip-caddy have no healthchecks. podman and docker both render
+    # it; docker's `.Name` carries a leading `/`, stripped below.
     template = "{{.Name}}={{with .State.Health}}{{.Status}}{{end}}"
 
     try:
         result = subprocess.run(
-            [runtime, "inspect", "--format", template, *needs_fill],
+            [cli, "inspect", "--format", template, *needs_fill],
             check=False,
             capture_output=True,
             text=True,
@@ -1351,9 +1344,10 @@ def _supplement_health_from_inspect(
 
 
 def runtime_cli() -> str | None:
-    """The container runtime CLI the apply path drives: podman, the only
-    runtime wip-deploy supports. None when podman is not on PATH."""
-    return _container_cli()
+    """The container runtime CLI the apply path drives, for the selected
+    runtime (container_runtime.select): podman or docker. None when that
+    runtime's CLI is not on PATH."""
+    return container_runtime.cli()
 
 
 def _parse_ps_output(stdout: str) -> dict[str, str]:

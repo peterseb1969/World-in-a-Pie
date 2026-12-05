@@ -24,6 +24,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from wip_deploy import runtime as container_runtime
+
 # Each container-runtime call answers within this, or export-ca stops with an error.
 _PODMAN_TIMEOUT_SECONDS = 30
 
@@ -40,25 +42,25 @@ class ExportCAError(Exception):
     """
 
 
-_NO_PODMAN_MESSAGE = (
-    "podman is not on PATH. wip-deploy export-ca needs it to read from "
-    "the running wip-caddy container."
+_NO_RUNTIME_MESSAGE = (
+    "the container runtime is not on PATH. wip-deploy export-ca needs it "
+    "(podman or docker, the install's recorded runtime) to read from the "
+    "running wip-caddy container."
 )
 
 
 def _runtime() -> str | None:
-    """The container runtime CLI the apply path drives (`apply.runtime_cli`:
-    podman, the only supported runtime), else None."""
-    from .apply import runtime_cli
-
-    return runtime_cli()
+    """The container runtime CLI for the selected runtime
+    (container_runtime.select): podman or docker, else None when that
+    runtime's CLI is not on PATH."""
+    return container_runtime.cli()
 
 
 def _podman(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:
-    """One podman call, bounded: a hung socket would hang export-ca."""
+    """One container-runtime call, bounded: a hung socket would hang export-ca."""
     runtime = _runtime()
     if runtime is None:
-        raise ExportCAError(_NO_PODMAN_MESSAGE)
+        raise ExportCAError(_NO_RUNTIME_MESSAGE)
     try:
         return subprocess.run(
             [runtime, *args], check=False, capture_output=True, text=text,
@@ -92,8 +94,10 @@ def export_caddy_internal_ca(
 ) -> bytes:
     """Read the Caddy internal-CA root cert from a running container.
 
-    Uses `podman exec <container> cat <path>` rather than `cp`, so the
-    output is the raw PEM bytes (cp would produce a tar stream).
+    Uses `<runtime> exec <container> cat <path>` rather than `cp`, so the
+    output is the raw PEM bytes (cp would produce a tar stream). The
+    runtime is the install's recorded one, read from `install_dir`'s saved
+    state when given.
 
     Returns:
         PEM-encoded certificate bytes.
@@ -104,8 +108,10 @@ def export_caddy_internal_ca(
             HTTPS request — a freshly-installed but never-probed
             install has no CA on disk).
     """
+    if install_dir is not None:
+        container_runtime.select(container_runtime.for_install(install_dir))
     if _runtime() is None:
-        raise ExportCAError(_NO_PODMAN_MESSAGE)
+        raise ExportCAError(_NO_RUNTIME_MESSAGE)
 
     # Container-running check first — gives a much clearer error than
     # falling through to `exec` against a non-existent container.

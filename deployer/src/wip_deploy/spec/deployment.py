@@ -29,6 +29,11 @@ from wip_deploy.spec.component import NamespaceAccess, NamespaceSettings
 
 Target = Literal["compose", "k8s", "dev"]
 
+# The container runtime the compose/dev path drives. Recorded with the
+# install so every later verb drives the same runtime (see wip_deploy.runtime);
+# the k8s target drives the cluster, not a local runtime, and never reads it.
+Runtime = Literal["podman", "docker"]
+
 # Security posture, NOT topology: arms the services' production-safety
 # guards (WIP_VARIANT=prod refuses to start on known-default secrets).
 # Deliberately never derived from target — compose/k8s are routinely
@@ -735,6 +740,10 @@ class ApplySpec(WIPModel):
 
 class DeploymentSpec(WIPModel):
     target: Target
+    # The container runtime the compose/dev path drives (see wip_deploy.runtime).
+    # Defaults to podman: an install saved before the field existed was made
+    # with podman, the only runtime then.
+    runtime: Runtime = "podman"
     variant: Variant = "dev"
     # The level the backend services log at, rendered as WIP_LOG_LEVEL for the
     # seven services that call `wip_auth.configure_logging()`. None leaves the

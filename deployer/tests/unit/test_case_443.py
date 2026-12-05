@@ -71,7 +71,7 @@ def _apply(tmp_path: Path, *, deployment, tree, services_scope):
         patch("wip_deploy.apply._run_up") as run_up,
         patch("wip_deploy.apply._remove_install_containers") as wipe,
         patch("wip_deploy.apply._check_containers_created"),
-        patch("wip_deploy.apply._container_cli", return_value=None),
+        patch("wip_deploy.runtime.cli", return_value=None),
         patch("wip_deploy.apply._reload_proxy") as reload_proxy,
         patch("wip_deploy.apply._run_post_install"),
     ):

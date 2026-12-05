@@ -60,7 +60,7 @@ def _apply(root: Path, *, build_error=None, created_error=None, after=None) -> A
         patch("wip_deploy.apply._run_up"),
         patch("wip_deploy.apply._remove_install_containers"),
         patch("wip_deploy.apply._check_containers_created", side_effect=created_error),
-        patch("wip_deploy.apply._container_cli", return_value="podman"),
+        patch("wip_deploy.runtime.cli", return_value="podman"),
         patch("wip_deploy.apply._project_container_state",
               side_effect=[before, after if after is not None else before]),
         pytest.raises(ApplyError) as raised,

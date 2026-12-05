@@ -5,19 +5,20 @@ Port bindings and stale containers are the two most common sources of
 surfaces them with clear messages before any work happens.
 
 Kept intentionally narrow — this is a safety net, not a linter. A missing
-podman-compose surfaces from `_detect_compose_cmd` at apply time;
+compose tool surfaces from `_detect_compose_cmd` at apply time;
 duplicating that check here would only add noise.
 """
 
 from __future__ import annotations
 
-import shutil
 import socket
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from wip_deploy import runtime as container_runtime
 from wip_deploy.naming import container_prefix
+from wip_deploy.spec.deployment import Runtime
 
 # ────────────────────────────────────────────────────────────────────
 
@@ -100,14 +101,20 @@ def check_ports_free(
 # ────────────────────────────────────────────────────────────────────
 
 
-def check_no_stale_containers(install_dir: Path) -> list[PreflightWarning]:
+def check_no_stale_containers(
+    install_dir: Path, runtime: Runtime | None = None,
+) -> list[PreflightWarning]:
     """Warn if containers named for this install exist on the host but
     `install_dir` has no compose file yet.
 
     Interpretation: the user is starting fresh, but a previous install of
     the same name left containers that will fight with this one for names
-    like `<install>_wip-caddy`. `podman-compose up` would fail opaquely.
+    like `<install>_wip-caddy`. `compose up` would fail opaquely.
     Containers of other installs carry other names and are no concern.
+
+    `runtime` is the runtime this install would be made with (the caller's
+    deployment); None reads the install dir's saved state, which a fresh
+    install has none of — podman then, the default.
 
     Not fatal — some users deliberately import leftover state. Emit a
     warning so they see it; let them decide.
@@ -117,14 +124,15 @@ def check_no_stale_containers(install_dir: Path) -> list[PreflightWarning]:
     if compose_yaml.exists():
         return warnings  # reinstall path — containers should exist
 
-    runtime = _container_runtime()
-    if runtime is None:
-        return warnings  # can't check without a runtime
+    runtime = runtime if runtime is not None else container_runtime.for_install(install_dir)
+    cli = container_runtime.cli(runtime)
+    if cli is None:
+        return warnings  # can't check without the runtime's CLI
     prefix = container_prefix(install_dir.name)
 
     try:
         result = subprocess.run(
-            [runtime, "ps", "-a", "--filter", f"name=^{prefix}", "--format", "{{.Names}}"],
+            [cli, "ps", "-a", "--filter", f"name=^{prefix}", "--format", "{{.Names}}"],
             check=True,
             capture_output=True,
             text=True,
@@ -143,7 +151,7 @@ def check_no_stale_containers(install_dir: Path) -> list[PreflightWarning]:
         more = f" (and {n - 5} more)" if n > 5 else ""
         warnings.append(PreflightWarning(
             f"found {n} stray {prefix}* container(s) from a prior install: "
-            f"{sample}{more}. Remove them with `podman rm -f "
+            f"{sample}{more}. Remove them with `{cli} rm -f "
             f"{' '.join(sorted(names))}`, or reuse the prior state with "
             f"`wip-deploy install --install-dir <existing-dir>`. (`wip-deploy "
             f"nuke --name {install_dir.name}` cannot: there is no rendered "
@@ -151,11 +159,3 @@ def check_no_stale_containers(install_dir: Path) -> list[PreflightWarning]:
             f"install on this host.)"
         ))
     return warnings
-
-
-def _container_runtime() -> str | None:
-    """podman, the only runtime wip-deploy supports; None if it is not
-    installed."""
-    if shutil.which("podman"):
-        return "podman"
-    return None

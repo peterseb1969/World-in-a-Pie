@@ -39,6 +39,9 @@ class BuildInputs:
 
     # Target + network
     target: str = "compose"
+    # Container runtime the compose/dev path drives (podman|docker); the
+    # k8s target ignores it.
+    runtime: str = "podman"
     # Security posture (dev|prod) — arms the services' WIP_VARIANT-keyed
     # production-safety guards. Explicit operator intent only; never
     # derived from target.
@@ -178,6 +181,7 @@ def build_deployment(inputs: BuildInputs) -> Deployment:
 
     # Target + platform
     spec_dict["target"] = inputs.target
+    spec_dict["runtime"] = inputs.runtime
     spec_dict["variant"] = inputs.variant
     if inputs.log_level is not None:
         spec_dict["log_level"] = inputs.log_level

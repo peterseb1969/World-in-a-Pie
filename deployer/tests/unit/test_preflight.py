@@ -105,17 +105,16 @@ class TestStaleContainerChecks:
     ) -> None:
         (tmp_path / "docker-compose.yaml").write_text("services: {}\n")
         # Even if containers exist, we're on the reinstall path — no warn.
-        with patch("wip_deploy.preflight._container_runtime", return_value="podman"):
-            warnings = check_no_stale_containers(tmp_path)
+        warnings = check_no_stale_containers(tmp_path)
         assert warnings == []
 
     def test_no_warning_when_no_runtime(self, tmp_path: Path) -> None:
-        with patch("wip_deploy.preflight._container_runtime", return_value=None):
+        with patch("wip_deploy.runtime.shutil.which", return_value=None):
             warnings = check_no_stale_containers(tmp_path)
         assert warnings == []
 
     def test_no_warning_when_no_stray_containers(self, tmp_path: Path) -> None:
-        with patch("wip_deploy.preflight._container_runtime", return_value="podman"), \
+        with patch("wip_deploy.runtime.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.preflight.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="")
             warnings = check_no_stale_containers(tmp_path)
@@ -125,7 +124,7 @@ class TestStaleContainerChecks:
         """When install_dir has no compose.yaml but containers named for
         this install exist on the host, warn."""
         own = f"{tmp_path.name}_wip-"
-        with patch("wip_deploy.preflight._container_runtime", return_value="podman"), \
+        with patch("wip_deploy.runtime.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.preflight.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 stdout=f"{own}caddy\n{own}registry\n{own}mongodb\n"
@@ -138,11 +137,24 @@ class TestStaleContainerChecks:
         assert f"{own}caddy" in msg
         assert "nuke" in msg
         assert f"name=^{own}" in mock_run.call_args.args[0]
+        assert mock_run.call_args.args[0][0] == "podman"
+
+    def test_the_check_uses_the_given_runtime(self, tmp_path: Path) -> None:
+        """A fresh install's stale check runs against the runtime it would
+        be made with, not the host's default."""
+        own = f"{tmp_path.name}_wip-"
+        with patch("wip_deploy.runtime.shutil.which", return_value="/usr/bin/docker"), \
+             patch("wip_deploy.preflight.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(stdout=f"{own}caddy\n")
+            warnings = check_no_stale_containers(tmp_path, "docker")
+        assert len(warnings) == 1
+        assert mock_run.call_args.args[0][0] == "docker"
+        assert "docker rm -f" in warnings[0].message
 
     def test_another_installs_containers_are_no_concern(self, tmp_path: Path) -> None:
         """Another install's containers carry other names (CASE-1225): a
         fresh install next to a running one is not warned about them."""
-        with patch("wip_deploy.preflight._container_runtime", return_value="podman"), \
+        with patch("wip_deploy.runtime.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.preflight.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(
                 stdout="default_wip-caddy\nother_wip-registry\nwip-mongodb\n"
@@ -152,7 +164,7 @@ class TestStaleContainerChecks:
 
     def test_truncates_long_container_list(self, tmp_path: Path) -> None:
         names = [f"{tmp_path.name}_wip-thing-{i}" for i in range(10)]
-        with patch("wip_deploy.preflight._container_runtime", return_value="podman"), \
+        with patch("wip_deploy.runtime.shutil.which", return_value="/usr/bin/podman"), \
              patch("wip_deploy.preflight.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="\n".join(names))
             warnings = check_no_stale_containers(tmp_path)

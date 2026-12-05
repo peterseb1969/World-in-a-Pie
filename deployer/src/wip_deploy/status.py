@@ -21,6 +21,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import ApplyError, _compose_ps, _detect_compose_cmd
 from wip_deploy.kube import QUERY_TIMEOUT_SECONDS, kubectl
 from wip_deploy.naming import container_name
@@ -54,6 +55,7 @@ def read_compose_status(install_dir: Path) -> list[ServiceStatus]:
             f"no docker-compose.yaml under {install_dir} — not a compose install"
         )
 
+    container_runtime.select(container_runtime.for_install(install_dir))
     try:
         compose_cmd = _detect_compose_cmd()
     except ApplyError as e:

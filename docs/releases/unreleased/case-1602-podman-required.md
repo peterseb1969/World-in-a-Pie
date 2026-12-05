@@ -4,14 +4,17 @@ cases: [1602]
 packages: [wip-deploy]
 ---
 
-### wip-deploy requires podman and podman-compose
+### wip-deploy's compose runtime is podman-compose by default, or docker compose on request
 
-The deployer no longer falls back to Docker. `wip-deploy install`, `nuke`,
-`status` and the compose-driving verbs need `podman-compose` and refuse with
-"podman-compose is required — install podman and podman-compose" when it is
-absent, before any container work; every container-runtime call (the
-container listing and wipe, the proxy reload, `export-ca`, the health
-supplement) drives `podman`.
+The deployer dropped the undocumented Docker fallback: the runtime is a
+deliberate, recorded choice, not something a helper picks per call.
+`wip-deploy install` drives `podman-compose` and refuses with "podman-compose
+is required — install podman and podman-compose" when it is absent, before any
+container work; `wip-deploy install --runtime docker` (CASE-1610) drives
+`docker compose` (v2) instead. The choice is saved with the install, so every
+later verb and every container-runtime call (the container listing and wipe,
+the proxy reload, `export-ca`, the health supplement) drives the recorded
+runtime, and a host with both runtimes never mixes them within one install.
 
 The fallback misbehaved on the hosts it reached for: a host with podman
 beside a real Docker and no podman-compose created containers with `docker
@@ -21,8 +24,8 @@ behind, and a failed start could be recorded as "nothing changed". A
 docker-only host ran its stack but `nuke` never removed its images and
 networks (those removals were podman-only).
 
-- **Action: a Docker-only host must install podman and podman-compose**
-  (e.g. `apt install podman podman-compose` or `dnf install podman
-  podman-compose`) before the next `wip-deploy` run. Containers Docker
-  created are neither reused nor removed by wip-deploy; tear them down with
-  your own `docker compose down` or `docker` tooling.
+- **Action: an existing podman install needs nothing.** A Docker-only host
+  runs wip-deploy with `wip-deploy install --runtime docker` (CASE-1610) —
+  the runtime is recorded with the install and every later verb follows it —
+  or installs podman and podman-compose (`apt install podman podman-compose`
+  or `dnf install podman podman-compose`).

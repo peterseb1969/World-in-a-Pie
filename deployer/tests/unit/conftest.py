@@ -44,13 +44,26 @@ def podman() -> None:
 
 @pytest.fixture
 def container_runtime() -> str:
-    """The container CLI the product code drives: podman, the only runtime
-    wip-deploy supports. Skip unless a podman answers, rather than run the
-    test against a runtime that cannot reply: the assertions here are about
-    what the runtime accepts."""
+    """The container CLI a live test drives. Skip unless a podman answers,
+    rather than run the test against a runtime that cannot reply: the
+    assertions here are about what the runtime accepts."""
     if not _runtime_answers("podman"):
         pytest.skip("needs a podman that answers")
     return "podman"
+
+
+@pytest.fixture(autouse=True)
+def _runtime_selected() -> Iterator[None]:
+    """The product code selects the install's runtime before the first
+    container call (wip_deploy.runtime.select). Unit tests call the
+    container-driving functions directly, so they get the historical default
+    — podman — selected, and reset afterwards. A test of the docker path
+    selects docker itself."""
+    from wip_deploy import runtime
+
+    runtime.select("podman")
+    yield
+    runtime.reset_for_tests()
 
 
 @pytest.fixture(autouse=True)

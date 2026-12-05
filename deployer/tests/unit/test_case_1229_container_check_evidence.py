@@ -32,7 +32,7 @@ def _apply_with_a_missing_container(tmp_path: Path, after: frozenset) -> ApplyEr
             "wip_deploy.apply._check_containers_created",
             side_effect=ApplyError("compose up left wip-x without a container"),
         ),
-        patch("wip_deploy.apply._container_cli", return_value="podman"),
+        patch("wip_deploy.runtime.cli", return_value="podman"),
         patch("wip_deploy.apply._project_container_state", side_effect=[before, after]),
         pytest.raises(ApplyError) as raised,
     ):

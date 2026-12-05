@@ -98,13 +98,27 @@ class TestNukeInstallDirErrors:
 
     def test_without_podman_compose_raises(self, tmp_path: Path,
                                            monkeypatch: pytest.MonkeyPatch) -> None:
-        """wip-deploy requires podman-compose: the refusal surfaces as a
+        """A podman install needs podman-compose: the refusal surfaces as a
         NukeError, before any compose down."""
         install = tmp_path / "install"
         install.mkdir()
         (install / "docker-compose.yaml").write_text("services: {}\n")
-        monkeypatch.setattr("wip_deploy.apply.shutil.which", lambda cmd: None)
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: None)
         with pytest.raises(NukeError, match="podman-compose is required"):
+            nuke_install_dir(install)
+
+    def test_docker_install_needs_docker(self, tmp_path: Path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+        """An install whose saved spec records docker drives docker compose;
+        without docker on PATH the refusal names it, before any compose down."""
+        install = tmp_path / "install"
+        install.mkdir()
+        (install / "docker-compose.yaml").write_text("services: {}\n")
+        (install / "deployment.deployer-state").write_text(
+            '{"deployment": {"spec": {"target": "compose", "runtime": "docker"}}}'
+        )
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: None)
+        with pytest.raises(NukeError, match="docker compose is required"):
             nuke_install_dir(install)
 
 
@@ -132,7 +146,7 @@ class TestNukeInstallDirSuccess:
             return subprocess.CompletedProcess(cmd, returncode=0)
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: "/usr/bin/podman-compose")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: "/usr/bin/podman-compose")
 
         install = self._make_install_dir(tmp_path)
         report = nuke_install_dir(install, remove_data=False)
@@ -153,7 +167,7 @@ class TestNukeInstallDirSuccess:
             return subprocess.CompletedProcess(cmd, returncode=0)
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: "/usr/bin/podman-compose")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: "/usr/bin/podman-compose")
 
         install = self._make_install_dir(tmp_path)
         nuke_install_dir(install, remove_data=True)
@@ -166,7 +180,7 @@ class TestNukeInstallDirSuccess:
             "wip_deploy.nuke.subprocess.run",
             lambda *a, **kw: __import__("subprocess").CompletedProcess(a, returncode=0),
         )
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: "/usr/bin/podman-compose")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: "/usr/bin/podman-compose")
 
         install = self._make_install_dir(tmp_path)
         secrets = tmp_path / "secrets"
@@ -193,7 +207,7 @@ class TestNukeInstallDirSuccess:
             return subprocess.CompletedProcess(cmd, returncode=0)
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: "/usr/bin/podman-compose")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: "/usr/bin/podman-compose")
 
         install = tmp_path / "v1install"
         install.mkdir()
@@ -212,14 +226,22 @@ class TestNukeInstallDirSuccess:
 
 
 class TestPurgeAll:
+    @staticmethod
+    def _only_podman(monkeypatch: pytest.MonkeyPatch) -> None:
+        """Podman on PATH, docker not: purge-all sweeps podman alone."""
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+
     def test_dry_run_does_not_mutate(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Dry-run reports what would be removed but never invokes a
-        destructive podman command."""
+        destructive runtime command."""
         call_log: list[tuple[str, ...]] = []
 
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "ps":
                 return ["wip-mongodb", "wip-registry"]
             if args[0] == "pod":
@@ -228,12 +250,14 @@ class TestPurgeAll:
                 return ["wip-mongo-data", "some-anonymous"]
             return []
 
-        def fake_podman(args):  # type: ignore[no-untyped-def]
-            # Anything that's not ls would be a mutation — record.
-            call_log.append(tuple(args))
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            import subprocess
+            call_log.append(tuple(cmd))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", fake_podman)
+        self._only_podman(monkeypatch)
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
         report = nuke_purge_all(remove_data=True, dry_run=True, install_root=tmp_path)
 
@@ -249,38 +273,44 @@ class TestPurgeAll:
     ) -> None:
         call_log: list[tuple[str, ...]] = []
 
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "ps":
                 return ["wip-x"]
             if args[0] == "pod":
                 return ["pod_wip-y"]
             return []
 
-        def fake_podman(args):  # type: ignore[no-untyped-def]
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
             import subprocess
-            call_log.append(tuple(args))
-            return subprocess.CompletedProcess(args, 0, "", "")
+            call_log.append(tuple(cmd))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", fake_podman)
+        self._only_podman(monkeypatch)
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
         nuke_purge_all(remove_data=False)
 
-        # Exactly two destructive calls: rm containers, pod rm
-        cmds = [c[0] for c in call_log]
+        # Exactly two destructive calls: rm containers, pod rm — through podman.
+        cmds = [c[1] for c in call_log]
         assert cmds == ["rm", "pod"]
+        assert all(c[0] == "podman" for c in call_log)
 
     def test_no_remove_data_skips_volume_scan(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         queried: list[str] = []
 
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             queried.append(args[0])
             return []
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", lambda args: None)
+        self._only_podman(monkeypatch)
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
+        monkeypatch.setattr(
+            "wip_deploy.nuke.subprocess.run",
+            lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
+        )
 
         nuke_purge_all(remove_data=False)
 
@@ -289,6 +319,34 @@ class TestPurgeAll:
         assert "pod" in queried
         assert "network" in queried
         assert "volume" not in queried
+
+    def test_a_docker_only_host_is_swept_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """purge-all is host-wide: a host with only docker sweeps docker,
+        and never a pod (docker has none)."""
+        queried: list[tuple[str, str]] = []
+
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
+            queried.append((runtime, args[0]))
+            return []
+
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/docker" if name == "docker" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
+        monkeypatch.setattr(
+            "wip_deploy.nuke.subprocess.run",
+            lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
+        )
+
+        nuke_purge_all(remove_data=True)
+
+        # Every scan runs against docker; no pod scan (podman's).
+        assert all(rt == "docker" for rt, _ in queried)
+        assert ("docker", "ps") in queried
+        assert not any(kind == "pod" for _, kind in queried)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -306,8 +364,15 @@ class TestPurgeAllRemoveSecrets:
     def _stub_podman(monkeypatch: pytest.MonkeyPatch) -> None:
         """No containers/pods/volumes/images on the host — isolate the
         secrets-removal behaviour from the resource sweep."""
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", lambda args: [])
-        monkeypatch.setattr("wip_deploy.nuke._podman", lambda args: None)
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", lambda runtime, args: [])
+        monkeypatch.setattr(
+            "wip_deploy.nuke.subprocess.run",
+            lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
+        )
 
     @staticmethod
     def _make_install_root(tmp_path: Path, names: list[str]) -> Path:
@@ -514,7 +579,7 @@ class TestNukeInstallDirRemoveImages:
             return subprocess.CompletedProcess(cmd, returncode=0)
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
         install = self._make_install_dir_with_images(
             tmp_path, ["registry:dev", "mcp-server:dev"]
@@ -537,7 +602,7 @@ class TestNukeInstallDirRemoveImages:
             return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
         install = self._make_install_dir_with_images(tmp_path, ["registry:dev"])
         report = nuke_install_dir(install, remove_images=False)
@@ -557,7 +622,7 @@ class TestNukeInstallDirRemoveImages:
             return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
         install = self._make_install_dir_with_images(tmp_path, ["registry:dev"])
         report = nuke_install_dir(install)
@@ -577,7 +642,7 @@ class TestPurgeAllImagesNetworks:
     def test_remove_images_collects_wip_images(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "ps":
                 return []
             if args[0] == "pod":
@@ -605,10 +670,12 @@ class TestPurgeAllImagesNetworks:
                 net_calls.append(cmd)
             return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", lambda args: None)
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
         report = nuke_purge_all(remove_images=True)
 
@@ -626,7 +693,7 @@ class TestPurgeAllImagesNetworks:
     def test_dry_run_does_not_invoke_rmi(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "images":
                 return ["registry:dev", "mongo:7.0"]
             if args[0] == "network":
@@ -641,10 +708,12 @@ class TestPurgeAllImagesNetworks:
                 rmi_calls.append(cmd)
             return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", lambda args: None)
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
         report = nuke_purge_all(remove_images=True, dry_run=True)
 
@@ -917,7 +986,10 @@ class TestRemoveDataRemovesSavedState:
                 cmd, returncode=0, stdout="", stderr=""
             ),
         )
+        # kubectl (the k8s path) through nuke's own which; the container
+        # runtime (the compose path) through the runtime module's.
         monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
 
     @staticmethod
     def _install_dir(root: Path, name: str, compose: bool = True) -> Path:
@@ -992,8 +1064,15 @@ class TestRemoveDataRemovesSavedState:
 
     @staticmethod
     def _stub_podman(monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", lambda args: [])
-        monkeypatch.setattr("wip_deploy.nuke._podman", lambda args: None)
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", lambda runtime, args: [])
+        monkeypatch.setattr(
+            "wip_deploy.nuke.subprocess.run",
+            lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
+        )
 
     def test_purge_all_remove_data_removes_every_state(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1061,7 +1140,7 @@ class TestScopedDryRun:
             raise AssertionError(f"dry run spawned {cmd}")
 
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
-        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: "/usr/bin/podman-compose")
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda cmd: "/usr/bin/podman-compose")
         install = tmp_path / "install"
         install.mkdir()
         (install / "docker-compose.yaml").write_text(
@@ -1097,15 +1176,19 @@ class TestPurgeAllReportsResults:
     ) -> None:
         import subprocess
 
-        def fake_ls_names(args):  # type: ignore[no-untyped-def]
+        def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             return ["wip-a", "wip-b"] if args[0] == "ps" else []
 
-        def fake_podman(args):  # type: ignore[no-untyped-def]
-            code = 1 if args[-1] == "wip-b" else 0
-            return subprocess.CompletedProcess(args, code, "", "refused")
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            code = 1 if cmd[-1] == "wip-b" else 0
+            return subprocess.CompletedProcess(cmd, code, "", "refused")
 
-        monkeypatch.setattr("wip_deploy.nuke._podman_ls_names", fake_ls_names)
-        monkeypatch.setattr("wip_deploy.nuke._podman", fake_podman)
+        monkeypatch.setattr(
+            "wip_deploy.runtime.shutil.which",
+            lambda name: "/usr/bin/podman" if name == "podman" else None,
+        )
+        monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
         report = nuke_purge_all(install_root=tmp_path)
         assert report.containers_removed == ["wip-a"]

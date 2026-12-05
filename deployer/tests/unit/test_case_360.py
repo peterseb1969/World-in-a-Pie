@@ -152,7 +152,7 @@ class TestExportCaddyInternalCA:
     def test_raises_when_podman_missing(self) -> None:
         with (
             patch("wip_deploy.apply.shutil.which", return_value=None),
-            pytest.raises(ExportCAError, match="podman is not on PATH"),
+            pytest.raises(ExportCAError, match="container runtime is not on PATH"),
         ):
             export_caddy_internal_ca("wip-caddy")
 
@@ -189,15 +189,15 @@ class TestExportCaddyInternalCA:
                 export_caddy_internal_ca("wip-caddy")
 
     def test_docker_alone_is_not_a_runtime(self) -> None:
-        """wip-deploy requires podman; a docker-only host gets the
-        not-on-PATH error, not a docker call."""
+        """A podman install on a docker-only host has no runtime to ask:
+        the not-on-PATH error, never a docker call."""
         def which(name: str) -> str | None:
             return "/usr/bin/docker" if name == "docker" else None
 
         with (
             patch("wip_deploy.apply.shutil.which", side_effect=which),
             patch("wip_deploy.export_ca.subprocess.run") as run,
-            pytest.raises(ExportCAError, match="podman is not on PATH"),
+            pytest.raises(ExportCAError, match="container runtime is not on PATH"),
         ):
             export_caddy_internal_ca("wip-caddy")
         run.assert_not_called()

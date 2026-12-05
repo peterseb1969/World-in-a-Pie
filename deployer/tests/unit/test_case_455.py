@@ -107,7 +107,7 @@ class TestApplyErrorMutatedFlag:
 class TestApplyComposeMutationStamping:
     @_DETECT
     @_RM
-    @patch("wip_deploy.apply._container_cli", return_value=None)
+    @patch("wip_deploy.runtime.cli", return_value=None)
     @patch("wip_deploy.apply._run_up")
     @patch("wip_deploy.apply._count_services", return_value=3)
     @patch("wip_deploy.apply._wait_healthy", return_value=["default_wip-registry"])
@@ -130,7 +130,7 @@ class TestApplyComposeMutationStamping:
             frozenset({("t-registry", "bbb222")}),
         ],
     )
-    @patch("wip_deploy.apply._container_cli", return_value="podman")
+    @patch("wip_deploy.runtime.cli", return_value="podman")
     @_UP_FAILS
     def test_up_failure_after_containers_moved_is_post_mutation(self, *_mocks: MagicMock) -> None:
         """Same names, different ids: the stack came down or was recreated before
@@ -146,7 +146,7 @@ class TestApplyComposeMutationStamping:
         "wip_deploy.apply._project_container_state",
         return_value=frozenset({("t-registry", "aaa111")}),
     )
-    @patch("wip_deploy.apply._container_cli", return_value="podman")
+    @patch("wip_deploy.runtime.cli", return_value="podman")
     @_UP_FAILS
     def test_up_failure_with_the_stack_untouched_is_not_post_mutation(
         self, *_mocks: MagicMock
@@ -165,7 +165,7 @@ class TestApplyComposeMutationStamping:
         "wip_deploy.apply._project_container_state",
         side_effect=[frozenset({("t-registry", "aaa111")}), None],
     )
-    @patch("wip_deploy.apply._container_cli", return_value="podman")
+    @patch("wip_deploy.runtime.cli", return_value="podman")
     @_UP_FAILS
     def test_up_failure_without_a_post_listing_stays_post_mutation(self, *_mocks: MagicMock) -> None:
         """The engine answered before the wipe and not after. An unasked question
@@ -176,7 +176,7 @@ class TestApplyComposeMutationStamping:
 
     @_DETECT
     @_RM
-    @patch("wip_deploy.apply._container_cli", return_value=None)
+    @patch("wip_deploy.runtime.cli", return_value=None)
     @_UP_FAILS
     def test_up_failure_with_no_runtime_to_ask_stays_post_mutation(self, *_mocks: MagicMock) -> None:
         """No podman/docker on PATH: the comparison cannot be made, and
@@ -191,7 +191,7 @@ class TestApplyComposeMutationStamping:
         "wip_deploy.apply._project_container_state",
         return_value=frozenset({("t-registry", "aaa111")}),
     )
-    @patch("wip_deploy.apply._container_cli", return_value="podman")
+    @patch("wip_deploy.runtime.cli", return_value="podman")
     @patch("wip_deploy.apply._run_up")
     @patch("wip_deploy.apply._count_services", return_value=1)
     @patch("wip_deploy.apply._wait_healthy", return_value=["default_wip-registry"])
@@ -219,7 +219,7 @@ class TestApplyComposeMutationStamping:
         "wip_deploy.apply._project_container_state",
         return_value=frozenset({("t-registry", "aaa111")}),
     )
-    @patch("wip_deploy.apply._container_cli", return_value="podman")
+    @patch("wip_deploy.runtime.cli", return_value="podman")
     @patch("wip_deploy.apply._run_up")
     @patch("wip_deploy.apply._count_services", return_value=1)
     @patch("wip_deploy.apply._run_post_install")

@@ -84,7 +84,7 @@ def _apply_compose(
             "wip_deploy.apply._check_containers_created",
             side_effect=ApplyError("compose up left wip-x without a container") if check_raises else None,
         ),
-        patch("wip_deploy.apply._container_cli", return_value="podman" if started is not None else None),
+        patch("wip_deploy.runtime.cli", return_value="podman" if started is not None else None),
         patch("wip_deploy.apply._project_container_state", side_effect=[before, after]),
         patch("wip_deploy.apply._reload_proxy", return_value=reload_ok) as reload_proxy,
         patch("wip_deploy.apply._run_post_install"),

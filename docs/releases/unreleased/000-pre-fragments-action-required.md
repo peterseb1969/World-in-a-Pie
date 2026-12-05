@@ -629,7 +629,7 @@ section: action-required
   wip-deploy runs from, not the app checkout you run it in.
 - **`export-ca`** refuses a wip-caddy that does not mount this install's
   Caddyfile (another install on the host), bounds every container-runtime
-  call at 30 s (podman, the only runtime wip-deploy drives), and prints
+  call at 30 s (the install's recorded runtime — podman or docker), and prints
   trust commands with the absolute path, the macOS login keychain's real path
   and a `.crt` name `update-ca-certificates` picks up.
 

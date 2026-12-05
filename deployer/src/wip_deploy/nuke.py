@@ -2,16 +2,16 @@
 
 Two modes:
 
-  - **Scoped** (default): `podman-compose down` inside an install
-    directory. Removes containers, networks, and optionally volumes for
-    that specific compose project. Safe — only touches what that
-    compose file declared.
+  - **Scoped** (default): `compose down` inside an install directory, for
+    the install's recorded runtime (podman-compose, or docker compose).
+    Removes containers, networks, and optionally volumes for that specific
+    compose project. Safe — only touches what that compose file declared.
 
   - **Purge-all**: scans for every `wip-*` container, pod, and volume
-    regardless of which deployment created them and removes them. Only
-    necessary for cross-install cleanup (e.g. migrating from v1 `quick-
-    install.sh` to v2 where two different compose projects both used
-    `wip-*` names).
+    regardless of which deployment created them and removes them, on every
+    container runtime whose CLI is on PATH. Only necessary for cross-install
+    cleanup (e.g. migrating from v1 `quick-install.sh` to v2 where two
+    different compose projects both used `wip-*` names).
 
 Both modes keep data and secrets unless asked: `remove_data` and
 `remove_secrets` are opt-in. On k8s that means a teardown without
@@ -34,9 +34,11 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import ApplyError, _detect_compose_cmd
 from wip_deploy.kube import DELETE_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS, kubectl
 from wip_deploy.naming import NETWORK_KEY
+from wip_deploy.spec.deployment import Runtime
 
 # The persisted install spec, plus its pre-rename name.
 STATE_FILENAMES = ("deployment.deployer-state", "deployment.json")
@@ -147,6 +149,11 @@ def nuke_install_dir(
     images = _images_in_compose(compose_file) if remove_images else []
     networks = _networks_in_compose(compose_file)
 
+    # The install's recorded runtime drives the teardown: its compose tool
+    # downs the project, its CLI removes the images and networks.
+    runtime = container_runtime.for_install(install_dir)
+    container_runtime.select(runtime)
+
     report = NukeReport(dry_run=dry_run)
     try:
         cmd_prefix = _detect_compose_cmd()
@@ -174,13 +181,13 @@ def nuke_install_dir(
         raise NukeError(f"compose down failed (exit {e.returncode})") from e
 
     if remove_images and images:
-        report.images_removed = _remove_images(images)
+        report.images_removed = _remove_images(runtime, images)
 
     # Defensive sweep: compose down doesn't remove `external: true`
     # networks, and partial failures can leave them behind. Removing a
     # network that's still in use fails silently — fine; the dangling
     # case is what we care about.
-    report.networks_removed = _remove_networks(networks)
+    report.networks_removed = _remove_networks(runtime, networks)
 
     _plan_secrets_and_state(
         report, install_dir, remove_data=False,
@@ -471,6 +478,11 @@ def nuke_purge_all(
     """Remove every `wip-*` container, pod, network, and (if
     `remove_data`) volume on this host. Optionally also images.
 
+    Host-wide, so it sweeps every container runtime whose CLI is on PATH —
+    a host running both podman and docker is reset whole, and a docker-only
+    host is not silently skipped. The pod sweep is podman's: docker has no
+    pods.
+
     Used to recover from cross-install conflicts or to fully reset a dev
     machine. Data-destructive — `remove_data`, `remove_images`, and
     `remove_secrets` are all opt-in.
@@ -484,48 +496,55 @@ def nuke_purge_all(
     """
     report = NukeReport(dry_run=dry_run)
 
-    containers = _podman_ls_names(["ps", "-a", "--filter", "name=wip-", "--format", "{{.Names}}"])
-    report.containers_removed = _remove_each(
-        ["rm", "-f"], containers, "container", report, dry_run=dry_run,
-    )
-
     root = install_root if install_root is not None else (Path.home() / ".wip-deploy")
     install_dirs = sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
-    wip_pods = _wip_pods(install_dirs)
-    report.pods_removed = _remove_each(
-        ["pod", "rm", "-f"], wip_pods, "pod", report, dry_run=dry_run,
-    )
 
-    if remove_data:
-        volumes = _podman_ls_names(["volume", "ls", "--format", "{{.Name}}"])
-        wip_volumes = [v for v in volumes if _looks_like_wip_volume(v)]
-        report.volumes_removed = _remove_each(
-            ["volume", "rm"], wip_volumes, "volume", report, dry_run=dry_run,
+    for runtime in _present_runtimes():
+        containers = _ls_names(
+            runtime, ["ps", "-a", "--filter", "name=wip-", "--format", "{{.Names}}"]
         )
+        report.containers_removed.extend(_remove_each(
+            runtime, ["rm", "-f"], containers, "container", report, dry_run=dry_run,
+        ))
 
-    # Networks: any `wip-*` network. Removing in-use networks fails
-    # silently — handled inside _remove_networks.
-    network_names = _podman_ls_names(["network", "ls", "--format", "{{.Name}}"])
-    wip_networks = [
-        n for n in network_names
-        if n.startswith("wip-") or n.endswith(f"_{NETWORK_KEY}")
-    ]
-    if wip_networks:
-        if not dry_run:
-            report.networks_removed = _remove_networks(wip_networks)
-        else:
-            report.networks_removed = wip_networks
+        # Pods are podman's: podman-compose groups a project's containers
+        # into a pod, docker has no such thing.
+        if runtime == "podman":
+            wip_pods = _wip_pods(install_dirs)
+            report.pods_removed.extend(_remove_each(
+                runtime, ["pod", "rm", "-f"], wip_pods, "pod", report, dry_run=dry_run,
+            ))
 
-    if remove_images:
-        images = _podman_ls_names(
-            ["images", "--format", "{{.Repository}}:{{.Tag}}"]
-        )
-        wip_images = [i for i in images if _looks_like_wip_image(i)]
-        if wip_images:
+        if remove_data:
+            volumes = _ls_names(runtime, ["volume", "ls", "--format", "{{.Name}}"])
+            wip_volumes = [v for v in volumes if _looks_like_wip_volume(v)]
+            report.volumes_removed.extend(_remove_each(
+                runtime, ["volume", "rm"], wip_volumes, "volume", report, dry_run=dry_run,
+            ))
+
+        # Networks: any `wip-*` network. Removing in-use networks fails
+        # silently — handled inside _remove_networks.
+        network_names = _ls_names(runtime, ["network", "ls", "--format", "{{.Name}}"])
+        wip_networks = [
+            n for n in network_names
+            if n.startswith("wip-") or n.endswith(f"_{NETWORK_KEY}")
+        ]
+        if wip_networks:
             if not dry_run:
-                report.images_removed = _remove_images(wip_images)
+                report.networks_removed.extend(_remove_networks(runtime, wip_networks))
             else:
-                report.images_removed = wip_images
+                report.networks_removed.extend(wip_networks)
+
+        if remove_images:
+            images = _ls_names(
+                runtime, ["images", "--format", "{{.Repository}}:{{.Tag}}"]
+            )
+            wip_images = [i for i in images if _looks_like_wip_image(i)]
+            if wip_images:
+                if not dry_run:
+                    report.images_removed.extend(_remove_images(runtime, wip_images))
+                else:
+                    report.images_removed.extend(wip_images)
 
     if remove_secrets:
         report.secrets_dirs_removed = _remove_secrets_dirs(install_dirs, dry_run=dry_run)
@@ -540,12 +559,18 @@ def nuke_purge_all(
     return report
 
 
+def _present_runtimes() -> list[Runtime]:
+    """The container runtimes whose CLI is on PATH. purge-all sweeps every
+    one it finds, so a host with both runtimes is reset whole."""
+    return [r for r in ("podman", "docker") if container_runtime.cli(r) is not None]
+
+
 def _wip_pods(install_dirs: list[Path]) -> list[str]:
     """The pods purge-all removes: the fixed WIP patterns, plus each
     install's own pod, which podman-compose names after the project, i.e.
     the install dir (`pod_tc02`)."""
     install_pods = {f"pod_{d.name}" for d in install_dirs}
-    pods = _podman_ls_names(["pod", "ls", "--format", "{{.Name}}"])
+    pods = _ls_names("podman", ["pod", "ls", "--format", "{{.Name}}"])
     return [p for p in pods if _looks_like_wip_pod(p) or p in install_pods]
 
 
@@ -574,43 +599,43 @@ def _remove_state_files(install_dir: Path, *, dry_run: bool = False) -> list[Pat
     return removed
 
 
-def _podman(args: list[str]) -> subprocess.CompletedProcess[str]:
-    if not shutil.which("podman"):
-        raise NukeError("podman is not available on PATH")
-    return subprocess.run(["podman", *args], check=False, capture_output=True, text=True)
+def _ls_names(runtime: Runtime, args: list[str]) -> list[str]:
+    """Run `<runtime-cli> <args>` and return non-empty lines. Returns [] on
+    error, empty output, or a runtime whose CLI is not installed."""
+    cli = container_runtime.cli(runtime)
+    if cli is None:
+        return []
+    try:
+        result = subprocess.run(
+            [cli, *args], check=True, capture_output=True, text=True
+        )
+    except subprocess.CalledProcessError:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _remove_each(
-    rm_args: list[str], names: list[str], kind: str, report: NukeReport,
-    *, dry_run: bool,
+    runtime: Runtime, rm_args: list[str], names: list[str], kind: str,
+    report: NukeReport, *, dry_run: bool,
 ) -> list[str]:
-    """`podman <rm_args> <name>` per name; return the names it removed and
-    record the refusals on `report.failed`. One call per name, because a
+    """`<runtime-cli> <rm_args> <name>` per name; return the names it removed
+    and record the refusals on `report.failed`. One call per name, because a
     batched call that removes some and refuses others reports neither."""
     if dry_run or not names:
         return list(names)
+    cli = container_runtime.cli(runtime)
+    if cli is None:
+        return []
     removed: list[str] = []
     for name in names:
-        r = _podman([*rm_args, name])
+        r = subprocess.run(
+            [cli, *rm_args, name], check=False, capture_output=True, text=True
+        )
         if r.returncode == 0:
             removed.append(name)
         else:
             report.failed.append(f"{kind} {name}")
     return removed
-
-
-def _podman_ls_names(args: list[str]) -> list[str]:
-    """Run `podman <args>` and return non-empty lines. Returns [] on
-    error or empty output."""
-    if not shutil.which("podman"):
-        return []
-    try:
-        result = subprocess.run(
-            ["podman", *args], check=True, capture_output=True, text=True
-        )
-    except subprocess.CalledProcessError:
-        return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _looks_like_wip_pod(name: str) -> bool:
@@ -730,19 +755,20 @@ def _networks_in_compose(compose_file: Path) -> list[str]:
     return out
 
 
-def _remove_images(image_names: list[str]) -> list[str]:
-    """Run `podman rmi` for each image; return the ones actually removed.
+def _remove_images(runtime: Runtime, image_names: list[str]) -> list[str]:
+    """Run `<runtime-cli> rmi` for each image; return the ones actually removed.
 
     Per-image individual calls so one missing image doesn't abort the
     rest. ``rmi -f`` to override "in use" complaints on stale tags.
     """
-    if not shutil.which("podman"):
+    cli = container_runtime.cli(runtime)
+    if cli is None:
         return []
     removed: list[str] = []
     for img in image_names:
         try:
             r = subprocess.run(
-                ["podman", "rmi", "-f", img],
+                [cli, "rmi", "-f", img],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -754,18 +780,19 @@ def _remove_images(image_names: list[str]) -> list[str]:
     return removed
 
 
-def _remove_networks(network_names: list[str]) -> list[str]:
-    """Run `podman network rm` for each network; return the ones actually
-    removed. Removing a network that's still in use fails — that's the
-    intended behavior (we only want to clear true dangles).
+def _remove_networks(runtime: Runtime, network_names: list[str]) -> list[str]:
+    """Run `<runtime-cli> network rm` for each network; return the ones
+    actually removed. Removing a network that's still in use fails — that's
+    the intended behavior (we only want to clear true danges).
     """
-    if not shutil.which("podman"):
+    cli = container_runtime.cli(runtime)
+    if cli is None:
         return []
     removed: list[str] = []
     for net in network_names:
         try:
             r = subprocess.run(
-                ["podman", "network", "rm", net],
+                [cli, "network", "rm", net],
                 check=False,
                 capture_output=True,
                 text=True,

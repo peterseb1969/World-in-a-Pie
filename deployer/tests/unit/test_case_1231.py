@@ -60,10 +60,15 @@ def test_purge_all_removes_each_installs_pod(tmp_path: Path, monkeypatch: pytest
         (tmp_path / name).mkdir()
     pods = ["pod_tc02", "pod_default", "pod_unrelated"]
     monkeypatch.setattr(
-        "wip_deploy.nuke._podman_ls_names", lambda args: pods if args[0] == "pod" else [],
+        "wip_deploy.runtime.shutil.which",
+        lambda name: "/usr/bin/podman" if name == "podman" else None,
     )
     monkeypatch.setattr(
-        "wip_deploy.nuke._podman", lambda args: subprocess.CompletedProcess(args, 0, "", ""),
+        "wip_deploy.nuke._ls_names", lambda runtime, args: pods if args[0] == "pod" else [],
+    )
+    monkeypatch.setattr(
+        "wip_deploy.nuke.subprocess.run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""),
     )
     report = nuke_purge_all(install_root=tmp_path)
     assert sorted(report.pods_removed) == ["pod_default", "pod_tc02"]

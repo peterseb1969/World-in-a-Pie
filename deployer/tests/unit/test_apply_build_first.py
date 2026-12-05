@@ -21,7 +21,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from wip_deploy.apply import (
-    PODMAN_COMPOSE_PARALLEL,
     ApplyError,
     _detect_compose_cmd,
     _run_build,
@@ -29,6 +28,7 @@ from wip_deploy.apply import (
     apply_compose,
 )
 from wip_deploy.renderers.base import FileTree
+from wip_deploy.runtime import PODMAN_COMPOSE_PARALLEL
 from wip_deploy.spec import Deployment
 
 PODMAN = ["podman-compose", "--parallel", str(PODMAN_COMPOSE_PARALLEL)]
