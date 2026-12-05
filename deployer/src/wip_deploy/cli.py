@@ -1457,14 +1457,6 @@ def install(
     if deployment.spec.target in ("compose", "dev"):
         _run_preflight_or_exit(deployment, target_dir)
 
-    # Retire any pre-CASE-294 `deployment.json` before the steps that can still
-    # fail. `kubectl apply -R -f <install_dir>` reads json/yaml sitting in the
-    # install dir, so the legacy file cannot simply stay there — but deleting it
-    # outright destroyed the only spec an old install had recorded while cluster
-    # selection, secret drift, collision refusals and render still lay ahead, and
-    # the next re-run then found no previous spec and skipped both guards.
-    _retire_legacy_state(target_dir)
-
     _record_cluster_for_install(
         deployment, previous, kube_context=kube_context, kubeconfig=kubeconfig,
     )
@@ -7704,14 +7696,6 @@ def _persist_deployment(
         json.dumps(payload, indent=2, default=str) + "\n"
     )
 
-    # Migration: earlier CASE-294 wrote `deployment.json`, which
-    # kubectl picks up as a (broken) manifest on the next install.
-    # If a stale copy exists, remove it. Same content lives in the
-    # new file.
-    legacy = install_dir / "deployment.json"
-    if legacy.exists():
-        legacy.unlink()
-
 
 def _load_state_repo_root(install_dir: Path) -> Path | None:
     """Repo root stamped in the deployer-state envelope (CASE-459).
@@ -7777,12 +7761,6 @@ def _load_deployment(install_dir: Path) -> Deployment:
     """Load a previously-persisted Deployment. Refuses a missing file, or one
     at another format version, with an actionable error."""
     target = install_dir / _DEPLOYMENT_STATE_FILENAME
-    # Fall back to the legacy filename so installs done with the
-    # earlier CASE-294 build can still --diff. _persist_deployment
-    # migrates the file on next install.
-    legacy = install_dir / "deployment.json"
-    if not target.exists() and legacy.exists():
-        target = legacy
     if not target.exists():
         typer.echo(
             f"error: {install_dir / _DEPLOYMENT_STATE_FILENAME} not found. "
@@ -7822,9 +7800,6 @@ def _previous_deployment_or_unreadable(
     verbs that cannot work without the state at all.
     """
     target = install_dir / _DEPLOYMENT_STATE_FILENAME
-    legacy = install_dir / "deployment.json"
-    if not target.exists() and legacy.exists():
-        target = legacy
     if not target.exists():
         return None, None
     try:
@@ -7839,49 +7814,6 @@ def _previous_deployment_or_unreadable(
         return Deployment.model_validate(payload["deployment"]), None
     except Exception as e:
         return None, f"{target} failed to deserialize ({e})"
-
-
-def _retire_legacy_state(install_dir: Path) -> None:
-    """Move a pre-CASE-294 `deployment.json` out of kubectl's way without
-    destroying the record it carries.
-
-    It cannot stay where it is: `kubectl apply -R -f <install_dir>` reads the
-    json and yaml sitting in the install directory, and a deployer state file is
-    not a manifest. It cannot simply be deleted either — for an install whose
-    only record is this file, deletion left nothing for the drop and identity
-    guards to compare against on the next run, and cluster selection, secret
-    drift, the collision refusals and render all still lay ahead of the apply.
-
-    So a readable legacy spec is carried forward to the canonical name first and
-    only then removed; anything else is parked under an extension kubectl
-    ignores, which keeps the bytes for whoever has to reconstruct why.
-    """
-    legacy = install_dir / "deployment.json"
-    if not legacy.exists():
-        return
-    canonical = install_dir / _DEPLOYMENT_STATE_FILENAME
-    if canonical.exists():
-        # The current file already is the record; the legacy one is residue that
-        # would only make kubectl fail.
-        _park_unusable_state(legacy, note="the canonical state file already exists")
-        return
-    deployment, reason = _previous_deployment_or_unreadable(install_dir)
-    if deployment is None:
-        _park_unusable_state(legacy, note=reason or "it is not a readable spec")
-        return
-    # `_persist_deployment` is itself the migration: it writes the canonical
-    # name and unlinks the legacy file. The guard covers a caller that leaves it
-    # behind, so a successful migration can never abort the install on a
-    # FileNotFoundError for a file that is already gone.
-    _persist_deployment(deployment, install_dir)
-    if legacy.exists():
-        legacy.unlink()
-    typer.echo(
-        f"note: migrated {legacy.name} to {canonical.name}. Older deployers wrote "
-        "the spec under `deployment.json`; it stays out of the install directory "
-        "because kubectl applies that directory recursively.",
-        err=True,
-    )
 
 
 def _park_unusable_state(state: Path, *, note: str) -> None:
@@ -7912,10 +7844,7 @@ def _park_unreadable_state(install_dir: Path) -> None:
     deployer wrote it, and the secret digests it carried. Replacing it destroys
     both, and the repair path then has nothing to compare against: the abort
     message for this very situation tells the operator that "a backup copy of it
-    is all that is needed to compare again", so the copy has to exist. The
-    legacy `deployment.json` already gets this care from `_retire_legacy_state`;
-    the canonical file is the same kind of evidence and was simply the path
-    nobody parked.
+    is all that is needed to compare again", so the copy has to exist.
 
     Absent (a first install) and readable (every normal re-render) both return
     without touching anything, so the cost on the happy path is the same read the
