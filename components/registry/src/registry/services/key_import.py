@@ -541,6 +541,38 @@ async def _import_reservation(prefix: str, r: Any, report: ImportReport) -> None
         report.reservations_changed.append(prefix)
 
 
+async def _import_key_file(
+    entries: list[dict[str, Any]] | None, why: str | None,
+    provider: APIKeyProvider | None, report: ImportReport,
+) -> None:
+    """The key-file step of one pass: import the file when it is readable, record
+    the refusal when it is not, and keep the provider in step either way.
+
+    The state keeps the last finished pass's verdict while this step runs:
+    "failed" is written only once the pass has actually raised, so a reader
+    mid-pass never sees a transient verdict. BaseException, not Exception: a
+    pass cancelled mid-import raised CancelledError too, and a cancelled pass
+    is not one that succeeded.
+    """
+    global _key_file_state
+    if entries is None:
+        _key_file_state = "refused" if why else "not_configured"
+        if why:
+            logger.error("Key file not imported (nothing changed): %s", why)
+            report.skipped.append(why)
+        if provider is not None:
+            await _align_provider(provider)
+        return
+    try:
+        await _import_keys(entries, provider, report)
+        if provider is not None:
+            await _align_provider(provider)
+    except BaseException:
+        _key_file_state = "failed"
+        raise
+    _key_file_state = "imported"
+
+
 async def run_pass(provider: APIKeyProvider | None = None) -> ImportReport:
     """One import of both files. Safe to call concurrently: passes run one at a time.
 
@@ -549,7 +581,7 @@ async def run_pass(provider: APIKeyProvider | None = None) -> ImportReport:
     that wrote MongoDB without refreshing the provider would leave it stale
     for good, since the next pass finds MongoDB current and changes nothing.
     """
-    global _last_seen, _reservations_error, _key_file_state
+    global _last_seen, _reservations_error
     if provider is None:
         from ..api.api_keys import _api_key_provider_or_none
 
@@ -559,20 +591,7 @@ async def run_pass(provider: APIKeyProvider | None = None) -> ImportReport:
         digests = _current_digests()
 
         entries, why = _read_key_file()
-        if entries is None:
-            _key_file_state = "refused" if why else "not_configured"
-            if why:
-                logger.error("Key file not imported (nothing changed): %s", why)
-                report.skipped.append(why)
-        else:
-            # Until the import and the provider's alignment both finish, a
-            # pass that raises leaves the state saying so.
-            _key_file_state = "failed"
-            await _import_keys(entries, provider, report)
-        if provider is not None:
-            await _align_provider(provider)
-        if entries is not None:
-            _key_file_state = "imported"
+        await _import_key_file(entries, why, provider, report)
 
         try:
             await _import_reservations(report)

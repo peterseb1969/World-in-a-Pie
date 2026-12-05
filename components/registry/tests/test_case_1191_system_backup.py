@@ -133,13 +133,15 @@ async def test_a_refused_key_file_leaves_no_managed_key_rehashable(fresh, monkey
         await key_import.run_pass()
         assert key_import.key_file_state() == "imported"
         assert name in key_import.file_prehashes()
-        assert name not in await system_backup._managed_keys_kept_hashed(frozenset())
+        assert name not in await system_backup._managed_keys_kept_hashed(
+            frozenset(), key_import.key_file_state())
 
         _key_file(monkeypatch, tmp_path, entry, entry)  # names a key twice
         await key_import.run_pass()
         assert key_import.key_file_state() == "refused"
         assert name in key_import.file_prehashes(), "the previous import's record stands"
-        assert name in await system_backup._managed_keys_kept_hashed(frozenset())
+        assert name in await system_backup._managed_keys_kept_hashed(
+            frozenset(), key_import.key_file_state())
 
         archive = SystemArchive.model_validate({
             "created_at": "2026-11-01T00:00:00Z",
