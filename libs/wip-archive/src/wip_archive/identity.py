@@ -35,8 +35,8 @@ class UnclassifiableIdentityPath(ValueError):
         super().__init__(
             f"Identity field '{path}' is a path into a nested template and "
             "the template carries no referent_identity_paths; it cannot be "
-            "classified (the template store fills the field in when it "
-            "starts, and on every version it writes)"
+            "classified (the template store sets the field on every "
+            "non-draft version it writes)"
         )
         self.path = path
 

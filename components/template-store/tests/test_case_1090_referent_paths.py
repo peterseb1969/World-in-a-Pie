@@ -14,7 +14,7 @@ from httpx import AsyncClient
 from template_store.models.template import Template
 from template_store.services import referent_paths
 from template_store.services.inheritance_service import InheritanceError
-from template_store.services.referent_paths import backfill, referent_identity_paths
+from template_store.services.referent_paths import referent_identity_paths
 
 URL = "/api/template-store/templates"
 
@@ -117,19 +117,6 @@ async def test_a_draft_records_nothing_until_activated(client: AsyncClient, auth
 
 
 @pytest.mark.asyncio
-async def test_backfill_fills_versions_stored_without_the_field(client: AsyncClient, auth_headers: dict):
-    address = await _address(client, auth_headers, "ADDR_1090_F")
-    person = await _create(client, auth_headers, _person("PERSON_1090_F", address, ["name", "address.country"]))
-    stored = await Template.find_one({"template_id": person["id"], "version": 1})
-    stored.referent_identity_paths = None
-    await stored.save()
-
-    assert await backfill() >= 1
-    refreshed = await Template.find_one({"template_id": person["id"], "version": 1})
-    assert refreshed.referent_identity_paths == ["address.country"]
-
-
-@pytest.mark.asyncio
 async def test_the_field_is_not_accepted_on_a_write(client: AsyncClient, auth_headers: dict):
     """Server-owned: a caller cannot declare its own answer (the request model
     forbids unknown fields, so the write is refused)."""
@@ -170,131 +157,6 @@ async def test_an_unpinned_nested_identity_path_is_refused_not_stamped(
     with pytest.raises(InheritanceError) as excinfo:
         await referent_identity_paths(stored)
     assert excinfo.value.rule == "unpinned_nested_template"
-
-
-@pytest.mark.asyncio
-async def test_backfill_leaves_an_unclassifiable_version_unstamped(
-    client: AsyncClient, auth_headers: dict,
-):
-    """Startup backfill must not answer "no referent" for a version whose
-    nested identity path it cannot resolve: it logs it and leaves the field
-    unset, which the offline libraries refuse loudly rather than hash the
-    spelling."""
-    address = await _address(client, auth_headers, "ADDR_1289_B")
-    person = await _create(client, auth_headers, _person(
-        "PERSON_1289_B", address, ["name", "address.country"],
-    ))
-    stored = _unpin_nested(
-        await Template.find_one({"template_id": person["id"], "version": 1}), "address",
-    )
-    stored.referent_identity_paths = None
-    await stored.save()
-
-    await backfill()
-
-    refreshed = await Template.find_one({"template_id": person["id"], "version": 1})
-    assert refreshed.referent_identity_paths is None
-
-
-@pytest.mark.asyncio
-async def test_backfill_removes_a_stamp_that_can_no_longer_be_derived(
-    client: AsyncClient, auth_headers: dict,
-):
-    """A version stamped before nested templates had to be pinned carries a
-    list that leaves the unpinned path out, so the offline hashers would hash
-    that path's spelling. The backfill derives it again and, since it can no
-    longer be derived, removes the stamp: the version's documents are refused
-    instead."""
-    address = await _address(client, auth_headers, "ADDR_1374_A")
-    person = await _create(client, auth_headers, _person(
-        "PERSON_1374_A", address, ["name", "address.country"],
-    ))
-    stored = _unpin_nested(
-        await Template.find_one({"template_id": person["id"], "version": 1}), "address",
-    )
-    stored.referent_identity_paths = []  # the old backfill's "no referent"
-    await stored.save()
-
-    await backfill()
-
-    refreshed = await Template.find_one({"template_id": person["id"], "version": 1})
-    assert refreshed.referent_identity_paths is None
-
-
-@pytest.mark.asyncio
-async def test_a_restamp_moves_the_namespace_stamp(client: AsyncClient, auth_headers: dict):
-    """The document store caches a template version until the namespace's
-    change stamp (count:max updated_at) moves. A restamp that left it alone
-    would leave a running document store hashing by the stamp it read
-    before, so the restamped row's updated_at moves; a right stamp's does
-    not."""
-    address = await _address(client, auth_headers, "ADDR_1374_S")
-    person = await _create(client, auth_headers, _person(
-        "PERSON_1374_S", address, ["name", "address.country"],
-    ))
-    stored = await Template.find_one({"template_id": person["id"], "version": 1})
-    stored.referent_identity_paths = []
-    await stored.save()
-    before = stored.updated_at
-
-    await backfill()
-    restamped = await Template.find_one({"template_id": person["id"], "version": 1})
-    assert restamped.referent_identity_paths == ["address.country"]
-    assert restamped.updated_at > before
-
-    await backfill()
-    again = await Template.find_one({"template_id": person["id"], "version": 1})
-    assert again.updated_at == restamped.updated_at
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("inherited", [False, True])
-async def test_backfill_replaces_a_stamp_that_differs_from_the_derivation(
-    client: AsyncClient, auth_headers: dict, inherited: bool,
-):
-    """A stored stamp on a version with a nested identity path, own or
-    inherited, is checked against a fresh derivation, not trusted."""
-    suffix = "I" if inherited else "O"
-    address = await _address(client, auth_headers, f"ADDR_1374_{suffix}")
-    person = await _create(client, auth_headers, _person(
-        f"PERSON_1374_{suffix}", address, ["name", "address.country"],
-    ))
-    target = person["id"]
-    if inherited:
-        child = await _create(client, auth_headers, {
-            "namespace": "wip", "value": f"EMPLOYEE_1374_{suffix}", "label": "Employee",
-            "extends": person["id"], "extends_version": 1,
-            "fields": [{"name": "employee_no", "label": "No", "type": "string"}],
-        })
-        target = child["id"]
-    stored = await Template.find_one({"template_id": target, "version": 1})
-    stored.referent_identity_paths = []
-    await stored.save()
-
-    assert await backfill() >= 1
-
-    refreshed = await Template.find_one({"template_id": target, "version": 1})
-    assert refreshed.referent_identity_paths == ["address.country"]
-
-
-@pytest.mark.asyncio
-async def test_backfill_does_not_rewrite_a_stamp_that_is_right(
-    client: AsyncClient, auth_headers: dict, monkeypatch,
-):
-    address = await _address(client, auth_headers, "ADDR_1374_R")
-    person = await _create(client, auth_headers, _person(
-        "PERSON_1374_R", address, ["name", "address.country"],
-    ))
-    saved: list[tuple[str, int]] = []
-    original = Template.save
-
-    async def recording_save(self, *args, **kwargs):
-        saved.append((self.template_id, self.version))
-        return await original(self, *args, **kwargs)
-
-    monkeypatch.setattr(Template, "save", recording_save)
-    await backfill()
-    assert (person["id"], 1) not in saved
 
 
 @pytest.mark.asyncio
