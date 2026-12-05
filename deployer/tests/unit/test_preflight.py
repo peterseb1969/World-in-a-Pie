@@ -136,7 +136,7 @@ class TestStaleContainerChecks:
         assert "3 stray" in msg
         assert f"{own}caddy" in msg
         assert "nuke" in msg
-        assert f"name=^{own}" in mock_run.call_args.args[0]
+        assert f"name={own}" in mock_run.call_args.args[0]
         assert mock_run.call_args.args[0][0] == "podman"
 
     def test_the_check_uses_the_given_runtime(self, tmp_path: Path) -> None:

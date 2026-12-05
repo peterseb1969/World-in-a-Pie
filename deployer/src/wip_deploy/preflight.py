@@ -132,7 +132,10 @@ def check_no_stale_containers(
 
     try:
         result = subprocess.run(
-            [cli, "ps", "-a", "--filter", f"name=^{prefix}", "--format", "{{.Names}}"],
+            # Unanchored: docker matches the filter against the name with a
+            # leading "/", so "^<prefix>" finds nothing there. The prefix is
+            # checked on the answer below, on both runtimes.
+            [cli, "ps", "-a", "--filter", f"name={prefix}", "--format", "{{.Names}}"],
             check=True,
             capture_output=True,
             text=True,

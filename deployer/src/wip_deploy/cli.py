@@ -8358,9 +8358,13 @@ def _do_status_diff(install_dir: Path, namespace_override: str | None) -> None:
 def _install_trust(deployment: Deployment) -> Iterator[bool | str | Untrusted]:
     """The trust anchor for a request carrying the install's keys
     (tls_trust.trust_anchor), with the temporary CA file it may write removed
-    afterwards."""
+    afterwards. Selects the install's recorded runtime first: an `internal`
+    anchor is read from the install's Caddy container, and every verb that
+    asks for the anchor (install, the mutation verbs, verify) reaches it
+    before its apply selects one."""
     from wip_deploy.tls_trust import anchor_path, trust_anchor
 
+    container_runtime.select(deployment.spec.runtime)
     verify = trust_anchor(deployment)
     try:
         yield verify
