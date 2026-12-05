@@ -14,8 +14,8 @@ found nothing, so `create-app-project.sh` stopped with the CASE-558 refusal
 ("no (single) running WIP install detected") and every create needed
 `WIP_API_KEY_FILE_OVERRIDE` by hand.
 
-The scan now accepts both separators and drops the map's trailing bracket, the
-way `setup-backend-agent.sh` already did since the multi-install change.
+The scan now accepts both separators and ends the install path at a comma, a
+space or the map's closing `]`, as `setup-backend-agent.sh` does.
 
 **Action:** none. On a podman 5 host, `scripts/create-app-project.sh <dir>`
 resolves the install on its own again; the override still works and still wins.
