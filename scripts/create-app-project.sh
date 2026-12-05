@@ -988,6 +988,6 @@ if $REFRESH_MODE; then
         echo "      (the NOTICE above says why). This machine's version is in .mcp.json.refresh."
         echo "      Fix .mcp.json from it, delete the sidecar, then re-run."
     else
-        echo "Note: .mcp.json has been regenerated with paths for this machine."
+        echo "Note: the wip server in .mcp.json has been regenerated with paths for this machine; any other servers or keys in it were kept."
     fi
 fi
