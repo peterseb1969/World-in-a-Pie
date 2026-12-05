@@ -457,10 +457,10 @@ def _validate_dev_app_bindings(
                 f"{install}`."
             )
         else:
-            # The manifest decides what the re-add has to carry back: an app
-            # that asks for the master key is granted it and holds no key of
-            # its own, and the image tag the install pinned goes with the
-            # reference the removal drops.
+            # The manifest decides what the re-add carries: an app that asks
+            # for the master key has no key of its own, so its re-add names the
+            # grant and says nothing about a key — and the image tag the
+            # install pinned goes with the reference the removal drops.
             holds_master = (
                 manifests.get(name) is not None
                 and manifests[name].spec.privileged_key
