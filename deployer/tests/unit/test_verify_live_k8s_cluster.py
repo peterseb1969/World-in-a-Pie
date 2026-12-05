@@ -49,12 +49,12 @@ def test_live_verify_selects_the_install_cluster_before_reading_its_anchor(tmp_p
     _k8s_install(tmp_path)
     argv: list[list[str]] = []
 
-    def anchor_from_cluster(_deployment):
+    def stub_anchor(_deployment):
         argv.append(kube.kubectl("get", "secret"))
         return Untrusted("stub: no certificate read in a unit test")
 
     kube.reset_for_tests()  # a fresh CLI process has selected no cluster
-    with patch("wip_deploy.tls_trust.trust_anchor", side_effect=anchor_from_cluster):
+    with patch("wip_deploy.tls_trust.trust_anchor", side_effect=stub_anchor):
         result = runner.invoke(
             app, ["verify", "--security", "--live", "--install-dir", str(tmp_path)]
         )
