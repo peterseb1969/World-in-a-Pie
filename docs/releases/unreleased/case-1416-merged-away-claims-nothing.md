@@ -30,12 +30,12 @@ was then removed as the losing duplicate. Fixed in one place:
   whatever its hash says (`claims_primary_key`).
 - **A re-key moves the survivor's copy.** When the identity migration re-keys a
   merged-away document, `/rekey-identity` moves P's copy of D's key to the new
-  identity hash, with its claim, and updates D's recorded key while leaving its
-  hash empty. A restore's identity rehash moves the copy inside the survivor
-  entry as the restore writes it, and a merge writes a document's Registry
-  entry only where the target does not hold it. A merge into a target that
-  holds P leaves the target's copy on D's old key, and counts that entry as a
-  clash differing in `synonyms`. Before this, the next
+  identity hash, with its claim, when P holds a copy, and updates D's recorded
+  key while leaving its hash empty. A restore's identity rehash moves the copy
+  inside the survivor entry as the restore writes it, and a merge writes a
+  document's Registry entry only where the target does not hold it. A merge
+  into a target that holds P leaves the target's copy on D's old key, and
+  counts that entry as a clash differing in `synonyms`. Before this, the next
   write of D's identity after a migration computed a key that nothing claimed,
   and created a new document instead of resolving to P.
 

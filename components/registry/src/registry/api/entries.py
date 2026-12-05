@@ -1033,8 +1033,12 @@ async def rekey_identity(
     A target key already held by a different entry is a per-item conflict
     (two formerly-forked documents converging — curation, not migration).
     An entry that was merged into another claims nothing: its recorded key
-    moves and its own hash stays empty, while the survivor's copy of that
-    identity moves to the new key and takes the claim with it.
+    moves and its own hash stays empty. When its survivor (followed through
+    its merges) holds a copy of that identity, the copy moves to the new key
+    with its claim. When no survivor is found (a broken chain, e.g. a
+    hard-deleted survivor) or the survivor holds no copy, only the recorded
+    key moves, and the item still answers rekeyed. A survivor retired while
+    the call runs leaves everything in place and answers not_found.
     """
     if not identity.has_any_group(PRIVILEGED_GROUPS):
         raise HTTPException(
@@ -1069,8 +1073,9 @@ async def rekey_identity(
                 failed += 1
                 continue
             if entry.merged_into:
-                # Merged away: it claims nothing; its key moves on the
-                # survivor's copy, and its recorded key follows, hash empty.
+                # Merged away: it claims nothing; its recorded key follows,
+                # hash empty, and the survivor's copy moves with it when the
+                # survivor holds one.
                 answer = await _rekey_merged_away_item(i, entry, current_key, item, identity)
                 results.append(answer)
                 if answer.status in ("rekeyed", "unchanged"):
