@@ -121,6 +121,14 @@ class TestWatchPaths:
         assert "libs/wip-auth" in paths
         assert "components/registry" in paths
 
+    def test_wip_auth_watches_the_whole_spec_directory(self, tmp_path):
+        # Its tests read the committed specs directly — the error-code test
+        # globs every spec, the typed-resolve test reads registry.json — and it
+        # has no schemas/wip-auth.json of its own, so it watches the directory.
+        mine, _ = _repos(tmp_path)
+        paths = upstream_overlap.watch_paths(mine, "wip-auth")
+        assert "schemas" in paths
+
     def test_a_service_watches_its_committed_spec(self, tmp_path):
         # A spec gate compares the document the app builds with schemas/, so a
         # change there invalidates the run even when no source moved.
