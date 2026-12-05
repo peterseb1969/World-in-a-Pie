@@ -35,7 +35,7 @@ describe('RegistryService: attachments, system backup, orphaned grants', () => {
 
   const ARCHIVE: SystemArchive = {
     format: 'wip-system-backup',
-    version: 1,
+    version: 2,
     created_at: '2026-11-04T00:00:00Z',
     source: { oidc_issuer: null, salt_fingerprint: 'sha256:x', salt: 'x' },
     api_keys: [],

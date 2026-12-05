@@ -1,13 +1,6 @@
-"""A system restore of a version 1 archive keeps a key's scope reads.
-
-Version 1 archives were mostly made while a runtime key's namespaces list gave
-read on each namespace it named, with no grant (develop builds of 2026-11-08 to
-2026-11-13 also wrote version 1 under the new rule). A key's list is a scope
-only now,
-so restoring such an archive as it stands left those keys without the reads
-they had. A version 1 archive's restore writes them as read grants; a
-version 2 archive (what backups write now) gets none, since there a listed
-namespace without a grant is a grant that was revoked or purged.
+"""System backups are version 2: every read a key has is a grant in the
+archive, so a restore writes no read a key's namespaces list names without a
+grant. A version 1 archive is refused.
 """
 
 import uuid
@@ -17,7 +10,6 @@ import pytest
 from registry.main import providers as _app_providers
 from registry.models.api_key import StoredAPIKey
 from registry.models.grant import NamespaceGrant
-from registry.models.namespace import Namespace
 from registry.models.reservation import RuntimeReservation
 from wip_auth import APIKeyProvider
 
@@ -80,41 +72,17 @@ async def _permission(client, plaintext, prefix) -> str:
     return r.json()["permission"]
 
 
-def _as_pre_fix(archive: dict, key: str) -> dict:
-    """The archive a stack from before the fix would have made: version 1,
-    and no grant where the key's list gave read."""
-    archive["version"] = 1
-    archive["grants"] = [
-        g for g in archive["grants"]
-        if not (g["subject_type"] == "api_key" and g["subject"] == key and g["permission"] == "read")
-    ]
-    return archive
-
-
 @pytest.mark.asyncio
 async def test_backups_are_version_2(client, auth_headers):
     assert (await _backup(client, auth_headers))["version"] == 2
 
 
 @pytest.mark.asyncio
-async def test_a_version_1_keys_scope_read_comes_back_as_a_grant(client, auth_headers):
-    prefix = _p("ns")
-    await _namespace(client, auth_headers, prefix)
-    name, plaintext = await _key(client, auth_headers, [prefix])
-    archive = _as_pre_fix(await _backup(client, auth_headers), name)
-    await _wipe()
-
-    gid = f"{prefix}/api_key:{name}"
-    dry = await _restore(client, auth_headers, archive)
-    assert gid in dry["scope_read_grants"]
-    assert gid in dry["grants"]["created"]
-    assert any("version 1 archive" in w for w in dry["warnings"])
-    assert await NamespaceGrant.find_one({"namespace": prefix, "subject": name}) is None
-
-    await _restore(client, auth_headers, archive, dry_run=False)
-    grant = await NamespaceGrant.find_one({"namespace": prefix, "subject": name})
-    assert grant is not None and grant.permission == "read" and not grant.orphaned
-    assert await _permission(client, plaintext, prefix) == "read"
+async def test_a_version_1_archive_is_refused(client, auth_headers):
+    archive = await _backup(client, auth_headers)
+    archive["version"] = 1
+    r = await client.post(RESTORE, json=archive, headers=auth_headers)
+    assert r.status_code == 422, r.text
 
 
 @pytest.mark.asyncio
@@ -126,59 +94,6 @@ async def test_a_version_2_archive_gives_no_read_the_source_ended(client, auth_h
     archive["grants"] = [g for g in archive["grants"] if g["subject"] != name]  # revoked
     await _wipe()
 
-    report = await _restore(client, auth_headers, archive, dry_run=False)
-    assert report["scope_read_grants"] == []
+    await _restore(client, auth_headers, archive, dry_run=False)
     assert await NamespaceGrant.find_one({"namespace": prefix, "subject": name}) is None
     assert await _permission(client, plaintext, prefix) == "none"
-
-
-@pytest.mark.asyncio
-async def test_a_namespace_the_key_holds_a_grant_on_gets_no_read_grant(client, auth_headers):
-    prefix = _p("held")
-    await _namespace(client, auth_headers, prefix)
-    name, plaintext = await _key(client, auth_headers, [prefix], grant_permission="write")
-    archive = await _backup(client, auth_headers)
-    archive["version"] = 1
-    await _wipe()
-
-    report = await _restore(client, auth_headers, archive, dry_run=False)
-    assert not [g for g in report["scope_read_grants"] if g.endswith(f":{name}")]
-    assert await _permission(client, plaintext, prefix) == "write"
-
-
-@pytest.mark.asyncio
-async def test_another_namespace_of_the_name_here_gets_the_grant_orphaned(client, auth_headers):
-    prefix = _p("other")
-    await _namespace(client, auth_headers, prefix)
-    other = _p("otherkey")
-    r = await client.post(f"{BASE}/namespaces/{prefix}/grants", headers=auth_headers, json=[
-        {"subject": other, "subject_type": "group", "permission": "read"},
-    ])
-    assert r.status_code == 200, r.text
-    name, plaintext = await _key(client, auth_headers, [prefix])
-    archive = _as_pre_fix(await _backup(client, auth_headers), name)
-    # The namespace here is another one than the archive's: same name, new id.
-    ns = await Namespace.find_one({"prefix": prefix})
-    ns.namespace_id = str(uuid.uuid4())
-    await ns.save()
-    await _wipe()
-
-    report = await _restore(client, auth_headers, archive, dry_run=False)
-    gid = f"{prefix}/api_key:{name}"
-    assert gid in report["scope_read_grants"] and gid in report["grants"]["orphaned"]
-    assert await _permission(client, plaintext, prefix) == "none"
-
-
-@pytest.mark.asyncio
-async def test_a_namespace_with_no_recorded_id_and_not_here_gets_nothing(client, auth_headers):
-    prefix = _p("gone")
-    await _namespace(client, auth_headers, prefix)
-    name, _plaintext = await _key(client, auth_headers, [prefix])
-    archive = _as_pre_fix(await _backup(client, auth_headers), name)
-    await _wipe()
-    await Namespace.find_one({"prefix": prefix}).delete()
-
-    report = await _restore(client, auth_headers, archive, dry_run=False)
-    skipped = {s["id"]: s["reason_code"] for s in report["grants"]["skipped"]}
-    assert skipped[f"{prefix}/api_key:{name}"] == "scope_namespace_absent"
-    assert await NamespaceGrant.find_one({"namespace": prefix, "subject": name}) is None

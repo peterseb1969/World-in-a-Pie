@@ -79,26 +79,6 @@ Restore rules:
   whichever key holds the name here, or to the next one created under it.
   A key the deployer managed on the source and manages here (or loads as a
   config key) keeps the grants the API gave it.
-- **A version 1 archive's key scopes become read grants.** Archives are
-  version 2 now: a runtime key's namespaces list is a scope only, and every
-  read the key has is a grant in the archive. A version 1 archive was mostly
-  made while the list gave read by itself, so its keys hold no grant where
-  they relied on it. Not always: develop builds of 2026-11-08 to 2026-11-13
-  (no release) read only through grants and still wrote version 1, so from
-  their archives this also gives back reads revoked in that window; the dry
-  run lists every one. The restore writes a read grant for each (key,
-  listed namespace) that the archive holds no grant for, to a key the
-  restore leaves as the archive's (never one of this install's that shares
-  the name). With the id the archive records for the namespace (a
-  reservation's or an effective grant's, never an orphan's), it is restored
-  like any archived grant. With none recorded: effective where a namespace
-  of the name is here; orphaned under the reservation's id where only a
-  reservation of the name is here, so it becomes read when that namespace
-  is created; skipped, with a note to restore again after the namespace,
-  where nothing of the name is (or only an install's reservation, which
-  holds no id yet). `scope_read_grants` lists those written. A version 2
-  archive gets none: there a listed namespace without a grant is access that
-  was ended.
 - **Attachments come last,** after keys and grants, so an attached app's key
   exists when its route returns. Each is matched by name and restored with
   its archived status; the attach-time rules hold: a name one of this
@@ -160,7 +140,7 @@ from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
 from beanie.exceptions import RevisionIdWasChanged
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from wip_auth import PRIVILEGED_GROUPS, get_auth_config, privileged_scope_error
@@ -181,10 +161,7 @@ logger = logging.getLogger("registry.system_backup")
 
 ARCHIVE_FORMAT: Final[Literal["wip-system-backup"]] = "wip-system-backup"
 # Version 2: a key's namespaces list is a scope only, so every read a key has
-# is a grant in the archive. Version 1 archives were mostly made while the
-# list itself gave read on each namespace it named; a restore turns that into
-# read grants (SystemArchive._scope_read_grants). Develop builds of 2026-11-08
-# to 2026-11-13 (unreleased) also wrote version 1 under the new rule.
+# is a grant in the archive. A version 1 archive is refused.
 ARCHIVE_VERSION: Final[Literal[2]] = 2
 BOOTSTRAP_GRANTOR = "system:bootstrap"
 
@@ -325,61 +302,6 @@ class ArchiveGrant(BaseModel):
     )
 
 
-def _scope_read_grants(archive: "SystemArchive") -> list[ArchiveGrant]:
-    """The read grants a version 1 archive's runtime keys held by their
-    namespaces list alone: one per listed namespace the key holds no
-    archived grant on (any permission, orphaned included, is the decision
-    that was made there). Keys the source's deployer managed and keys with
-    an invalid name are left out (_scope_gave_read).
-
-    Each carries the id the archive records for its namespace (a reservation
-    or effective grant of the same prefix), so a namespace of that name here
-    with another id gets it orphaned. With no id recorded it is placed by
-    name at restore (_place_scope_grant)."""
-    held = {(g.namespace, g.subject) for g in archive.grants if g.subject_type == "api_key"}
-    ids = _archived_namespace_ids(archive)
-    return [
-        ArchiveGrant(
-            namespace=prefix, subject=k.name, subject_type="api_key", permission="read",
-            granted_by="system:key-scope-restore", origin="restored",
-            namespace_id=ids.get(prefix),
-        )
-        for k in archive.api_keys if _scope_gave_read(k, archive.source.scope)
-        for prefix in dict.fromkeys(k.namespaces or [])
-        if (prefix, k.name) not in held
-    ]
-
-
-def _archived_namespace_ids(archive: "SystemArchive") -> dict[str, str]:
-    """The id of the namespace that held each prefix on the source: a
-    reservation's, else an effective grant's. An orphaned grant's id is never
-    used: it names a namespace that was not the one holding the name (one
-    deleted, or another of the same name), so a read placed under it would be
-    orphaned against a namespace that never comes."""
-    ids: dict[str, str] = {
-        r.prefix: r.namespace_id for r in archive.reservations if r.namespace_id is not None
-    }
-    for g in archive.grants:
-        if g.namespace_id is not None and not g.orphaned:
-            ids.setdefault(g.namespace, g.namespace_id)
-    return ids
-
-
-def _scope_gave_read(k: ArchiveKey, scope: ArchiveScope | None) -> bool:
-    """Whether a version 1 key's namespaces list gave it read: a runtime key
-    with a list, not the source deployer's, with a valid name. Not a key in a
-    stack-wide group: such a key is never scoped, so a restore does not
-    write it (scoped_privileged_key) and there is no key to give the read
-    to. A scoped archive holds only keys inside its scope (holds_key, which
-    also leaves out stack-wide keys). Whether the key is written here is
-    decided at restore (_restore_grants), against this install."""
-    return (
-        k.managed_by is None and bool(k.namespaces) and not key_name_error(k.name)
-        and not stack_wide(k.groups)
-        and (scope is None or scope.holds_key(k.namespaces, k.groups))
-    )
-
-
 class ArchiveReservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -439,15 +361,9 @@ class SystemArchive(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: Literal["wip-system-backup"] = ARCHIVE_FORMAT
-    version: Literal[1, 2] = Field(
+    version: Literal[2] = Field(
         default=ARCHIVE_VERSION,
-        description=(
-            "2: every read a key has is a grant in the archive. 1: made while a "
-            "runtime key's namespaces list gave read by itself (or by an unreleased "
-            "develop build of 2026-11-08 to 2026-11-13, which read through grants "
-            "only); a restore writes that read as a grant (listed in the report's "
-            "scope_read_grants)"
-        ),
+        description="2: every read a key has is a grant in the archive",
     )
     created_at: datetime
     source: ArchiveSource
@@ -455,27 +371,6 @@ class SystemArchive(BaseModel):
     grants: list[ArchiveGrant] = Field(default_factory=list)
     reservations: list[ArchiveReservation] = Field(default_factory=list)
     attachments: list[ArchiveAttachment] = Field(default_factory=list)
-
-    _scope_read_grants: set[str] = PrivateAttr(default_factory=set)
-
-    @model_validator(mode="after")
-    def _scope_read_as_grants(self) -> "SystemArchive":
-        # A version 1 archive comes from a stack where a runtime key's
-        # namespaces list gave read on each namespace it named, with no
-        # grant. Restored as it stands, such a key would lose every read
-        # it had. The read is written as the grant it now has to be. Never
-        # for version 2: there a listed namespace without a grant is a
-        # grant revoked or purged, and writing one would hand access back.
-        if self.version == 1:
-            added = _scope_read_grants(self)
-            self.grants += added
-            self._scope_read_grants = {
-                _grant_id(g.namespace, g.subject_type, g.subject) for g in added
-            }
-        return self
-
-    def is_scope_read_grant(self, g: "ArchiveGrant") -> bool:
-        return _grant_id(g.namespace, g.subject_type, g.subject) in self._scope_read_grants
 
     @model_validator(mode="after")
     def _no_prefixed_attachments(self) -> "SystemArchive":
@@ -519,8 +414,6 @@ SkipReason = Literal[
     "caller_key",               # refused: the mirror would remove the key of this request
     "outside_archive_scope",    # a scoped archive's record outside its own declared scope
     "out_of_scope_here",        # a scoped restore would replace a key that reaches outside the scope here
-    "scope_namespace_absent",   # a version 1 key's list named it, the archive has no id, and it is not here
-    "scope_key_not_restored",   # a version 1 key's list named it, and the key here is not the archive's
     "unrelated_namespace_here",  # archived with no namespace id, and a namespace of its name is here
     "scoped_privileged_key",    # a key in wip-admins or wip-services with a namespaces list
     "key_not_restored",         # a grant to an archived key this restore does not write
@@ -651,14 +544,6 @@ class SystemRestoreReport(BaseModel):
         default=None,
         description="Mirror only: a digest of what the mirror removes. Pass it as "
         "`expect` on the apply to refuse a plan that changed since this dry run.",
-    )
-    scope_read_grants: list[str] = Field(
-        default_factory=list,
-        description="Version 1 archives only: the read grants written (or, in a dry "
-        "run, to be written) for a key's namespaces list, where the archive holds no "
-        "grant, as grant ids. They also appear under `grants` (and under "
-        "`grants.orphaned` when written orphaned); one not written is under "
-        "`grants.skipped`",
     )
     reservations: RecordReport = Field(default_factory=RecordReport)
     api_keys: RecordReport = Field(default_factory=RecordReport)
@@ -1038,18 +923,7 @@ async def restore_archive(
         archive, report, plan, dry_run=dry_run, overwrite=overwrite,
         user_grants=user_grants, config_key_names=config_key_names, restored_by=restored_by,
     )
-    if archive._scope_read_grants:
-        report.warnings.append(_V1_WARNING)
     return report, written_keys, removed_hashes
-
-
-_V1_WARNING = (
-    "A version 1 archive. Its keys' namespaces lists are restored as read grants "
-    "(scope_read_grants lists those written; the rest are under grants.skipped). An "
-    "archive made by a develop build of 2026-11-08 to 2026-11-13 is also version 1, "
-    "though its source already read only through grants: from such an archive this "
-    "also gives back any read the source revoked in that window. Review them."
-)
 
 
 async def _plan_and_refusals(
@@ -1943,14 +1817,14 @@ async def _grantable(g: ArchiveGrant, planned: dict[str, str]) -> bool:
 
 
 async def _grant_refusal_here(
-    g: ArchiveGrant, existing: NamespaceGrant | None, bind_by_name: bool,
+    g: ArchiveGrant, existing: NamespaceGrant | None,
 ) -> SkippedRecord | None:
     """Why this install does not take the grant: the install's files own it,
     or it was archived with no namespace id while a namespace of its name is
-    here (never for a scope read placed by name)."""
+    here."""
     if await _grant_owned_by_file(g, existing):
         return _skip_grant(g, "managed_by_deployer", _MANAGED)
-    if not bind_by_name and await _unrelated_namespace_here(g):
+    if await _unrelated_namespace_here(g):
         return _skip_grant(
             g, "unrelated_namespace_here",
             "archived with no namespace id: no namespace of this name existed on "
@@ -1987,31 +1861,17 @@ async def _restore_grants(
     user_grants: bool, planned: dict[str, str], removed_keys: set[str] | None = None,
 ) -> None:
     out = report.grants
-    # The keys this restore leaves as the archive's: a version 1 key's scope
-    # read is given only to them, never to a key of this install's that
-    # merely shares the name (a config key, one the deployer manages here).
     archive_keys = await _keys_left_as_archived(archive, report.api_keys)
     key_skips = {s.name: s.reason_code for s in report.api_keys.skipped if s.name is not None}
     for g in archive.grants:
         skip = _grant_refusal(g, archive.source.scope, user_grants, removed_keys)
-        if skip is None and archive.is_scope_read_grant(g):
-            placed = await _place_scope_grant(g, planned, archive_keys)
-            if isinstance(placed, SkippedRecord):
-                skip = placed
-            else:
-                g = placed
         if skip is not None:
             out.skipped.append(skip)
             continue
         await _restore_grant(
             g, out, planned, dry_run=dry_run, overwrite=overwrite,
-            bind_by_name=archive.is_scope_read_grant(g),
             unrestored_key=_grant_to_unrestored_key(g, archive, archive_keys, key_skips),
         )
-    # Only the scope reads written count as restored; a skipped one is
-    # under grants.skipped, and an orphaned one also under grants.orphaned.
-    written = set(out.created) | set(out.replaced)
-    report.scope_read_grants = sorted(archive._scope_read_grants & written)
 
 
 def _grant_to_unrestored_key(
@@ -2059,57 +1919,6 @@ async def _keys_left_as_archived(archive: SystemArchive, keys: RecordReport) -> 
     return names
 
 
-_RESTORE_AGAIN = (
-    "Run the system restore again once the namespace is here (after its data "
-    "restore) to give the read."
-)
-
-
-async def _place_scope_grant(
-    g: ArchiveGrant, planned: dict[str, str], archive_keys: set[str],
-) -> ArchiveGrant | SkippedRecord:
-    """Where a read grant a version 1 key's list stood in for is written, or
-    why it is not.
-
-    Only for a key this restore leaves as the archive's. With the namespace's
-    id from the archive, the id decides as for any grant (_grantable).
-    Without one: a namespace of the name here takes it by name, as the list
-    gave it. Where only a reservation of the name is here, it is written
-    orphaned under the reservation's id, so it becomes read when that
-    namespace is created and never for another one taking the name later. An
-    install's reservation that holds no id yet, or nothing of the name, gets
-    nothing: a name-only grant on nothing would give read on whichever
-    namespace takes the name."""
-    if g.subject not in archive_keys:
-        return _skip_grant(
-            g, "scope_key_not_restored",
-            "a version 1 key's namespaces list named it, and the key here is not the "
-            "archive's (see the key's own entry under api_keys)",
-        )
-    if g.namespace_id is not None:
-        return g
-    if await Namespace.find_one({"prefix": g.namespace, "status": {"$in": ["active", "archived"]}}):
-        return g
-    reserved_id = planned.get(g.namespace)
-    if reserved_id is None:
-        res = await RuntimeReservation.find_one(RuntimeReservation.prefix == g.namespace)
-        if res is not None and res.namespace_id is None:
-            return _skip_grant(
-                g, "scope_namespace_absent",
-                "the key's namespaces list named it on the source, the archive records "
-                "no id for it, and only an install's reservation of that name is here, "
-                "which holds no namespace id yet. " + _RESTORE_AGAIN,
-            )
-        reserved_id = res.namespace_id if res is not None else None
-    if reserved_id is not None:
-        return g.model_copy(update={"namespace_id": reserved_id, "orphaned": True})
-    return _skip_grant(
-        g, "scope_namespace_absent",
-        "the key's namespaces list named it on the source, the archive records no "
-        "id for it, and no namespace or reservation of that name is here. " + _RESTORE_AGAIN,
-    )
-
-
 def _grant_refusal(
     g: ArchiveGrant,
     scope: ArchiveScope | None,
@@ -2135,10 +1944,9 @@ def _grant_refusal(
 
 async def _restore_grant(
     g: ArchiveGrant, out: Any, planned: dict[str, str], *, dry_run: bool, overwrite: bool,
-    bind_by_name: bool = False, unrestored_key: SkippedRecord | None = None,
+    unrestored_key: SkippedRecord | None = None,
 ) -> None:
-    """Restore (or report) one archived grant into ``out``. ``bind_by_name``:
-    a version 1 key's scope read, placed by name (_place_scope_grant).
+    """Restore (or report) one archived grant into ``out``.
     ``unrestored_key``: the skip for a grant whose key this restore does not
     write, reported after the install's own refusals (the more specific)."""
     gid = _grant_id(g.namespace, g.subject_type, g.subject)
@@ -2148,7 +1956,7 @@ async def _restore_grant(
     existing = await NamespaceGrant.find_one({
         "namespace": g.namespace, "subject": g.subject, "subject_type": g.subject_type,
     })
-    refusal = await _grant_refusal_here(g, existing, bind_by_name) or unrestored_key
+    refusal = await _grant_refusal_here(g, existing) or unrestored_key
     if refusal is not None:
         out.skipped.append(refusal)
         return

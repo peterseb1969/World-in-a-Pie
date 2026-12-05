@@ -147,14 +147,8 @@ async def system_restore(
     holds (a namespace of its name with another id is another namespace) is
     written orphaned and gives nothing until it becomes effective; one
     archived without a namespace id is written effective, or skipped where a
-    namespace of its name is here already. A version 1
-    archive also gets a read grant for each namespace a runtime key's list
-    named and the archive holds no grant for (scope_read_grants); one whose
-    namespace the archive records no id for is written by name where the
-    namespace is here, orphaned under the reservation's id where only a
-    reservation is, and otherwise skipped (scope_namespace_absent: restore
-    again after the namespace). User grants
-    from another OIDC issuer are skipped unless include_user_grants is set.
+    namespace of its name is here already. User grants from another OIDC
+    issuer are skipped unless include_user_grants is set.
     Attachments are restored last with their archived status; one whose name
     an app of this install routes under, or whose upstream resolves from here
     to a blocked target, is skipped; one whose upstream does not resolve yet
