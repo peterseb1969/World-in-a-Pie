@@ -244,17 +244,24 @@ def test_card_reviewed_against_current_source(card, source, section, recorded, r
         return
     spans = _named_spans(text, section)
     if not spans:
-        _fail_missing_heading(card, source, section, text)
+        _fail_missing_heading(card, source, section, text, diff_path)
     if len(spans) > 1:
         _fail_ambiguous_heading(card, source, section, spans)
     start, end = spans[0]
     current = _line_hash(text, section)
     if current == recorded:
         return
+    if source.startswith("wip://"):
+        where = (
+            f"read the hunks under the heading \"{section}\" in the served text "
+            f"(lines {start}-{end} of the served text, not of {diff_path})"
+        )
+    else:
+        where = f"read the hunks in lines {start}-{end}"
     pytest.fail(
         f"docs/cards/{card}: section \"{section}\" of {what} changed since the card was "
         f"reviewed at {reviewed}; the section now runs lines {start}-{end}.\n"
-        f"  1. Run `git diff {reviewed} -- {diff_path}` and read the hunks in lines {start}-{end}"
+        f"  1. Run `git diff {reviewed} -- {diff_path}` and {where}"
         " — that span is what this line hashes.\n"
         f"  2. Update docs/cards/{card} if a rule on the card comes from this section.\n"
         f"  3. Then replace the card's source line with:\n"
@@ -276,10 +283,11 @@ def _check_whole(card: str, source: str, what: str, diff_path: str,
     )
 
 
-def _fail_missing_heading(card: str, source: str, section: str, text: str) -> None:
+def _fail_missing_heading(card: str, source: str, section: str, text: str,
+                          diff_path: str) -> None:
     pytest.fail(
         f"docs/cards/{card} names section \"{section}\" of {source}, which has no such heading.\n"
-        f"  1. Find where those rules went: `git log -S '{section}' -- {source}`.\n"
+        f"  1. Find where those rules went: `git log -S '{section}' -- {diff_path}`.\n"
         f"  2. Point this line at the heading that holds them now, or drop the line if nothing "
         "on the card comes from that part of the source any more.\n"
         f"  Headings in {source}: {_heading_overview(text)}"
