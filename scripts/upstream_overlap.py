@@ -55,10 +55,12 @@ TOOLKIT_EXTRA = ("libs/wip-archive", "components/registry", "components/def-stor
 # template-store, document-store and wip-auth tests import registry source.
 REGISTRY = "components/registry"
 
-# The MCP server's tool schemas are generated from every spec under schemas/
-# (components/mcp-server/scripts/generate_schemas.py), so that run depends on
-# the directory rather than on one document of its own.
-SPEC_DIR_COMPONENTS = ("mcp-server",)
+# These runs depend on the whole schemas/ directory, not one document of
+# their own: the MCP server's tool schemas are generated from every spec
+# under schemas/ (components/mcp-server/scripts/generate_schemas.py), and
+# wip-auth's tests read the committed specs directly — its error-code test
+# globs every spec, its typed-resolve test reads registry.json.
+SPEC_DIR_COMPONENTS = ("mcp-server", "wip-auth")
 
 _EDITABLE_LIB = re.compile(r"^\s*-e\s+(\S+)")
 
