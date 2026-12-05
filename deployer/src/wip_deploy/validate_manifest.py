@@ -406,10 +406,14 @@ def _check_operator_secrets(
                     f"{ev.name} names {secret!r} as operator-supplied, but that "
                     f"is {owner}; the install refuses it"
                 ),
+                # The manifest rule admits an app's own derived key by name and
+                # not its bcrypt companion, so only the key itself can be read
+                # without `supplied_by: operator`.
                 hint=(
                     "it is the app's: read it without supplied_by: operator "
                     "(the deployer also sets WIP_API_KEY from it)"
-                    if owner == _OWN_KEY else "give the secret a name of the app's own"
+                    if owner == _OWN_KEY and secret == base
+                    else "give the secret a name of the app's own"
                 ),
             ))
     return errors

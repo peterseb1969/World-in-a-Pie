@@ -358,6 +358,59 @@ class TestOneBindingPerDevApp:
         assert f"wip-deploy remove-app {APP} --name {install}" in message
         assert f"wip-deploy add-app {APP} --app-from-registry --name {install}" in message
 
+    def test_the_re_add_names_what_the_removal_takes_with_it(
+        self, tmp_path: Path
+    ) -> None:
+        """`remove-app` drops the whole reference, and `add-app` puts back only
+        what it is given: the image tag the install pinned and the app's own
+        key are named on the re-add, so the advice is a sequence that restores
+        the app rather than one that leaves it on a different image."""
+        from wip_deploy.spec.validators import validate_all
+
+        deployment = _reload(_write_state(
+            tmp_path / "install",
+            apps=[{"name": APP, "enabled": True}],
+            dev={
+                "apps_from_registry": [APP],
+                "app_sources": {APP: str(tmp_path)},
+            },
+            tag_overrides={APP: "2026 11 13"},
+        ))
+        discovery = discover(WIP_ROOT)
+        report = validate_all(deployment, discovery.components, discovery.apps)
+        message = next(str(e) for e in report.errors if "opt-in names nothing" in str(e))
+
+        assert (
+            f"wip-deploy add-app {APP} --app-from-registry "
+            f"--tag '2026 11 13' --name tc01" in message
+        )
+        assert "its key is replaced" in message
+
+    def test_the_re_add_keeps_the_master_key_grant(self, tmp_path: Path) -> None:
+        """An app that holds the master key has no key of its own, and
+        `--privileged` only ever widens: the re-add that does not name the flag
+        brings the app back without the key it runs on."""
+        from wip_deploy.spec.validators import validate_all
+
+        deployment = _reload(_write_state(
+            tmp_path / "install",
+            apps=[{"name": "react-console", "enabled": True, "privileged": True}],
+            dev={
+                "apps_from_registry": ["react-console"],
+                "app_sources": {"react-console": str(tmp_path)},
+            },
+        ))
+        discovery = discover(WIP_ROOT)
+        report = validate_all(deployment, discovery.components, discovery.apps)
+        message = next(str(e) for e in report.errors if "opt-in names nothing" in str(e))
+
+        assert (
+            "wip-deploy add-app react-console --app-from-registry "
+            "--privileged --name tc01" in message
+        )
+        assert "master key" in message
+        assert "key is replaced" not in message
+
 
 class TestARegistryAppNeedsTheRegistry:
     def _errors(self, tmp_path: Path, **state) -> list[str]:

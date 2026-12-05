@@ -435,27 +435,55 @@ def _dev_registry_images_resolvable(
     )]
 
 
-def _validate_dev_app_bindings(deployment: Deployment) -> list[ValidationError]:
+def _validate_dev_app_bindings(
+    deployment: Deployment, apps: list[App]
+) -> list[ValidationError]:
     """A dev app is bound to a checkout or opted into its published image,
     never both: dev builds from the checkout, so the opt-in would name nothing."""
     dev = deployment.spec.platform.dev
     if deployment.spec.target != "dev" or dev is None:
         return []
     install = deployment.metadata.name
-    return [
-        ValidationError(
+    manifests = {a.metadata.name: a for a in apps}
+    errors: list[ValidationError] = []
+    for name in sorted(set(dev.apps_from_registry) & set(dev.app_sources)):
+        ref = next((r for r in deployment.spec.apps if r.name == name), None)
+        if ref is None:
+            # The install runs no such app, so there is no reference for the
+            # removal to drop and nothing it takes with it.
+            sequence = (
+                f"`wip-deploy remove-app {name} --name {install}`, then "
+                f"`wip-deploy add-app {name} --app-from-registry --name "
+                f"{install}`."
+            )
+        else:
+            # The manifest decides what the re-add carries: an app that asks
+            # for the master key has no key of its own, so its re-add names the
+            # grant and says nothing about a key — and the image tag the
+            # install pinned goes with the reference the removal drops.
+            holds_master = (
+                manifests.get(name) is not None
+                and manifests[name].spec.privileged_key
+            )
+            flags = ["--app-from-registry"]
+            if holds_master:
+                flags.append("--privileged")
+            tag = deployment.spec.images.tag_overrides.get(name)
+            if tag is not None:
+                flags.append(f"--tag {shlex.quote(tag)}")
+            sequence = _re_add_advice(
+                ref, install, flags, key_replaced=not holds_master
+            )
+        errors.append(ValidationError(
             f"app {name!r} is bound to a checkout (--app-source) and opted into "
             "its published image (--app-from-registry); dev builds from the "
             "checkout, so the opt-in names nothing. On a verb that takes both "
             "flags (install, render, validate, show-spec), pass only one of the "
             "two. On this install, keep the checkout with "
             f"`wip-deploy add-app {name} --app-source <path-to-checkout> --name "
-            f"{install}`, or follow published images with `wip-deploy remove-app "
-            f"{name} --name {install}`, then `wip-deploy add-app {name} "
-            f"--app-from-registry --name {install}`."
-        )
-        for name in sorted(set(dev.apps_from_registry) & set(dev.app_sources))
-    ]
+            f"{install}`, or follow published images: {sequence}"
+        ))
+    return errors
 
 
 def _validate_namespace_reservations(
@@ -504,7 +532,7 @@ def _re_add_flags(deployment: Deployment, ref: AppRef) -> list[str]:
         flags.append("--app-from-registry")
     tag = deployment.spec.images.tag_overrides.get(ref.name)
     if tag is not None and checkout is None:
-        flags.append(f"--tag {tag}")
+        flags.append(f"--tag {shlex.quote(tag)}")
     return flags
 
 
@@ -523,18 +551,24 @@ def _namespace_grant_calls(ref: AppRef, install: str) -> list[str]:
     ]
 
 
-def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> str:
-    """The sequence that drops a stale grant, spelled with this install's own
-    values so every command in it runs as typed.
+def _re_add_advice(
+    ref: AppRef, install: str, flags: list[str], *, key_replaced: bool = True,
+) -> str:
+    """The sequence that drops this app reference and puts it back, and the list
+    of what the removal takes with it, spelled with this install's own values so
+    every command in it runs as typed.
 
     When the app holds namespaces on the install, the `app-namespace list`
-    capture leads the sequence: this refusal runs while the reference is still
-    there, and the removal takes it. `remove-app` drops the whole `AppRef` and
-    `add-app` puts back only what it is given, so the tag override and the dev
-    source binding are named on the re-add. The namespaces cannot go there:
+    capture leads the sequence: a refusal that prints this runs while the
+    reference is still there, and the removal takes it. `remove-app` drops the
+    whole `AppRef` and `add-app` puts back only what it is given, so `flags`
+    names what has to be given again. The namespaces cannot go there:
     `add-app` takes no namespace option and `app-namespace add` refuses an app
-    the install does not run, so they are re-applied after it."""
-    flags = _re_add_flags(deployment, ref)
+    the install does not run, so they are re-applied after it.
+
+    `key_replaced` says whether the app has a key of its own: `remove-app`
+    takes that key out of the key file and mints a new one on the re-add, while
+    an app that holds the install's master key keeps it."""
     grants = _namespace_grant_calls(ref, install)
     re_add = " ".join(
         ["wip-deploy", "add-app", ref.name, *flags, f"--name {install}"]
@@ -550,9 +584,18 @@ def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> st
         )
     advice = (
         f"{steps}. The removal drops the whole app reference, so the app comes"
-        " back bare: its key is replaced (the old value is revoked and a new"
-        " one minted)"
+        " back bare"
     )
+    if key_replaced:
+        advice += (
+            ": its key is replaced (the old value is revoked and a new one"
+            " minted)"
+        )
+    else:
+        advice += (
+            ": it runs on the install's master key, which the removal leaves"
+            " in place"
+        )
     if not flags and not grants:
         return advice + ", and this install had put nothing else on the reference."
     advice += ", and what this install had put on it has to be named again:"
@@ -568,6 +611,14 @@ def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> st
             + "."
         )
     return advice
+
+
+def _stale_grant_advice(deployment: Deployment, ref: AppRef, install: str) -> str:
+    """The sequence that drops a stale grant.
+
+    A stale grant is one the app's manifest does not ask for, so the app runs
+    on a key of its own and the re-add carries no `--privileged`."""
+    return _re_add_advice(ref, install, _re_add_flags(deployment, ref))
 
 
 def _validate_privileged_apps(
@@ -744,7 +795,7 @@ def validate_all(
         _validate_oidc_client_ids_unique(components, apps, deployment)
     )
     report.errors.extend(_validate_images_resolvable(deployment, components, apps))
-    report.errors.extend(_validate_dev_app_bindings(deployment))
+    report.errors.extend(_validate_dev_app_bindings(deployment, apps))
     report.errors.extend(_validate_namespace_reservations(deployment, apps))
     report.errors.extend(_validate_app_key_names(deployment, apps))
     report.errors.extend(_validate_provisioned_key_names(deployment, apps))
