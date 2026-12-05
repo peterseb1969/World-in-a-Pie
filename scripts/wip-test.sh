@@ -10,6 +10,9 @@
 #   ./scripts/wip-test.sh def-store              # all def-store tests
 #   ./scripts/wip-test.sh template-store -x -q   # stop on first failure
 #   ./scripts/wip-test.sh wip-auth -k "test_resolve"
+#
+# The TypeScript libraries (wip-client, wip-react, wip-proxy) are tested with
+# npm, not here: naming one exits 1 with the npm command to run.
 #   ./scripts/wip-test.sh template-store tests/test_x.py             # one file
 #   ./scripts/wip-test.sh template-store tests/test_x.py::test_a     # one test
 #   ./scripts/wip-test.sh all                    # run everything
@@ -544,6 +547,15 @@ run_python_tests() {
 
     if [[ ! -d "$dir/tests" ]]; then
         echo "ERROR: No tests/ directory in $dir" >&2
+        return 1
+    fi
+
+    # A TypeScript library (libs/wip-client, wip-react, wip-proxy) has tests/
+    # but no Python test in it: pytest would collect nothing and exit 5.
+    if [[ -f "$dir/package.json" && -z "$(find "$dir/tests" -name 'test_*.py' -print -quit)" ]]; then
+        local rel="${dir#"$REPO_ROOT"/}"
+        echo "ERROR: '$name' is a TypeScript library with no Python tests." >&2
+        echo "       Run: npm --prefix $rel test && npm --prefix $rel run typecheck" >&2
         return 1
     fi
 
