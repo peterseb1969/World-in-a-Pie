@@ -237,33 +237,24 @@ async def deletion_step_keys(
     "/{prefix}/resume-delete",
     summary="Resume incomplete deletion",
     responses={
-        400: {"description": "A namespace locked with no journal has inbound references "
-              "that need force"},
         404: {"description": "No unfinished deletion of this namespace"},
         409: {"description": "The deletion is running already; or a namespace holds the "
               "prefix again and cannot be told from the one that deletion was to remove "
               "(an ID-preserving restore, or an id missing on either side); or the "
               "namespace's lock names another deletion's journal"},
-        503: {"description": "The journal of a namespace locked with no journal could not "
-              "be built; nothing was deleted, and it stays locked"},
+        503: {"description": "The steps of a deletion whose run died while building them "
+              "could not be built; nothing more was deleted, and the namespace stays locked"},
     },
 )
 async def resume_deletion(
     prefix: str,
-    force: bool = Query(
-        False,
-        description="A namespace locked with no journal gets one built now: proceed "
-        "despite inbound references, as for a deletion",
-    ),
     api_key: str = Depends(require_admin_key),
 ):
     """Resume an unfinished deletion from where it left off.
 
     Picks up the namespace's deletion that is still in progress, stopped on a
     failed step, or completed with degraded best-effort steps (stored files,
-    reporting rows), and runs every step not completed. A namespace locked
-    with no journal gets one, requested by the caller; its inbound references
-    need force as they do for a deletion. 409 while the deletion is running
+    reporting rows), and runs every step not completed. 409 while the deletion is running
     already, while a namespace holds the prefix again and cannot be told from
     the one that deletion was to remove (an ID-preserving restore reproduces
     its namespace id), or while the namespace's lock names another deletion's
@@ -272,9 +263,7 @@ async def resume_deletion(
     There is no abandon: a partly deleted namespace is finished, not undone.
     """
     try:
-        journal = await _deletion_service.resume_deletion(
-            prefix, force=force, requested_by=get_identity_string(),
-        )
+        journal = await _deletion_service.resume_deletion(prefix)
     except DeletionAlreadyRunning as e:
         raise HTTPException(409, str(e)) from None
     except DeletionRefused as e:

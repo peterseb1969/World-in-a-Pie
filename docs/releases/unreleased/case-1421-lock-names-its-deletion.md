@@ -27,13 +27,11 @@ instead of inferring it from the id:
 - a run that loses its journal to another run leaves the lock where it is: the
   deletion goes on in the run that holds the journal, and the request answers
   409 ("running already") instead of unlocking the namespace under it;
-- the journal `resume-delete` builds for a namespace locked with none stamps the
-  lock as it creates it, and will not overwrite a stamp another journal left.
 
 A namespace locked before this change carries no stamp, and is not read as the
 lock of the journal that took it: `resume-delete` of that journal answers 409.
-A namespace locked with no journal at all is still freed by `resume-delete`,
-which builds the journal and stamps the lock.
+A namespace locked with no journal at all is not resumed: `resume-delete`
+answers 404 (see the CASE-1618 note).
 
 Three failures on the same path are settled with it. A key-batch drop that fails
 no longer costs the unlock it followed; the batches go at the next startup

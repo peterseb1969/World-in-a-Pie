@@ -15,7 +15,6 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from bson import ObjectId
 from pymongo.errors import DuplicateKeyError, OperationFailure, ServerSelectionTimeoutError
 
 import registry.api.namespace_deletion as api_mod
@@ -103,50 +102,6 @@ async def test_the_store_holds_one_open_journal_per_namespace(client):
     await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed").insert()
     await DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, status="completed_with_warnings").insert()
     assert await DeletionJournal.find({"namespace": prefix}).count() == 3
-
-
-@pytest.mark.asyncio
-async def test_a_resume_that_loses_the_build_race_stores_and_runs_nothing(
-    client, auth_headers, monkeypatch,
-):
-    """A namespace locked with no journal yet (its deletion is building
-    one): a resume builds its own, but the deletion stores first. The
-    resume's journal is refused, its key batches are dropped, and it runs
-    nothing."""
-    prefix = _prefix()
-    await _namespace(client, auth_headers, prefix)
-    await Namespace.find_one({"prefix": prefix}).update({"$set": {"status": "locked"}})
-    svc = _svc(monkeypatch)
-    dropped: list[list[str]] = []
-    real_drop = mod._drop_batches
-
-    async def drop(batches):
-        dropped.append(list(batches))
-        await real_drop(batches)
-
-    loser_batch = str(ObjectId())
-
-    async def build(prefix_, force, requested_by, inbound_refs, batches, *, namespace_id):
-        batches.append(loser_batch)
-        # The deletion stores its journal while this resume builds.
-        await DeletionJournal(namespace_id="test-namespace-id",
-            namespace=prefix_, status="in_progress",
-            run_token="the-deletion", run_heartbeat=datetime.now(UTC),
-        ).insert()
-        return DeletionJournal(namespace_id="test-namespace-id", namespace=prefix_, steps=[_step(prefix_)])
-
-    monkeypatch.setattr(svc, "_check_inbound_references", lambda p: asyncio.sleep(0, []))
-    monkeypatch.setattr(svc, "_build_journal", build)
-    monkeypatch.setattr(mod, "_drop_batches", drop)
-    ran: list[str] = []
-    monkeypatch.setattr(svc, "_execute_journal", lambda j: ran.append(str(j.id)))
-
-    with pytest.raises(DeletionAlreadyRunning):
-        await svc.resume_deletion(prefix)
-    assert ran == []
-    assert dropped == [[loser_batch]]
-    [only] = await DeletionJournal.find({"namespace": prefix}).to_list()
-    assert only.run_token == "the-deletion"
 
 
 @pytest.mark.asyncio

@@ -4,16 +4,14 @@ cases: [1120]
 packages: [wip-client]
 ---
 
-### A namespace deletion that cannot start leaves the namespace as it was; the journal is bounded; resume-delete needs force where a deletion does
+### A namespace deletion that cannot start leaves the namespace as it was; the journal is bounded
 
 - **A deletion that cannot store its journal is undone, not stuck.** A
   database error storing the journal or its key batches used to answer 500
   and leave the namespace locked with no journal. The journal is now stored
   before the namespace is locked, so such a deletion locks nothing and
   deletes nothing: the batches written are dropped and the answer is
-  **503**. A `resume-delete` that cannot
-  build the journal of a namespace locked with none drops its batches, stays
-  locked, and answers 503; it can be tried again.
+  **503**.
 - **The journal stays one bounded document.** Stored-object keys are kept
   outside the journal in batch documents of 1,000, and they are now streamed
   into those batches instead of being read into memory first. Inline, the

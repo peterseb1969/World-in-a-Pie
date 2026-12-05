@@ -139,10 +139,9 @@ class Namespace(Document):
     # written in the same update that sets status 'locked' and cleared when that
     # run gives the lock back. It makes "this namespace record is the one that
     # deletion locked" a fact read from the record instead of inferred from the
-    # namespace id, which an ID-preserving restore reproduces. Records locked
-    # before the stamp carried one hold none; the deletion then falls back to
-    # comparing namespace ids, the only evidence such a lock offers. Internal to
-    # the deletion: not part of the namespace view an app reads.
+    # namespace id, which an ID-preserving restore reproduces. A locked record
+    # without one is no deletion's lock. Internal to the deletion: not part of
+    # the namespace view an app reads.
     deletion_journal_id: str | None = Field(
         default=None,
         description="Id of the deletion journal whose run holds this lock",

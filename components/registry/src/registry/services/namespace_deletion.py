@@ -102,17 +102,6 @@ def _lock_is_this_deletion(ns: Namespace | None, journal: DeletionJournal) -> bo
     return ns.deletion_journal_id == str(journal.id)
 
 
-def _namespace_id_of(ns: Namespace) -> str:
-    """The id a deletion journal of ``ns`` records; a namespace without one
-    cannot have its journal built."""
-    if ns.namespace_id is None:
-        raise DeletionNotStarted(
-            f"Namespace '{ns.prefix}' has no namespace_id, so its deletion journal "
-            "cannot be built. Nothing was deleted; the namespace stays locked."
-        )
-    return ns.namespace_id
-
-
 def _is_another_namespace(ns: Namespace, journal: DeletionJournal) -> bool:
     """Whether the record under the prefix is provably a namespace other than
     the one this journal deletes: created again under the name, or locked by
@@ -680,19 +669,6 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     if result.matched_count == 1:
         return True
     return await Namespace.get_motor_collection().find_one(held, {"_id": 1}) is None
-
-
-async def _stamp_lock(prefix: str, journal: DeletionJournal) -> bool:
-    """Name ``journal`` on the lock of a namespace that was locked with no
-    journal: the stamp is written when the journal already exists, so a lock
-    that is stamped later still names the deletion that owns it. Refuses to
-    overwrite a stamp another journal left. Returns whether it was written.
-    """
-    result = await Namespace.get_motor_collection().update_one(
-        {"prefix": prefix, "status": "locked", "deletion_journal_id": None},
-        {"$set": {"deletion_journal_id": str(journal.id), "updated_at": datetime.now(UTC)}},
-    )
-    return result.matched_count == 1
 
 
 async def sweep_key_batches() -> int:
@@ -1273,9 +1249,7 @@ class NamespaceDeletionService:
                 f"({type(e).__name__}: {e}). {_undo_outcome(prior_status, undone)}"
             ) from e
 
-    async def resume_deletion(
-        self, prefix: str, force: bool = False, requested_by: str | None = None,
-    ) -> DeletionJournal:
+    async def resume_deletion(self, prefix: str) -> DeletionJournal:
         """Resume an unfinished deletion from where it left off.
 
         Unfinished is any deletion that has not completed cleanly: one still
@@ -1284,12 +1258,8 @@ class NamespaceDeletionService:
         step deletes by namespace, so running one again is safe; completed
         steps are skipped. A journal still building (its run died before
         storing the steps) is finished, or discarded when its namespace was
-        never locked (_finish_building). A namespace locked with no journal
-        at all (left by a deletion started before journals were stored ahead
-        of the lock) gets one built now, recorded as requested by
-        ``requested_by``; inbound references of high severity need ``force``
-        as they do for a deletion. There is
-        no other way out of a deletion: a namespace partly deleted cannot be
+        never locked (_finish_building). With no unfinished journal there
+        is nothing to resume (ValueError). There is no other way out of a deletion: a namespace partly deleted cannot be
         made whole, so the deletion is finished, never abandoned.
 
         Refused (409) while a namespace holds the prefix again
@@ -1302,11 +1272,7 @@ class NamespaceDeletionService:
             sort=[("requested_at", -1)],
         )
         if journal is None:
-            journal = await self._journal_for_lock(prefix, force, requested_by)
-            logger.warning(
-                "Namespace '%s' was locked with no deletion journal: built one (%d steps)",
-                prefix, len(journal.steps),
-            )
+            raise ValueError(f"No unfinished deletion found for namespace '{prefix}'")
         else:
             # A journal still building whose namespace is not locked is a
             # deletion that never started, not one onto a live namespace: the
@@ -1393,56 +1359,6 @@ class NamespaceDeletionService:
             f"/api/registry/namespaces/{prefix}/resume-delete). Nothing was deleted.",
             409,
         )
-
-    async def _journal_for_lock(
-        self, prefix: str, force: bool, requested_by: str | None,
-    ) -> DeletionJournal:
-        """Build and store, claimed, the journal of a namespace locked with
-        none (the deletion stopped before its journal was stored)."""
-        ns = await Namespace.find_one({"prefix": prefix})
-        if ns is None or ns.status != "locked":
-            raise ValueError(f"No unfinished deletion found for namespace '{prefix}'")
-        # The deletion was requested before the lock; the inbound references
-        # are checked again as they are now, and need force as they do for a
-        # deletion.
-        inbound_refs = await self._check_inbound_references(prefix)
-        high = [r for r in inbound_refs if r.type in _HIGH_SEVERITY_INBOUND]
-        if high and not force:
-            raise DeletionRefused(
-                f"Namespace '{prefix}' has {len(high)} inbound reference(s) "
-                "from other namespaces. Use force=true to proceed."
-            )
-        namespace_id = _namespace_id_of(ns)
-        batches: list[str] = []
-        try:
-            journal = await self._build_journal(
-                prefix, force, requested_by, inbound_refs, batches,
-                namespace_id=namespace_id,
-            )
-            _claimed_at_creation(journal)
-            await journal.create()
-        except DuplicateKeyError:
-            # Another run stored this prefix's journal first (a deletion that
-            # was still building it, or another resume): it is that run's.
-            await _drop_batches(batches)
-            raise DeletionAlreadyRunning(
-                f"The deletion of namespace '{prefix}' is running already"
-            ) from None
-        except Exception as e:
-            await _drop_batches(batches)
-            logger.exception("Deletion journal of namespace '%s' could not be built", prefix)
-            raise DeletionNotStarted(
-                f"The deletion journal of namespace '{prefix}' could not be built "
-                f"({type(e).__name__}: {e}). Nothing was deleted; the namespace "
-                "stays locked, and resume-delete can be tried again."
-            ) from e
-        if not await _stamp_lock(prefix, journal):
-            logger.warning(
-                "Namespace '%s': its lock was not stamped with the journal built for it "
-                "(another deletion's stamp, or the name is no longer locked); its steps "
-                "keep whatever the name holds", prefix,
-            )
-        return journal
 
     async def _store_steps(
         self, journal: DeletionJournal, inbound_refs: list[InboundReference],

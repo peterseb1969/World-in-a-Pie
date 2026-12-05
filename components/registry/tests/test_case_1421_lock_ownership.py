@@ -283,58 +283,21 @@ async def test_an_unstamped_lock_is_not_its_journals_even_with_the_same_id(
 
 
 @pytest.mark.asyncio
-async def test_a_lock_stamped_by_nobody_is_still_freed_by_resume(client, auth_headers):
-    """A namespace locked with no stamp and no journal is freed by
-    resume-delete: it builds the journal and finishes the deletion."""
+@pytest.mark.parametrize("stamp", ["none", "foreign"])
+async def test_a_lock_with_no_journal_is_not_resumed(client, auth_headers, stamp):
+    """resume-delete finishes a deletion's journal; a lock no journal holds
+    is not one, so it answers 404 and leaves the namespace and its data."""
     ns = await _namespace(client, auth_headers)
-    await _lock_under(ns.prefix, ns.namespace_id, None)
-
-    r = await client.post(f"{NS}/{ns.prefix}/resume-delete", headers=auth_headers)
-
-    assert r.status_code == 200, r.text
-    assert await Namespace.find_one({"prefix": ns.prefix}) is None
-
-
-@pytest.mark.asyncio
-async def test_resume_stamps_the_journal_it_builds_for_an_unstamped_lock(
-    client, auth_headers, monkeypatch,
-):
-    ns = await _namespace(client, auth_headers)
-    await _lock_under(ns.prefix, ns.namespace_id, None)
-    svc = NamespaceDeletionService()
-    seen: list[str | None] = []
-
-    async def look(journal):
-        live = await Namespace.find_one({"prefix": ns.prefix})
-        seen.append(live.deletion_journal_id if live else None)
-
-    monkeypatch.setattr(svc, "_execute_journal", look)
-    journal = await svc.resume_deletion(ns.prefix, requested_by="t")
-
-    assert seen == [str(journal.id)], seen
-    assert journal.status == "in_progress"
-
-
-@pytest.mark.asyncio
-async def test_the_journal_built_for_a_foreign_lock_deletes_nothing(client, auth_headers):
-    """A lock another deletion stamped is not taken over: the journal built for
-    it cannot write its stamp onto the record, and every step then keeps the
-    name it cannot prove its own."""
-    ns = await _namespace(client, auth_headers)
-    foreign = str(ObjectId())
-    await _lock_under(ns.prefix, ns.namespace_id, foreign)
+    await _lock_under(ns.prefix, ns.namespace_id, None if stamp == "none" else str(ObjectId()))
     await _entry_in(ns.prefix)
 
     r = await client.post(f"{NS}/{ns.prefix}/resume-delete", headers=auth_headers)
 
-    assert r.status_code == 200, r.text
+    assert r.status_code == 404, r.text
     assert await _entries(ns.prefix) == 1
     kept = await Namespace.find_one({"prefix": ns.prefix})
-    assert kept is not None and kept.deletion_journal_id == foreign
-    built = await DeletionJournal.find_one(
-        {"namespace": ns.prefix}, sort=[("requested_at", -1)],
-    )
-    assert built is not None and built.status == "completed_with_warnings", built
+    assert kept is not None and kept.status == "locked"
+    assert await DeletionJournal.find_one({"namespace": ns.prefix}) is None
 
 
 @pytest.mark.asyncio

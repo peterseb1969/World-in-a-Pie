@@ -11,10 +11,6 @@ packages: [wip-client]
   built when the Registry starts. Before, a `resume-delete` that landed while
   a deletion was still building its journal (or two resumes at once) could
   store a second journal and run a second deletion beside the first.
-- **`resume-delete` needs `force=true`** (400 without it) when it builds a
-  journal for a namespace locked with none and the namespace has
-  high-severity inbound references, as `DELETE` does.
-  `@wip/client`'s `resumeDeletion(prefix, { force })` passes it.
 - **`resume-delete` answers 409** while another run holds the deletion,
   including one still building its journal. It answers 404 when the deletion
   finished between its read and its claim.

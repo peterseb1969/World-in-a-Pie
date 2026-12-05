@@ -84,15 +84,6 @@ async def test_a_degraded_deletion_is_resumed(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_lock_with_no_journal_gets_one_at_resume(client, auth_headers, monkeypatch):
-    prefix = await _namespace(client, auth_headers)
-    await Namespace.get_motor_collection().update_one({"prefix": prefix}, {"$set": {"status": "locked"}})
-    resumed = await _svc(monkeypatch).resume_deletion(prefix)
-    assert resumed.status == "completed"
-    assert await Namespace.find_one({"prefix": prefix}) is None
-
-
-@pytest.mark.asyncio
 async def test_a_running_journal_is_not_run_twice(client, auth_headers, monkeypatch):
     prefix = f"del-{uuid.uuid4().hex[:8]}"
     journal = DeletionJournal(namespace_id="test-namespace-id", namespace=prefix, steps=[

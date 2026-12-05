@@ -36,7 +36,6 @@ from registry.models.deletion_journal import DeletionJournal, DeletionStep, Inbo
 from registry.models.namespace import Namespace
 from registry.services.namespace_deletion import (
     DeletionNotStarted,
-    DeletionRefused,
     NamespaceDeletionService,
 )
 
@@ -107,48 +106,6 @@ async def test_the_delete_route_answers_503_and_the_namespace_is_usable(
     monkeypatch.undo()
     r = await client.get(f"{NS}/{prefix}", headers=auth_headers)
     assert r.status_code == 200 and r.json()["status"] == "active"
-
-
-@pytest.mark.asyncio
-async def test_a_resume_that_cannot_build_the_journal_stays_locked(
-    client, auth_headers, monkeypatch,
-):
-    prefix = await _namespace(client, auth_headers)
-    await Namespace.get_motor_collection().update_one(
-        {"prefix": prefix}, {"$set": {"status": "locked"}},
-    )
-    svc = _svc(monkeypatch)
-    monkeypatch.setattr(svc, "_iter_storage_keys", _streamed(["k1"]))
-    _failing_create(monkeypatch)
-
-    with pytest.raises(DeletionNotStarted, match="stays locked"):
-        await svc.resume_deletion(prefix)
-    assert (await Namespace.find_one({"prefix": prefix})).status == "locked"
-    assert await _batches_of(prefix) == 0
-
-
-@pytest.mark.asyncio
-async def test_a_resume_building_a_journal_needs_force_and_records_the_caller(
-    client, auth_headers, monkeypatch,
-):
-    prefix = await _namespace(client, auth_headers)
-    await Namespace.get_motor_collection().update_one(
-        {"prefix": prefix}, {"$set": {"status": "locked"}},
-    )
-    svc = _svc(monkeypatch)
-    high = next(iter(mod._HIGH_SEVERITY_INBOUND))
-
-    async def refs(_prefix):
-        return [_ref(high, "elsewhere", 1)]
-
-    monkeypatch.setattr(svc, "_check_inbound_references", refs)
-    with pytest.raises(DeletionRefused, match="force"):
-        await svc.resume_deletion(prefix, requested_by="apikey:caller")
-    assert await DeletionJournal.find_one({"namespace": prefix}) is None
-
-    journal = await svc.resume_deletion(prefix, force=True, requested_by="apikey:caller")
-    assert journal.status == "completed"
-    assert journal.requested_by == "apikey:caller" and journal.force is True
 
 
 @pytest.mark.asyncio
@@ -242,5 +199,6 @@ async def test_resume_delete_declares_its_answers(client):
     r = await client.get("/openapi.json")
     paths = r.json()["paths"]
     resume = next(v for k, v in paths.items() if k.endswith("/resume-delete"))["post"]
-    assert {"400", "404", "409", "503"} <= set(resume["responses"])
-    assert any(p["name"] == "force" for p in resume["parameters"])
+    assert {"404", "409", "503"} <= set(resume["responses"])
+    assert "400" not in resume["responses"]
+    assert not any(p["name"] == "force" for p in resume.get("parameters", []))
