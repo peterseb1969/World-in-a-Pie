@@ -43,7 +43,11 @@ One **install** = preset × target × name:
 
 `~/.wip-deploy/<name>/` contains the rendered `docker-compose.yaml` (or
 `services/` for k8s), `config/` (Caddyfiles etc.), `secrets/` (api-key,
-dex passwords, …), and **`deployment.deployer-state`** — the persisted spec.
+dex passwords, …), and **`deployment.deployer-state`** — the persisted spec,
+with copies beside it (`.copy1` the same spec, `.copy2`/`.copy3` the versions
+before). A lost state comes back from `.copy1`, or else from
+`wip-deploy recover-state --name <name>`, which reads the rendered files,
+compares a render with them and writes the state only with `--write`.
 
 **State semantics (CASE-455):** the state file records what was *applied*.
 Post-mutation failures (e.g. health-wait timeout after containers were

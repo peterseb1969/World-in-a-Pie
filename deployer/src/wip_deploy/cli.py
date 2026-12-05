@@ -23,7 +23,7 @@ import typer
 import yaml
 from pydantic import ValidationError
 
-from wip_deploy import __version__
+from wip_deploy import __version__, recover_state
 from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import (
     ApplyError,
@@ -63,6 +63,7 @@ from wip_deploy.nuke import (
     state_copy_paths,
 )
 from wip_deploy.presets import PRESETS
+from wip_deploy.recover_state import RENDER_STAMP, render_stamp_text
 from wip_deploy.renderers import (
     FileTree,
     render_compose,
@@ -94,6 +95,7 @@ from wip_deploy.spec.deployment import (
     DexConnector,
     DexUser,
     GroupMapping,
+    Runtime,
     SpecAPIKey,
 )
 from wip_deploy.spec.validators import validate_all
@@ -1555,6 +1557,332 @@ def install(
     scheme_port = deployment.spec.network.https_port
     scheme_suffix = "" if scheme_port in (443,) else f":{scheme_port}"
     typer.echo(f"  https://{deployment.spec.network.hostname}{scheme_suffix}")
+
+
+# ────────────────────────────────────────────────────────────────────
+# recover-state
+# ────────────────────────────────────────────────────────────────────
+
+
+@app.command("recover-state")
+def recover_state_cmd(
+    name: Annotated[str | None, _name_opt()] = None,
+    install_dir: Annotated[
+        Path | None,
+        typer.Option("--install-dir", help="The install folder. Default: ~/.wip-deploy/<name>/"),
+    ] = None,
+    write: Annotated[
+        bool,
+        typer.Option("--write", help="Write the state when the comparison allows it."),
+    ] = False,
+    accept_diff: Annotated[
+        bool,
+        typer.Option(
+            "--accept-diff",
+            help="With --write: write although files differ, when every spec "
+            "field the tree shows matches (the differences are the renderer's).",
+        ),
+    ] = False,
+    target: Annotated[str | None, _target_opt()] = None,
+    runtime: Annotated[str | None, _runtime_opt()] = None,
+    variant: Annotated[str | None, _variant_opt()] = None,
+    log_level: Annotated[str | None, _log_level_opt()] = None,
+    hostname: Annotated[str | None, _hostname_opt()] = None,
+    tls: Annotated[str | None, _tls_opt()] = None,
+    https_port: Annotated[int | None, _https_port_opt()] = None,
+    namespace: Annotated[str | None, _namespace_opt()] = None,
+    storage_class: Annotated[str | None, _storage_class_opt()] = None,
+    ingress_class: Annotated[str | None, _ingress_class_opt()] = None,
+    ingress_controller: Annotated[str | None, _ingress_controller_opt()] = None,
+    ingress_namespace: Annotated[str | None, _ingress_namespace_opt()] = None,
+    cluster_cidr: Annotated[list[str] | None, _cluster_cidr_opt()] = None,
+    tls_secret_name: Annotated[str | None, _tls_secret_opt()] = None,
+    registry: Annotated[str | None, _registry_opt()] = None,
+    tag: Annotated[str | None, _tag_opt()] = None,
+    image_tag: Annotated[list[str], _image_tag_opt()] = [],
+    add: Annotated[list[str], _add_opt()] = [],
+    remove: Annotated[list[str], _remove_opt()] = [],
+    apps: Annotated[list[str], _app_opt()] = [],
+    app_source: Annotated[list[str], _app_source_opt()] = [],
+    app_from_registry: Annotated[list[str], _app_from_registry_opt()] = [],
+    privileged_app: Annotated[list[str], _privileged_app_opt()] = [],
+    auth_mode: Annotated[str | None, _auth_mode_opt()] = None,
+    auth_gateway: Annotated[bool | None, _auth_gateway_opt()] = None,
+    secrets_backend: Annotated[str | None, _secrets_backend_opt()] = None,
+    secrets_location: Annotated[str | None, _secrets_location_opt()] = None,
+    repo_root: Annotated[Path | None, _repo_root_opt()] = None,
+    wait_timeout: Annotated[
+        int | None,
+        typer.Option("--wait-timeout", help="Seconds applies wait for healthy (not in the tree)."),
+    ] = None,
+    kube_context: Annotated[
+        str | None,
+        typer.Option("--kube-context", help="K8s: the kubectl context the install lives on."),
+    ] = None,
+    kubeconfig: Annotated[
+        str | None,
+        typer.Option("--kubeconfig", help="With --kube-context: its kubeconfig."),
+    ] = None,
+) -> None:
+    """Rebuild a lost saved spec from the install's rendered files.
+
+    Reads the install folder (docker-compose.yaml or the k8s manifests, the
+    key file, the Dex config, the namespace reservations), builds the spec
+    they show, renders it in memory with the install's own secrets and
+    compares the result with the files on disk. Every flag overrides what was
+    read; a list flag replaces the list read. It never changes the running
+    stack, and writes nothing but `deployment.deployer-state` (and its copy),
+    only with --write:
+
+      - every file matches: written;
+      - files differ but every spec field the tree shows matches: the
+        renderer changed since the last apply; written with --accept-diff;
+      - a spec field differs: refused. Pass the flag the report names.
+
+    A tree rendered from another checkout of the deployer differs in ways
+    its spec does not explain; its `render-stamp`, when present, names the
+    commit to run this from for an exact comparison.
+
+    Examples:
+
+      wip-deploy recover-state --name tc02
+      wip-deploy recover-state --name tc02 --write
+      wip-deploy recover-state --name wip-k3s --kube-context k3s --tls external --write
+    """
+    if name is None:
+        typer.echo("error: --name is required: it names the install to recover", err=True)
+        raise typer.Exit(2)
+    folder = install_dir or _default_install_dir(name)
+    _refuse_readable_state(folder, name)
+    disk, view = _read_install_tree(folder)
+    root = (repo_root or recover_state.source_checkout(view) or _cwd_repo_root()).resolve()
+    discovery = _discover_or_exit(root)
+    inferred = recover_state.infer(view, discovery.components, discovery.apps)
+    explicit = _recover_explicit_flags(locals())
+    flags = {**inferred.flags, **explicit}
+    _print_recover_inference(inferred, explicit, flags)
+    deployment, components, apps_list = _recover_assemble(
+        flags, name=name, root=root, folder=folder,
+        secrets_location=_install_secrets_location(secrets_location, install_dir),
+    )
+    deployment = recover_state.apply_parts(deployment, inferred.parts)
+    if wait_timeout is not None:
+        deployment.spec.apply.timeout_seconds = wait_timeout
+    if deployment.spec.target != "k8s" and runtime is None:
+        deployment.spec.runtime = _running_runtime(name)
+    _validate_or_exit(deployment, components, apps_list, install_dir=folder)
+    if deployment.spec.target == "k8s":
+        _record_cluster_for_install(deployment, None, kube_context=kube_context, kubeconfig=kubeconfig)
+        _select_cluster_or_exit(deployment, mutating=False)
+    secrets = _ensure_secrets_via_spec(
+        deployment, components, apps_list, install_dir=folder, persist=False,
+    )
+    try:
+        tree = _render_tree(deployment, components, apps_list, secrets, repo_root=root)
+    except (ValueError, LookupError) as e:
+        typer.echo(typer.style(f"✗ render aborted: {e}", fg=typer.colors.RED, bold=True), err=True)
+        raise typer.Exit(2) from e
+    rendered = {p.as_posix(): e.content for p, e in tree.files.items()}
+    comparison = recover_state.compare(rendered, disk)
+    fields = recover_state.field_differences(
+        inferred,
+        recover_state.infer(recover_state.read_tree(rendered), components, apps_list),
+    )
+    _print_recover_comparison(comparison, fields, disk, rendered)
+    if not _recover_may_write(comparison, fields, write=write, accept_diff=accept_diff):
+        raise typer.Exit(0 if comparison.matches and not write else 1)
+    _persist_deployment(deployment, folder, repo_root=root, secrets=secrets)
+    typer.echo(typer.style(
+        f"✓ wrote {folder / _DEPLOYMENT_STATE_FILENAME}; the running stack was not touched",
+        fg=typer.colors.GREEN,
+    ))
+
+
+def _refuse_readable_state(folder: Path, name: str) -> None:
+    deployment, _reason = _previous_deployment_or_unreadable(folder)
+    if deployment is not None:
+        typer.echo(
+            f"error: {folder / _DEPLOYMENT_STATE_FILENAME} exists and reads: install "
+            f"'{name}' has its spec, so there is nothing to recover",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+
+def _read_install_tree(folder: Path) -> tuple[dict[str, str], recover_state.TreeView]:
+    if not folder.is_dir():
+        typer.echo(f"error: {folder} does not exist", err=True)
+        raise typer.Exit(2)
+    disk = recover_state.load_disk_files(folder)
+    try:
+        return disk, recover_state.read_tree(disk)
+    except recover_state.RecoverError as e:
+        typer.echo(f"error: {folder}: {e}", err=True)
+        raise typer.Exit(2) from e
+
+
+# Flags of recover-state that override what the tree shows, as the keyword
+# arguments of _assemble they set.
+_RECOVER_FLAGS = {
+    "target": "target", "runtime": "runtime", "variant": "variant",
+    "log_level": "log_level", "hostname": "hostname", "tls": "tls",
+    "https_port": "https_port", "namespace": "namespace",
+    "storage_class": "storage_class", "ingress_class": "ingress_class",
+    "ingress_controller": "ingress_controller", "ingress_namespace": "ingress_namespace",
+    "tls_secret_name": "tls_secret_name", "registry": "registry", "tag": "tag",
+    "add": "add", "remove": "remove", "apps": "apps",
+    "app_from_registry": "apps_from_registry", "privileged_app": "privileged_apps",
+    "auth_mode": "auth_mode", "auth_gateway": "auth_gateway",
+    "secrets_backend": "secrets_backend",
+}
+
+
+def _recover_explicit_flags(given: dict[str, Any]) -> dict[str, Any]:
+    """The flags the operator passed, as _assemble keyword arguments."""
+    explicit = {
+        kw: given[opt] for opt, kw in _RECOVER_FLAGS.items()
+        if given[opt] is not None and given[opt] != []
+    }
+    if given["image_tag"]:
+        explicit["tag_overrides"] = _parse_image_tags_or_exit(given["image_tag"])
+    if given["app_source"]:
+        explicit["app_sources"] = _parse_app_sources_or_exit(given["app_source"])
+    if given["cluster_cidr"]:
+        explicit["cluster_cidrs"] = given["cluster_cidr"]
+    return explicit
+
+
+def _print_recover_inference(
+    inferred: recover_state.Inference, explicit: dict[str, Any], flags: dict[str, Any],
+) -> None:
+    typer.echo("Spec read from the install's files:")
+    for key in sorted(flags):
+        origin = "flag" if key in explicit else inferred.sources.get(key, "")
+        typer.echo(f"  {key}: {flags[key]!r}  ({origin})")
+    for key, value in sorted(inferred.parts.items()):
+        if key != "apps" and value:
+            typer.echo(f"  {key}: {value!r}  (the rendered config)")
+    for app_name, extra in sorted(inferred.parts.get("apps", {}).items()):
+        if extra["namespaces"] or extra["namespace_access"]:
+            typer.echo(f"  apps[{app_name}]: {extra!r}  (reservations and its key)")
+    typer.echo("Not in the files:")
+    for line in inferred.undetermined:
+        typer.echo(f"  - {line}")
+
+
+def _recover_assemble(
+    flags: dict[str, Any], *, name: str, root: Path, folder: Path, secrets_location: str | None,
+) -> tuple[Deployment, list[Component], list[App]]:
+    target = flags.get("target", "compose")
+    kwargs: dict[str, Any] = {
+        "preset": "standard", "target": target, "runtime": None, "variant": "dev",
+        "log_level": None, "hostname": flags.get("hostname") or _resolve_hostname(None, "dev"),
+        "tls": "internal", "https_port": None, "data_dir": None, "namespace": "wip",
+        "storage_class": "rook-ceph-block", "ingress_class": "nginx",
+        "ingress_controller": "nginx", "ingress_namespace": None, "cluster_cidrs": None,
+        "tls_secret_name": "wip-tls", "dev_mode": "simple", "registry": None, "tag": None,
+        "tag_overrides": {}, "add": [], "remove": [], "apps": [], "app_sources": {},
+        "apps_from_registry": [], "privileged_apps": [], "auth_mode": None,
+        "auth_gateway": None, "secrets_backend": None,
+    }
+    kwargs.update(flags)
+    return _assemble(
+        **kwargs, secrets_location=secrets_location, repo_root=root, name=name,
+    )
+
+
+def _running_runtime(name: str) -> Runtime:
+    """The runtime whose containers this install runs: docker when only docker
+    holds its registry container, else podman (the default)."""
+    wanted = container_name(name, "registry")
+    for runtime in ("podman", "docker"):
+        cli_name = container_runtime.cli(runtime)
+        if cli_name is None:
+            continue
+        try:
+            out = subprocess.run(
+                [cli_name, "ps", "-a", "--filter", f"name=^{wanted}$", "--format", "{{.Names}}"],
+                capture_output=True, text=True, timeout=30, check=False,
+            ).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if wanted in out:
+            return runtime  # type: ignore[return-value]
+    return "podman"
+
+
+def _print_recover_comparison(
+    comparison: recover_state.Comparison,
+    fields: list[tuple[str, Any, Any]],
+    disk: dict[str, str],
+    rendered: dict[str, str],
+) -> None:
+    stamp = recover_state.stamped_commit(disk.get(recover_state.RENDER_STAMP))
+    current = recover_state.stamped_commit(rendered.get(recover_state.RENDER_STAMP))
+    if stamp and stamp != current:
+        typer.echo(
+            f"note: the files were rendered from commit {stamp}; this render is from "
+            f"{current or 'an unknown commit'}. Run from a checkout at {stamp} for "
+            "an exact comparison."
+        )
+    if comparison.matches:
+        typer.echo(typer.style("✓ every rendered file matches the install's files", fg=typer.colors.GREEN))
+        return
+    typer.echo(f"Files that differ: {len(comparison.changed)}; not on disk: {len(comparison.missing)}")
+    for rel in comparison.missing:
+        typer.echo(f"  missing  {rel}")
+    for rel in comparison.changed:
+        typer.echo(f"  differs  {rel}")
+        _echo_short_diff(disk[rel], rendered[rel])
+    for field_name, on_disk, candidate in fields:
+        typer.echo(typer.style(
+            f"✗ {field_name}: the files show {on_disk!r}; this spec renders {candidate!r}",
+            fg=typer.colors.RED,
+        ))
+
+
+def _echo_short_diff(old: str, new: str, limit: int = 12) -> None:
+    import difflib
+
+    lines = [
+        line for line in difflib.unified_diff(
+            old.splitlines(), new.splitlines(), "on disk", "rendered", lineterm="", n=0,
+        )
+        if not line.startswith(("---", "+++", "@@"))
+    ]
+    for line in lines[:limit]:
+        typer.echo(f"      {line}")
+    if len(lines) > limit:
+        typer.echo(f"      … {len(lines) - limit} more line(s)")
+
+
+def _recover_may_write(
+    comparison: recover_state.Comparison,
+    fields: list[tuple[str, Any, Any]],
+    *,
+    write: bool,
+    accept_diff: bool,
+) -> bool:
+    """Whether the verb writes, saying why not when it does not."""
+    if fields:
+        typer.echo(
+            "error: the spec does not render what the files show (✗ above). Pass "
+            "the flag that sets each field; nothing was written.",
+            err=True,
+        )
+        return False
+    if not write:
+        typer.echo("Dry run: nothing written. Pass --write to write the state.")
+        return False
+    if not comparison.matches and not accept_diff:
+        typer.echo(
+            "error: files differ although every spec field matches: the renderer "
+            "changed since the files were written. Read the differences; pass "
+            "--accept-diff with --write to write the state anyway.",
+            err=True,
+        )
+        return False
+    return True
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -7018,6 +7346,14 @@ PAUSE / RESUME (zero-delete halt — keeps every object and all data)
   Pause a k8s instance by namespace (scales Deployments AND StatefulSets):
     wip-deploy stop --namespace wip-kb
 
+LOST SAVED SPEC (the stack runs, deployment.deployer-state is gone)
+  Restore the copy kept beside it, when one is there:
+    cp ~/.wip-deploy/tc02/deployment.deployer-state.copy1 ~/.wip-deploy/tc02/deployment.deployer-state
+
+  Otherwise rebuild it from the install's files (dry run, then write):
+    wip-deploy recover-state --name tc02
+    wip-deploy recover-state --name tc02 --write
+
 TEARDOWN
   Tear down (preserve data and secrets — re-install reuses both):
     wip-deploy nuke
@@ -8643,6 +8979,26 @@ def _load_state_secret_digests(install_dir: Path) -> dict[str, str]:
 
 
 def _render_tree(
+    deployment: Deployment,
+    components: list[Component],
+    apps_list: list[App],
+    secrets: ResolvedSecrets,
+    *,
+    repo_root: Path | None,
+    show_notes: bool = False,
+) -> FileTree:
+    """The target's render, plus the stamp naming the deployer and checkout
+    that produced it (`render-stamp`): a lost state is rebuilt by comparing
+    a render with this tree, and an exact comparison needs the same checkout."""
+    tree = _render_target_tree(
+        deployment, components, apps_list, secrets,
+        repo_root=repo_root, show_notes=show_notes,
+    )
+    tree.add(RENDER_STAMP, render_stamp_text(repo_root))
+    return tree
+
+
+def _render_target_tree(
     deployment: Deployment,
     components: list[Component],
     apps_list: list[App],
