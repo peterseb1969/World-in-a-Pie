@@ -392,7 +392,8 @@ class EntityCollector:
                 "namespace, it restores without these, and they will not "
                 "resolve by their canonical ids or synonyms. If none came back "
                 "for a namespace at all, a restore refuses the archive instead: "
-                "it carries entities but nothing that resolves by id.[/yellow]"
+                "it would restore that namespace with entities but nothing "
+                "that resolves by id.[/yellow]"
             )
         return rows
 
