@@ -329,7 +329,7 @@ MISS_ANSWER_FUNCTIONS = {
 #     `if existing and not await can_read(...)`, a falsy `existing` never asks
 #     the auth layer, so that gate is conditional like one under `if existing:`;
 #   - in the *test* of a `while`, only a gate that passes whichever way the test
-#     came out — one that refuses by raising. An answering gate there does not
+#     came out. An answering gate there does not
 #     count: `while is_superadmin(identity): raise ...` answers false for a
 #     reader, the loop is left and the statements after it run on with no gate
 #     passed;
