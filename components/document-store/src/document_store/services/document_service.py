@@ -1427,10 +1427,10 @@ class DocumentService:
                 namespace,
                 template_version=request.template_version,
             )
-        except DependencyUnavailableError as e:
-            # The Registry, def-store or template store could not be asked
-            # while validating: the item is refused, with the same per-item
-            # code the bulk path reports.
+        except (DependencyUnavailableError, RegistryError) as e:
+            # The Registry, def-store or template store could not be asked, or
+            # the Registry refused while validating: the item is refused, with
+            # the same per-item code the bulk path reports.
             return None, error_fields(e)
         timing["1_validation"] = (time.perf_counter() - start) * 1000
 
@@ -1477,7 +1477,7 @@ class DocumentService:
             )
         except ReferenceValidationError as e:
             return None, error_fields(e)
-        except RegistryUnavailableError as e:
+        except (RegistryUnavailableError, RegistryError) as e:
             # Isolation cannot be checked, so the write is refused rather
             # than let through unchecked.
             return None, error_fields(e)
@@ -5105,9 +5105,9 @@ class DocumentService:
             await self._check_new_references(
                 namespace, req.template_id, vr, placements=placements,
             )
-        except (ReferenceValidationError, RegistryUnavailableError) as e:
-            # RegistryUnavailableError: isolation cannot be checked, so the
-            # item is refused rather than written unchecked.
+        except (ReferenceValidationError, RegistryUnavailableError, RegistryError) as e:
+            # RegistryUnavailableError or RegistryError: isolation cannot be
+            # checked, so the item is refused rather than written unchecked.
             return BulkResultItem(index=idx, status="error", **error_fields(e))
         return None
 
@@ -5362,7 +5362,7 @@ class DocumentService:
                     for _, _, vr in validation_results
                 ],
             )
-        except RegistryUnavailableError:
+        except (RegistryUnavailableError, RegistryError):
             return None
 
     @staticmethod
@@ -6290,12 +6290,13 @@ class DocumentService:
                     error_code=exc.code,
                     details=exc.details,
                 ))
-            except (DependencyUnavailableError, DocumentStoreError, FileServiceError) as exc:
+            except (DependencyUnavailableError, DocumentStoreError, FileServiceError, RegistryError) as exc:
                 # A service the validation needed did not answer (an outage
-                # on this item), or a typed refusal raised after validation,
-                # such as a file that went inactive before the write held it
-                # (validation_failed, rule file_deleted): reported with its
-                # own code, as a create reports it, never as an internal error.
+                # on this item), the Registry refused, or a typed refusal
+                # raised after validation, such as a file that went inactive
+                # before the write held it (validation_failed, rule
+                # file_deleted): reported with its own code, as a create
+                # reports it, never as an internal error.
                 results.append(BulkResultItem(
                     index=index, status="error", document_id=item.document_id,
                     **error_fields(exc),
@@ -6541,6 +6542,8 @@ class DocumentService:
             ) from exc
         except RegistryUnavailableError as exc:
             raise PatchError("registry_error", str(exc), rule="registry_unavailable") from exc
+        except RegistryError as exc:
+            raise PatchError("registry_error", str(exc)) from exc
 
     async def _patch_in_place(
         self,
