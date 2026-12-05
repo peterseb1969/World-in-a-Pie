@@ -1560,10 +1560,8 @@ and document-store now follow it too, through one shared rule in wip-auth.
   `grant_permission`, `read` without it, `admin` where the key reserves the
   namespace. `granted_namespaces` in the response lists them all. So a key
   created the way it always was keeps reading — through a grant.
-- **One-off at the Registry's first start:** each runtime key gets a `read`
-  grant on every listed namespace that exists and where it holds no grant
-  (an orphaned grant counts as one). It runs once per install (marker in
-  `registry_migrations`), so access that later ends is not handed back.
+- **Keys created before this change hold no such grant**, and read nothing
+  where they relied on the list.
 - **Action:** a key whose read you revoke by deleting its grant now loses
   it. Keys from the install's key file are unchanged: their access comes
   from the file, by name.
