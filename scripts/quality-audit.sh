@@ -124,6 +124,11 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
                     # ruff pinned to CI's lint version, for the same reason:
                     # a new release moves the ruff count.
                     ruff)       PIP_PKGS+=("ruff==0.17.6") ;;
+                    # mypy pinned to the version the type gate runs
+                    # (scripts/check-types.sh, MYPY_VERSION): step 6 refuses a
+                    # tree checked by another mypy, so the two pins have to
+                    # move together.
+                    mypy)       PIP_PKGS+=("mypy==2.4.0") ;;
                     *)          PIP_PKGS+=("$tool") ;;
                 esac
             done
@@ -151,7 +156,7 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
         fail "Missing tools: ${MISSING[*]}"
         echo ""
         echo "Install with:"
-        echo "  pip install ruff==0.17.6 mypy vulture radon==6.0.1 pytest-cov"
+        echo "  pip install ruff==0.17.6 mypy==2.4.0 vulture radon==6.0.1 pytest-cov"
         echo "  brew install shellcheck  # or: pip install shellcheck-py"
         echo ""
         echo "Or re-run with --install-deps to install them into the active venv."
