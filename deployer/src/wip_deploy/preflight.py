@@ -5,9 +5,8 @@ Port bindings and stale containers are the two most common sources of
 surfaces them with clear messages before any work happens.
 
 Kept intentionally narrow — this is a safety net, not a linter. A missing
-runtime dependency (podman, podman-compose) surfaces from
-`_detect_compose_cmd` at apply time; duplicating that check here would
-only add noise.
+podman-compose surfaces from `_detect_compose_cmd` at apply time;
+duplicating that check here would only add noise.
 """
 
 from __future__ import annotations

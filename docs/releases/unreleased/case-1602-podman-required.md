@@ -11,8 +11,7 @@ The deployer no longer falls back to Docker. `wip-deploy install`, `nuke`,
 "podman-compose is required — install podman and podman-compose" when it is
 absent, before any container work; every container-runtime call (the
 container listing and wipe, the proxy reload, `export-ca`, the health
-supplement) drives `podman`, and says podman is not on PATH when it is
-absent.
+supplement) drives `podman`.
 
 The fallback misbehaved on the hosts it reached for: a host with podman
 beside a real Docker and no podman-compose created containers with `docker
