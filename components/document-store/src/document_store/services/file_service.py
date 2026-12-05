@@ -443,7 +443,7 @@ class FileService:
             )
 
             if response.status_code != 200:
-                # A 5xx is the Registry not answering, a 4xx a refusal.
+                # A 5xx or a 429 is the Registry not answering, any other 4xx a refusal.
                 raise _status_error("Failed to generate file ID", response)
 
             data = response.json()

@@ -18,10 +18,10 @@ call: minting document ids, synonym add and remove, identity re-key,
 auto-synonym registration, and the namespace and deletion reads behind
 storage deletes. The item carries `details.rule: registry_unavailable`, and
 an import stops at that row, its job failed with the rows after it skipped.
-A 4xx stays a refusal.
+A 4xx other than 429 stays a refusal.
 
 Auto-synonym registration after a create also reported an unreachable
 Registry as a plain refusal. It now reports it as an outage too, on every
 document it rolls back.
 
-File uploads draw the same line. `POST /api/document-store/files` mints the file's id with its own Registry call, which still read a 5xx as a refusal: the upload answered 502 with no outage rule. It now answers 503, the same answer as for an unreachable Registry, and the error carries `details.rule: "registry_unavailable"` for callers that report per item. A 4xx stays a refusal (502).
+File uploads draw the same line. `POST /api/document-store/files` mints the file's id with its own Registry call, which still read a 5xx as a refusal: the upload answered 502 with no outage rule. It now answers 503, the same answer as for an unreachable Registry, and the error carries `details.rule: "registry_unavailable"` for callers that report per item. A 4xx other than 429 stays a refusal (502).
