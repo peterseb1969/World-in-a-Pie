@@ -459,6 +459,7 @@ def _differing_content(
 
 def _judge_aligned_pair(
     plan: DefinitionsPlan, name: str, row: dict[str, Any], target: dict[str, Any],
+    reducer: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> bool:
     """One archive template version mapped onto a target version: False when
     the pair is refused (a draft on either side, see _status_split), else
@@ -468,17 +469,23 @@ def _judge_aligned_pair(
     so a field such as an optional one only the target has is the target's
     to keep, and the operator learns of it. ``row`` is compared as alignment
     compares it, remapped with its version references in the target's
-    numbering; ``version`` is skipped, since the mapping is the pair's name."""
+    numbering; ``version`` is skipped, since the mapping is the pair's name.
+    Both sides are compared through ``reducer`` — the form that says what
+    they mean (``_comparable``), so an endpoint spelled two ways with one
+    resolved id is not a kept field; the report keeps ``row`` and ``target``
+    as they are."""
     archive_filled = with_defaults("templates", row)
     target_filled = with_defaults("templates", target)
+    archive_comparable = reducer(archive_filled)
+    target_comparable = reducer(target_filled)
     kept_status, draft_gap = _status_split(
-        _DEFINITION_LIFECYCLE_FIELDS, archive_filled, target_filled,
+        _DEFINITION_LIFECYCLE_FIELDS, archive_comparable, target_comparable,
     )
     if draft_gap:
         plan.incompatibilities.append(_differing_content("templates", name, draft_gap, row, target))
         return False
     cosmetic, substantive = compare_definitions(
-        archive_filled, target_filled, skip=_DEFINITION_LIFECYCLE_FIELDS | {"version"},
+        archive_comparable, target_comparable, skip=_DEFINITION_LIFECYCLE_FIELDS | {"version"},
     )
     kept = cosmetic + substantive + kept_status
     if kept:
@@ -508,6 +515,7 @@ def _judge_aligned_version(
     version: VersionAlignment,
     row: dict[str, Any],
     by_version: dict[int, dict[str, Any]],
+    reducer: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> bool:
     """Judge one archived version alignment decided: True when it stays
     mapped onto a target version. History is not judged; an archived draft
@@ -524,7 +532,7 @@ def _judge_aligned_version(
         return False
     target = by_version.get(version.target_version)
     name = f"{value} v{version.archive_version} (as v{version.target_version})"
-    return target is None or _judge_aligned_pair(plan, name, row, target)
+    return target is None or _judge_aligned_pair(plan, name, row, target, reducer)
 
 
 def _target_wins(
@@ -1330,10 +1338,15 @@ class DefinitionsPlanner:
         scope = self._alignment_scope(aligned, plan, pinned)
         self._map_aligned_versions(aligned, plan, scope)
         remapper = self._remapper(plan)
+
+        def reducer(row: dict[str, Any]) -> dict[str, Any]:
+            return self._comparable("templates", row)
+
         for archive_id, (rows, targets) in aligned.items():
             self._count_aligned(
                 plan, plan.alignment[archive_id], rows, targets,
                 lambda row: self._with_aligned_version_refs(remapper.remap_template(row), plan),
+                reducer,
             )
 
     def _alignment_scope(
@@ -1490,12 +1503,16 @@ class DefinitionsPlanner:
         rows: list[dict[str, Any]],
         targets: list[dict[str, Any]],
         comparable: Callable[[dict[str, Any]], dict[str, Any]],
+        reducer: Callable[[dict[str, Any]], dict[str, Any]],
     ) -> None:
         """Count the template's versions that map onto a target version, and
         report each field in which the target version differs from the
         archive's (the target's is kept). ``comparable`` turns an archive row
         into the form alignment compares: its references remapped onto the
-        target, its version references in the target's numbering.
+        target, its version references in the target's numbering. ``reducer``
+        turns a pair's filled rows into the form that says what they mean
+        (``_comparable``), so an endpoint spelled two ways with one resolved
+        id is not a kept field.
 
         Only versions alignment decides are judged; history is not. A pair's
         status follows the rule every other template pair follows
@@ -1510,7 +1527,7 @@ class DefinitionsPlanner:
         for row in rows:
             version = alignment.versions.get(int(row.get("version") or 1))
             if version is not None and _judge_aligned_version(
-                plan, alignment.value, version, comparable(row), by_version,
+                plan, alignment.value, version, comparable(row), by_version, reducer,
             ):
                 plan.aligned += 1
 

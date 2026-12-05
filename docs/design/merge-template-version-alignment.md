@@ -86,11 +86,12 @@ templates as follows.
    is decided before the alignment and writes nothing, so it pins no version
    and is not counted.
 4. **History versions are not definitions to add.** An archive version that
-   no arriving document pins (normally the source's retired history, or a
-   draft nobody activated) is neither compared nor added, whatever its
-   status. The versions decided are the ones arriving documents pin, and the
-   versions of aligned templates those name (an `extends_version`, a
-   `template_ref_version`), transitively. Among them, a target draft is never
+   no arriving document pins, either directly or through a version reference
+   (normally the source's retired history, or a draft nobody activated) is
+   neither compared nor added, whatever its status. The versions decided are
+   the ones arriving documents pin, and the versions of aligned templates
+   those name (an `extends_version`, a `template_ref_version`), transitively.
+   Among them, a target draft is never
    a version to map onto, and an archived draft is refused (no document can
    be written against a draft, so an archive that holds one in scope — pinned,
    or named by a version that is — does not hold what it claims). See *Settling
@@ -244,8 +245,10 @@ which only that matching turns into the id the target holds. So:
    only the target has): the schema check that mapped the pair allowed it,
    so it never refuses, and the target's copy is kept and reported (a
    "target's … kept" line on the job's log, counted in `target_wins`). References are compared remapped, with version numbers
-   in the target's numbering, and the version number itself is the
-   mapping, not a difference.
+   in the target's numbering, in the form that says what each side means
+   (`_comparable`), so an endpoint spelled two ways with one resolved id is
+   not a kept field; the version number itself is the mapping, not a
+   difference.
 6. **The search places as many versions as it can.** Each version may stay
    unplaced as its last option; a version that fits nowhere is reported
    `unplaced` and does not stop the search for the others. The search stops

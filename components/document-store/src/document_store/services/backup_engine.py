@@ -5563,14 +5563,16 @@ class DirectRestoreEngine:
 
         Returns the rows pass 2 gets, and every document left out with the
         version it named and why that version has no place, and the report of
-        the last pass."""
+        the last pass, with its search_truncated set when any pass's search
+        stopped early."""
         # The rows the versions are judged on: what arrives, less what a clash
         # policy holds back. A document a pass leaves out keeps counting here —
-        # its head row is the row no target version would take, which is why it
-        # stayed out — while pass 2 receives the rows without it.
+        # some row of it is the row no target version would take, which is why
+        # it stayed out — while pass 2 receives the rows without it.
         arriving = doc_groups
         judged_head_only: set[str] = set()
         left_out: dict[str, dict[str, Any]] = {}
+        truncated = False
         while True:
             held, head_only, mapped = await self._held_documents(
                 reader, manifest, targets, src, tgt, archive_entities, doc_groups,
@@ -5582,6 +5584,7 @@ class DirectRestoreEngine:
                 head_only | (judged_head_only & left_out.keys()), dropped,
                 rewound=bool(left_out), tallied=tallied,
             )
+            truncated = truncated or report["search_truncated"]
             new = set(unplaced) - left_out.keys()
             if not new:
                 break
@@ -5591,6 +5594,7 @@ class DirectRestoreEngine:
                     remapper.add_document_mapping(doc_id, target_id)
             left_out.update({doc_id: unplaced[doc_id] for doc_id in new})
             doc_groups = _drop_merge_rows(archive_entities, doc_groups, new)
+        report["search_truncated"] = truncated
         return doc_groups, left_out, report
 
     async def _settle_versions(
