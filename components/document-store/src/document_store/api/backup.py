@@ -323,7 +323,7 @@ async def _authorize_archive_restore(
             detail=(
                 f"Archive is format {manifest.format_label()} — this "
                 "endpoint restores v3 archives. Convert it first: "
-                "python -m wip_toolkit convert-archive <src> <dst>"
+                "python -m wip_toolkit.convert_archive OLD.zip NEW.zip"
             ),
         )
     if not prefixes:

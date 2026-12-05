@@ -59,7 +59,7 @@ class TestEndpointRejectsPreV3:
         assert resp.status_code == 400, resp.text
         detail = resp.json()["detail"]
         assert "v2.0" in detail
-        assert "convert-archive" in detail
+        assert "wip_toolkit.convert_archive" in detail
 
     @pytest.mark.asyncio
     async def test_v3_archive_still_accepted(
@@ -98,7 +98,7 @@ class TestEngineRefusesPreV3:
     @pytest.mark.asyncio
     async def test_v2_archive_raises_with_conversion_hint(self, tmp_path):
         archive = _make_archive(tmp_path, format_version="2.0", with_v3_tree=False)
-        with pytest.raises(RestoreEngineError, match=r"v2\.0.*convert-archive"):
+        with pytest.raises(RestoreEngineError, match=r"v2\.0.*wip_toolkit\.convert_archive"):
             await self._engine().run_restore(archive, "wip")
 
     @pytest.mark.asyncio

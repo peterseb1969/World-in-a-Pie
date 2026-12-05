@@ -7813,7 +7813,7 @@ class DirectRestoreEngine:
             raise RestoreEngineError(
                 f"Archive is format {manifest.format_label()} — the restore "
                 "engine reads the v3 layout. Convert it first: "
-                "python -m wip_toolkit convert-archive <src> <dst>"
+                "python -m wip_toolkit.convert_archive OLD.zip NEW.zip"
             )
         if not reader.list_namespaces() and not _declares_only_empty(manifest):
             raise RestoreEngineError(
