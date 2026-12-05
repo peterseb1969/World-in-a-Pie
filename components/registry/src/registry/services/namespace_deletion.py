@@ -26,8 +26,9 @@ one rule answers it: a journal owns the namespace lock it took, by name. Taking
 the lock stamps the journal's id on the namespace record (_lock_is_this_deletion
 reads it back), so a namespace created again under the prefix — including by an
 ID-preserving restore, which reproduces the namespace id — is never mistaken for
-the deletion's own. A run unlocks only the lock its journal holds: the unlock
-matches on the journal's stamp on the record, not on the run's claim. Recovery
+the deletion's own. A run unlocks only the lock its journal holds, and only
+while it still holds the journal: the unlock matches on the journal's stamp on
+the record, and the run checks its claim on the journal just before. Recovery
 is armed at startup, again after any run that leaves a journal open, and again
 when a step defers; a key batch nothing references is reclaimed by the startup
 sweep.
@@ -574,14 +575,18 @@ async def _undo_start(
     """Give a namespace whose deletion did not start back as it was: its lock
     released, its key batches dropped, every service told, its journal
     discarded. Runs on the failure path, so a failure here is logged, never
-    raised over the error that brought the caller here. Returns whether the
-    namespace was given back. The journal is discarded only once the lock is
+    raised over the error that brought the caller here, with one exception: a
+    run that has lost the journal to another run gives nothing back and
+    raises _ClaimLost, since the deletion goes on in that run. Returns whether
+    the namespace was given back. The journal is discarded only once the lock is
     released: a namespace that stays locked keeps the journal that finishes
     its deletion.
 
     The lock is what the namespace is waiting for, so it is given back first,
     and on its own: a batch drop that fails costs storage, not the lock — an
     unreferenced batch is removed by the next startup sweep."""
+    if not await _still_ours(prefix, batches, journal):
+        return False
     try:
         unlocked = await _unlock(ns, prior_status, journal)
     except Exception:
@@ -614,6 +619,34 @@ async def _undo_start(
     return True
 
 
+async def _still_ours(prefix: str, batches: list[str], journal: DeletionJournal) -> bool:
+    """Whether this run still holds ``journal``, checked just before its undo
+    unlocks the namespace. The check refreshes the claim's heartbeat, so no
+    other run can take the journal over for the lease, and the unlock is the
+    next write. A journal another run took over is that run's, with the lock:
+    this run drops only its own key batches and raises _ClaimLost. A check
+    that fails is logged and answers False: the namespace stays locked for
+    the journal."""
+    try:
+        result = await DeletionJournal.get_motor_collection().update_one(
+            {"_id": journal.id, "run_token": journal.run_token},
+            {"$set": {"run_heartbeat": datetime.now(UTC)}},
+        )
+    except Exception:
+        logger.exception(
+            "Namespace '%s': whether this run still holds its deletion journal could "
+            "not be checked; the namespace stays locked for the journal", prefix,
+        )
+        return False
+    if result.matched_count == 1:
+        return True
+    await _give_up_a_lost_journal(prefix, batches)
+    raise _ClaimLost(
+        f"The deletion of namespace '{prefix}' was taken over by another run, which "
+        "goes on with it"
+    )
+
+
 async def _discard_unstarted(journal: DeletionJournal) -> None:
     """Remove the journal of a deletion that never started (its namespace was
     not locked, or was given back), while this run holds it and it is still
@@ -627,8 +660,8 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     """Give a namespace locked by a deletion that did not start its prior
     status back, in one conditional write: only the lock still stamped with
     this journal is given back, so a run never frees a namespace another
-    deletion holds. The write matches on the journal's stamp alone — the
-    run's claim is not checked. Returns whether
+    deletion holds. The write matches on the journal's stamp; the caller
+    checks the run's claim first (_still_ours). Returns whether
     this deletion's lock is gone afterwards — freed by this write, or no
     longer on the record, since a write that missed is checked against the
     record again. False means the lock this journal stamped is still in

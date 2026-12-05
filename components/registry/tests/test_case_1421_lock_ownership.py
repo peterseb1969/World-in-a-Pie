@@ -8,8 +8,7 @@ run reached the record last gave it back, including a run that had just lost
 its journal to another run. Ownership is now written down: taking the lock
 stamps the journal's id on the record, the unlock is conditional on that
 stamp, and a run that lost its claim leaves the lock to the run that holds the
-journal. A lock stamped before stamps existed still falls back to the
-namespace id, the only evidence it carries.
+journal. A lock without a stamp is no journal's.
 
 Also here: a key-batch drop that fails no longer costs the unlock it followed,
 a DELETE refused because another deletion got the lock first still answers the
