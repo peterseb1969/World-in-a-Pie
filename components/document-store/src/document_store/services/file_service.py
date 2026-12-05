@@ -168,8 +168,7 @@ async def stored_allowed_templates(file_doc: File) -> list[str] | None:
     very template the entry names, so the entries are resolved on every use —
     through the Registry, in the file's namespace — and never written back:
     the validation stage that reads this is shared by the dry-run validation
-    doors, which persist nothing. Nothing rewrites a row's entries; this
-    resolution is what makes it enforce what it names. Inside a request that
+    doors, which persist nothing. Inside a request that
     may write, the Registry is asked every time (a write never reads the
     resolve cache); outside one, a cached answer may serve.
 
