@@ -341,9 +341,14 @@ Registry entries), then every namespace's documents, files and remaining
 entries, each followed by its reporting verification. Reporting is the last of
 these and refuses nothing: a merge whose reporting layer comes out `failed`
 still merged its documents, and says so in its verdict (above). Nothing a
-merge has written is undone: any failure after the first write names, per
-target, what was written (`details.written` on the failed job, `result_kind:
-merge_partial`).
+merge has written is undone, and a failure anywhere in the write phase fails
+the job with `result_kind: merge_partial`: the merge did not complete, and
+the state of the namespace being written is undefined — some or all of its
+writes may have landed. `details.written` on the failed job names, per
+target, what is known to have landed, possibly nothing. Run the merge again:
+a rerun recomputes the plan against what landed, leaves an identical copy
+alone, and settles clashes under the same `on_clash`, whatever caused the
+rerun.
 
 ```bash
 # See what would happen, decide, then run it
