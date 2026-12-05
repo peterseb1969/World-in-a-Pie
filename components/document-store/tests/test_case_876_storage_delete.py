@@ -38,6 +38,7 @@ from registry.main import app as registry_app
 from registry.models.deletion_journal import DeletionJournal, DeletionStep
 from registry.models.namespace import Namespace
 from registry.services.namespace_deletion import _store_key_batch
+from registry.services.namespace_identity import new_namespace_id
 
 URL = "/api/document-store/files/storage/delete"
 
@@ -69,9 +70,13 @@ async def _registry_namespace(
 async def _journal(prefix: str, status: str, keys: list[str] | None = None) -> str:
     """The Registry's deletion journal for the namespace, in the given state,
     with one file-storage step recording ``keys`` the way current journals do
-    (in their own batch document). Returns the journal's id."""
+    (in their own batch document). Carries the namespace's own id, as the
+    Registry's journal builder writes it — a freshly minted one when the
+    namespace's record is gone. Returns the journal's id."""
+    ns = await Namespace.find_one({"prefix": prefix})
     journal = DeletionJournal(
         namespace=prefix,
+        namespace_id=ns.namespace_id if ns else new_namespace_id(),
         status=status,
         steps=[DeletionStep(
             order=1, store="file_storage", action="delete_objects",
@@ -220,7 +225,7 @@ async def test_keys_replayed_against_a_later_deletion_of_the_name_delete_nothing
     old_key, new_key = str(uuid.uuid4()), str(uuid.uuid4())
     now = datetime.now(UTC)
     old = DeletionJournal(
-        namespace=ns, status="completed", requested_at=now,
+        namespace=ns, namespace_id=new_namespace_id(), status="completed", requested_at=now,
         steps=[DeletionStep(order=1, store="file_storage", storage_keys=[old_key])],
     )
     await old.insert()
@@ -260,7 +265,7 @@ async def test_a_step_whose_recorded_keys_are_gone_is_refused(client, auth_heade
     record.status = "locked"
     await record.save()
     journal = DeletionJournal(
-        namespace=ns, status="in_progress",
+        namespace=ns, namespace_id=record.namespace_id, status="in_progress",
         steps=[DeletionStep(order=1, store="file_storage", storage_keys_batch=str(ObjectId()))],
     )
     await journal.insert()
