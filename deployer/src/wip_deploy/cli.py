@@ -4428,9 +4428,10 @@ def rotate_key(
     # the one a restart needs. The probe asks the Registry; other services
     # follow within one key sync.
     # A check that could not ask over TLS (no trust anchor, one that cannot be
-    # loaded, a certificate that does not verify against it, or a handshake
-    # every attempt failed) is reported as not run: the rotation is done,
-    # and only an answer from the install, or its silence, can fail it.
+    # loaded, a certificate that does not verify against it, or no answer at all
+    # with the last attempt failing the handshake) is reported as not run: the
+    # rotation is done, and only an answer from the install, or its silence, can
+    # fail it.
     acceptance = _probe_key_at_registry(
         deployment, new_plaintext, old_plaintext,
         attempts=_KEY_ARRIVAL_ATTEMPTS if key_name is not None else 30,

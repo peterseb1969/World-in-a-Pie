@@ -1417,8 +1417,9 @@ prints the plaintext once. It then names the services the apply
 restarted, and probes the install's public URL: the Registry must
 accept the new key and refuse the old one, or the command fails (`--no-check`
 skips the probe). When the probe cannot ask over TLS — no trust anchor, a
-certificate that does not verify against it, or a TLS handshake that fails
-on every attempt — the check is reported as not run and the command exits 0:
+certificate that does not verify against it, or no answer from the install at
+all with the last attempt failing its TLS handshake — the check is reported as
+not run and the command exits 0:
 the rotation is done, and the keys are never sent unverified. There is no grace window — once the apply completes, the
 old value gets 401.
 
