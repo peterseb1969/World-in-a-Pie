@@ -892,8 +892,9 @@ in §5.5.
   carries it:
   - onto a stack with the same salt, the restore proceeds as usual;
   - onto a **fresh** stack: no keys of its own (only keys its key file
-    manages), and an install key file its last Registry pass imported, so
-    each managed key has a plaintext to re-hash from. The restore adopts the
+    manages) and, when it holds managed keys, an install key file its last
+    Registry pass imported, so each managed key has a plaintext to re-hash
+    from. The restore adopts the
     file's salt and re-hashes the managed keys. Services verify under it
     from their next key sync, within 30 s, with no restart. This is the
     disaster-recovery path: a stack rebuilt from nothing takes the old
