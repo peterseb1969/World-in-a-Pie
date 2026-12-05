@@ -9,11 +9,15 @@ verb in cli.py drives it and writes nothing but the state file.
 
 What the tree cannot show is named, never guessed silently: when the spec was
 made, how long applies wait, whether a Dex password was generated or supplied,
-apps the spec lists as disabled, and on k8s the TLS mode and the cluster.
+and apps the spec lists as disabled. On k8s the cluster is the one whose
+namespace runs the tree's workloads, and the TLS mode and the kinds of the
+cluster ranges are read from that cluster (`read_cluster`, `infer_from_cluster`).
 """
 
 from __future__ import annotations
 
+import base64
+import ipaddress
 import json
 import subprocess
 from dataclasses import dataclass, field
@@ -97,6 +101,7 @@ class TreeView:
     storage_class: str | None = None
     controller_namespace: str | None = None
     cluster_ranges: list[str] = field(default_factory=list)
+    workloads: set[str] = field(default_factory=set)  # k8s Deployment/StatefulSet names
 
 
 @dataclass
@@ -216,6 +221,8 @@ def _read_k8s(files: dict[str, str]) -> TreeView:
 
 def _k8s_workload(view: TreeView, doc: dict[str, Any]) -> None:
     meta = doc.get("metadata") or {}
+    if meta.get("name"):
+        view.workloads.add(str(meta["name"]))
     name = (meta.get("labels") or {}).get("app.kubernetes.io/name") or meta.get("name", "")
     pod = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
     container = (pod.get("containers") or [{}])[0]
@@ -433,11 +440,7 @@ def _infer_images(
 
 def _infer_tls(view: TreeView, inf: Inference) -> None:
     if view.target == "k8s":
-        inf.undetermined.append(
-            "network.tls: self-signed and external render the same ingress "
-            "(recorded as self-signed unless --tls is passed)"
-        )
-        return
+        return  # self-signed and external render the same ingress: read from the cluster
     caddyfile = view.config.get("Caddyfile", "")
     tls = "internal" if "issuer internal" in caddyfile else "letsencrypt"
     inf.set("tls", tls, "the Caddyfile")
@@ -457,13 +460,168 @@ def _infer_k8s(view: TreeView, inf: Inference) -> None:
     inf.set("ingress_controller", controller, "the ingress annotations")
     if view.controller_namespace and view.controller_namespace != _CONTROLLER_DEFAULT_NAMESPACE[controller]:
         inf.set("ingress_namespace", view.controller_namespace, "the allow-ingress-controller policy")
-    if view.cluster_ranges:
+
+
+# ────────────────────────────────────────────────────────────────────
+# Reading the cluster (k8s)
+# ────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class ClusterFacts:
+    """What the install's cluster shows that its tree does not."""
+
+    node_ips: list[str] = field(default_factory=list)
+    pod_cidrs: list[str] = field(default_factory=list)  # the nodes' podCIDRs
+    pod_ips: list[str] = field(default_factory=list)  # the namespace's pods, host network left out
+    service_ips: list[str] = field(default_factory=list)  # the namespace's Service ClusterIPs
+    tls_cert: str | None = None  # PEM of the ingress's TLS Secret; None when it cannot be read
+
+
+def read_cluster(namespace: str, tls_secret: str) -> ClusterFacts:
+    """Read the facts from the cluster `kube.select` made the target. A read
+    the cluster refuses (nodes are cluster-scoped) leaves its part empty."""
+    from wip_deploy.kube import kubectl
+
+    facts = ClusterFacts()
+    for node in _kubectl_json(kubectl("get", "nodes", "-o", "json")).get("items", []):
+        status, spec = node.get("status") or {}, node.get("spec") or {}
+        facts.node_ips += [
+            a["address"] for a in status.get("addresses") or [] if a.get("type") == "InternalIP"
+        ]
+        facts.pod_cidrs += spec.get("podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])
+    for pod in _kubectl_json(kubectl("-n", namespace, "get", "pods", "-o", "json")).get("items", []):
+        ip = (pod.get("status") or {}).get("podIP")
+        if ip and not (pod.get("spec") or {}).get("hostNetwork"):
+            facts.pod_ips.append(ip)
+    for svc in _kubectl_json(kubectl("-n", namespace, "get", "services", "-o", "json")).get("items", []):
+        ip = (svc.get("spec") or {}).get("clusterIP")
+        if ip and ip != "None":
+            facts.service_ips.append(ip)
+    secret = _kubectl_json(kubectl("-n", namespace, "get", "secret", tls_secret, "-o", "json"))
+    crt = (secret.get("data") or {}).get("tls.crt")
+    if crt:
+        facts.tls_cert = base64.b64decode(crt).decode(errors="replace")
+    return facts
+
+
+def _kubectl_json(argv: list[str]) -> dict[str, Any]:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if proc.returncode != 0:
+        return {}
+    try:
+        doc = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def infer_from_cluster(
+    view: TreeView, inf: Inference, facts: ClusterFacts, hostname: str | None,
+) -> None:
+    """Set what the cluster shows: the TLS mode and the kind of each range
+    the tree's app-edge policy excludes. What it cannot show is named in
+    `inf.undetermined`."""
+    _infer_cluster_tls(inf, facts, hostname)
+    _infer_cluster_ranges(view, inf, facts)
+
+
+def _infer_cluster_tls(inf: Inference, facts: ClusterFacts, hostname: str | None) -> None:
+    secret = inf.flags.get("tls_secret_name", "wip-tls")
+    names = certificate_names(facts.tls_cert) if facts.tls_cert else None
+    if names is None:
         inf.undetermined.append(
-            "platform.k8s.cluster_ranges: the tree shows "
-            f"{', '.join(sorted(set(view.cluster_ranges)))} but not which are pod, "
-            "Service or node ranges (pass --cluster-cidr kind=CIDR)"
+            f"network.tls: the {secret} Secret could not be read from the cluster "
+            "(recorded as self-signed unless --tls is passed)"
         )
-    inf.undetermined.append("platform.k8s.kube: the cluster (pass --kube-context)")
+        return
+    subject, issuer = names
+    if subject == issuer and hostname and _common_name(subject) == hostname:
+        inf.set("tls", "self-signed", f"the {secret} Secret: issued by itself for {hostname}")
+    else:
+        inf.set("tls", "external", f"the {secret} Secret: issued by {issuer}, not by itself for {hostname}")
+
+
+def certificate_names(pem: str) -> tuple[str, str] | None:
+    """(subject, issuer) of a PEM certificate, or None when openssl cannot read it."""
+    try:
+        proc = subprocess.run(
+            ["openssl", "x509", "-noout", "-subject", "-issuer", "-nameopt", "RFC2253"],
+            input=pem, capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    names = dict(
+        line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line
+    )
+    if proc.returncode != 0 or "subject" not in names or "issuer" not in names:
+        return None
+    return names["subject"].strip(), names["issuer"].strip()
+
+
+def _common_name(name: str) -> str | None:
+    for part in name.split(","):
+        key, _, value = part.strip().partition("=")
+        if key == "CN":
+            return value
+    return None
+
+
+def _infer_cluster_ranges(view: TreeView, inf: Inference, facts: ClusterFacts) -> None:
+    placed: list[str] = []
+    unplaced: list[str] = []
+    for cidr in sorted(set(view.cluster_ranges)):
+        kinds = _range_kinds(cidr, facts)
+        if len(kinds) == 1:
+            placed.append(f"{kinds[0]}={cidr}")
+        else:
+            unplaced.append(cidr)
+    if placed:
+        inf.set(
+            "cluster_cidrs", placed,
+            "the cluster: its node addresses, pod addresses and Service IPs",
+        )
+    if unplaced:
+        inf.undetermined.append(
+            "platform.k8s.cluster_ranges: the cluster does not show which kind "
+            f"{', '.join(unplaced)} is (pass every range as --cluster-cidr kind=CIDR)"
+        )
+
+
+def _range_kinds(cidr: str, facts: ClusterFacts) -> list[str]:
+    """The kinds `cidr` holds: nodes (a node address), pods (a pod address,
+    or a node's pod range it overlaps), services (a Service IP)."""
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return []
+
+    def inside(ip: str) -> bool:
+        try:
+            return ipaddress.ip_address(ip) in net
+        except ValueError:
+            return False
+
+    def overlaps(other: str) -> bool:
+        try:
+            return net.overlaps(ipaddress.ip_network(other, strict=False))  # type: ignore[arg-type]
+        except (ValueError, TypeError):
+            return False
+
+    nodes = set(facts.node_ips)
+    kinds = []
+    if any(inside(ip) for ip in nodes):
+        kinds.append("nodes")
+    if any(inside(ip) for ip in facts.pod_ips if ip not in nodes) or any(
+        overlaps(c) for c in facts.pod_cidrs
+    ):
+        kinds.append("pods")
+    if any(inside(ip) for ip in facts.service_ips):
+        kinds.append("services")
+    return kinds
 
 
 def _infer_parts(view: TreeView, apps: list[App], inf: Inference) -> None:

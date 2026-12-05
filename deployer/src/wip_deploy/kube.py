@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
+
+import yaml
 
 from wip_deploy.spec.deployment import K8sCluster
 
@@ -30,6 +33,9 @@ _TIMEOUT_SECONDS = 30
 QUERY_TIMEOUT_SECONDS = _TIMEOUT_SECONDS
 # A delete with --wait waits on finalizers; generous, but never unbounded.
 DELETE_TIMEOUT_SECONDS = 600
+# A search probes every context this host knows; a dead one must not hold it
+# up for long.
+_PROBE_TIMEOUT_SECONDS = 10
 
 
 class KubeError(Exception):
@@ -68,17 +74,19 @@ def resolve_kubeconfig(explicit: str | None = None) -> str:
     return os.pathsep.join(str(Path(p).expanduser().absolute()) for p in parts)
 
 
-def _run(argv: list[str], kubeconfig: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    argv: list[str], kubeconfig: str, timeout: int = _TIMEOUT_SECONDS,
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             argv, capture_output=True, text=True, check=False,
-            env={**os.environ, "KUBECONFIG": kubeconfig}, timeout=_TIMEOUT_SECONDS,
+            env={**os.environ, "KUBECONFIG": kubeconfig}, timeout=timeout,
         )
     except FileNotFoundError as e:
         raise KubeError("kubectl not on PATH") from e
     except subprocess.TimeoutExpired as e:
         raise KubeError(
-            f"`{' '.join(argv)}` did not answer within {_TIMEOUT_SECONDS} s; "
+            f"`{' '.join(argv)}` did not answer within {timeout} s; "
             "is the cluster reachable?"
         ) from e
 
@@ -94,12 +102,12 @@ def current_context(kubeconfig: str) -> str:
     return ctx
 
 
-def cluster_uid(kubeconfig: str, context: str) -> str:
+def cluster_uid(kubeconfig: str, context: str, timeout: int = _TIMEOUT_SECONDS) -> str:
     """The UID of the cluster `context` reaches, read through `kubeconfig`."""
     proc = _run(
         ["kubectl", "--context", context, "get", "namespace", _IDENTITY_NAMESPACE,
          "-o", "jsonpath={.metadata.uid}"],
-        kubeconfig,
+        kubeconfig, timeout,
     )
     uid = proc.stdout.strip()
     if proc.returncode != 0 or not uid:
@@ -116,6 +124,90 @@ def record(context: str | None = None, kubeconfig: str | None = None) -> K8sClus
     resolved = resolve_kubeconfig(kubeconfig)
     ctx = context or current_context(resolved)
     return K8sCluster(kubeconfig=resolved, context=ctx, cluster_uid=cluster_uid(resolved, ctx))
+
+
+def kubeconfig_files() -> list[str]:
+    """The kubeconfig files a search covers, absolute and each once: the parts
+    of $KUBECONFIG, ~/.kube/config, then every other file in ~/.kube that
+    reads as a kubeconfig."""
+    paths: list[Path] = []
+    env = os.environ.get("KUBECONFIG")
+    if env:
+        paths += [Path(p).expanduser() for p in env.split(os.pathsep) if p.strip()]
+    home = Path.home() / ".kube"
+    paths.append(home / "config")
+    if home.is_dir():
+        paths += sorted(p for p in home.iterdir() if p.is_file() and _is_kubeconfig(p))
+    files: list[str] = []
+    for path in paths:
+        absolute = str(path.absolute())
+        if path.is_file() and absolute not in files:
+            files.append(absolute)
+    return files
+
+
+def _is_kubeconfig(path: Path) -> bool:
+    try:
+        doc = yaml.safe_load(path.read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False
+    return isinstance(doc, dict) and doc.get("kind") == "Config" and "contexts" in doc
+
+
+def contexts(kubeconfig: str) -> list[str]:
+    """The context names `kubeconfig` holds."""
+    proc = _run(["kubectl", "config", "get-contexts", "-o", "name"], kubeconfig)
+    return proc.stdout.split() if proc.returncode == 0 else []
+
+
+def runs_workloads(
+    cluster: K8sCluster, namespace: str, workloads: set[str],
+    timeout: int = _TIMEOUT_SECONDS,
+) -> bool:
+    """Whether `namespace` on `cluster` holds every Deployment and StatefulSet
+    named in `workloads`."""
+    proc = _run(
+        ["kubectl", "--context", cluster.context, "-n", namespace, "get",
+         "deployments,statefulsets", "-o", "jsonpath={.items[*].metadata.name}"],
+        cluster.kubeconfig, timeout,
+    )
+    return proc.returncode == 0 and workloads <= set(proc.stdout.split())
+
+
+@dataclass
+class ClusterSearch:
+    """What `find_install_cluster` found: the clusters (one entry each, by
+    UID) that run the install, how many contexts were tried, and the ones
+    that did not answer."""
+
+    found: list[K8sCluster] = field(default_factory=list)
+    searched: int = 0
+    unreachable: list[str] = field(default_factory=list)
+
+
+def find_install_cluster(namespace: str, workloads: set[str]) -> ClusterSearch:
+    """Every cluster a context of a `kubeconfig_files()` file reaches whose
+    `namespace` runs `workloads`. The shell's current context gets no
+    preference: it is one candidate among the others."""
+    search = ClusterSearch()
+    by_uid: dict[str, K8sCluster] = {}
+    checked: set[str] = set()
+    for kubeconfig in kubeconfig_files():
+        for context in contexts(kubeconfig):
+            search.searched += 1
+            try:
+                uid = cluster_uid(kubeconfig, context, _PROBE_TIMEOUT_SECONDS)
+            except KubeError:
+                search.unreachable.append(f"context {context!r} ({kubeconfig})")
+                continue
+            if uid in checked:
+                continue
+            checked.add(uid)
+            cluster = K8sCluster(kubeconfig=kubeconfig, context=context, cluster_uid=uid)
+            if runs_workloads(cluster, namespace, workloads, _PROBE_TIMEOUT_SECONDS):
+                by_uid[uid] = cluster
+    search.found = list(by_uid.values())
+    return search
 
 
 def _describe(cluster: K8sCluster) -> str:

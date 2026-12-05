@@ -95,6 +95,7 @@ from wip_deploy.spec.deployment import (
     DexConnector,
     DexUser,
     GroupMapping,
+    K8sCluster,
     Runtime,
     SpecAPIKey,
 )
@@ -1617,11 +1618,24 @@ def recover_state_cmd(
     ] = None,
     kube_context: Annotated[
         str | None,
-        typer.Option("--kube-context", help="K8s: the kubectl context the install lives on."),
+        typer.Option(
+            "--kube-context",
+            help="K8s: the kubectl context the install lives on. Default: every "
+            "context in $KUBECONFIG, ~/.kube/config and ~/.kube/* is searched for "
+            "the cluster whose namespace runs the install.",
+        ),
     ] = None,
     kubeconfig: Annotated[
         str | None,
         typer.Option("--kubeconfig", help="With --kube-context: its kubeconfig."),
+    ] = None,
+    diff_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--diff-dir",
+            help="Write the complete diff of every file that differs to this folder "
+            "(<file>.diff; it holds secret values, so it is made readable by you only).",
+        ),
     ] = None,
 ) -> None:
     """Rebuild a lost saved spec from the install's rendered files.
@@ -1639,6 +1653,12 @@ def recover_state_cmd(
         renderer changed since the last apply; written with --accept-diff;
       - a spec field differs: refused. Pass the flag the report names.
 
+    On k8s the install's cluster is found, not assumed: the one cluster
+    whose namespace runs the tree's workloads, among every context in
+    $KUBECONFIG, ~/.kube/config and ~/.kube/* (none or several: refused; a
+    --kube-context that does not run them: refused). The TLS mode and which of the tree's
+    cluster ranges are node, pod and Service ranges are read from it.
+
     A tree rendered from another checkout of the deployer differs in ways
     its spec does not explain; its `render-stamp`, when present, names the
     commit to run this from for an exact comparison.
@@ -1647,7 +1667,7 @@ def recover_state_cmd(
 
       wip-deploy recover-state --name tc02
       wip-deploy recover-state --name tc02 --write
-      wip-deploy recover-state --name wip-k3s --kube-context k3s --tls external --write
+      wip-deploy recover-state --name wip-k3s --diff-dir /tmp/wip-k3s-diff
     """
     if name is None:
         typer.echo("error: --name is required: it names the install to recover", err=True)
@@ -1659,6 +1679,15 @@ def recover_state_cmd(
     discovery = _discover_or_exit(root)
     inferred = recover_state.infer(view, discovery.components, discovery.apps)
     explicit = _recover_explicit_flags(locals())
+    cluster = None
+    if {**inferred.flags, **explicit}.get("target") == "k8s":
+        merged = {**inferred.flags, **explicit}
+        k8s_namespace = merged.get("namespace") or name
+        cluster = _recover_cluster_or_exit(
+            k8s_namespace, view.workloads, kube_context=kube_context, kubeconfig=kubeconfig,
+        )
+        facts = recover_state.read_cluster(k8s_namespace, merged.get("tls_secret_name") or "wip-tls")
+        recover_state.infer_from_cluster(view, inferred, facts, merged.get("hostname"))
     flags = {**inferred.flags, **explicit}
     _print_recover_inference(inferred, explicit, flags)
     deployment, components, apps_list = _recover_assemble(
@@ -1671,8 +1700,9 @@ def recover_state_cmd(
     if deployment.spec.target != "k8s" and runtime is None:
         deployment.spec.runtime = _running_runtime(name)
     _validate_or_exit(deployment, components, apps_list, install_dir=folder)
-    if deployment.spec.target == "k8s":
-        _record_cluster_for_install(deployment, None, kube_context=kube_context, kubeconfig=kubeconfig)
+    k8s = deployment.spec.platform.k8s
+    if deployment.spec.target == "k8s" and k8s is not None:
+        k8s.kube = cluster
         _select_cluster_or_exit(deployment, mutating=False)
     secrets = _ensure_secrets_via_spec(
         deployment, components, apps_list, install_dir=folder, persist=False,
@@ -1684,11 +1714,15 @@ def recover_state_cmd(
         raise typer.Exit(2) from e
     rendered = {p.as_posix(): e.content for p, e in tree.files.items()}
     comparison = recover_state.compare(rendered, disk)
+    # Fields are compared as the two trees show them: what was read from the
+    # cluster has no counterpart in a tree.
     fields = recover_state.field_differences(
-        inferred,
+        recover_state.infer(view, components, apps_list),
         recover_state.infer(recover_state.read_tree(rendered), components, apps_list),
     )
     _print_recover_comparison(comparison, fields, disk, rendered)
+    if diff_dir is not None and not comparison.matches:
+        _write_recover_diffs(diff_dir, comparison, disk, rendered)
     if not _recover_may_write(comparison, fields, write=write, accept_diff=accept_diff):
         raise typer.Exit(0 if comparison.matches and not write else 1)
     # Record only what the store holds. A secret this render generated in
@@ -1703,6 +1737,87 @@ def recover_state_cmd(
         f"✓ wrote {folder / _DEPLOYMENT_STATE_FILENAME}; the running stack was not touched",
         fg=typer.colors.GREEN,
     ))
+
+
+def _recover_cluster_or_exit(
+    namespace: str, workloads: set[str], *, kube_context: str | None, kubeconfig: str | None,
+) -> K8sCluster:
+    """The cluster a k8s install lives on: the one whose `namespace` runs the
+    tree's workloads. With --kube-context, that context's cluster, which must
+    run them; without, every context of `kube.kubeconfig_files()` is
+    searched, and none or several is a refusal. Never the shell's context by
+    default: an install recorded against the wrong cluster sends every later
+    verb there."""
+    from wip_deploy import kube
+
+    try:
+        if kube_context is not None:
+            cluster = kube.record(kube_context, kubeconfig)
+            if not kube.runs_workloads(cluster, namespace, workloads):
+                typer.echo(
+                    f"error: namespace {namespace!r} on context {kube_context!r} "
+                    f"(cluster {cluster.cluster_uid}) does not run this install's "
+                    f"workloads ({', '.join(sorted(workloads))}); nothing was written",
+                    err=True,
+                )
+                raise typer.Exit(2)
+        else:
+            search = kube.find_install_cluster(namespace, workloads)
+            if len(search.found) != 1:
+                _refuse_cluster_search(namespace, search)
+            cluster = search.found[0]
+        kube.select(cluster, namespace=namespace, mutating=False)
+    except kube.KubeError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(
+        f"Cluster:     context {cluster.context!r} (cluster {cluster.cluster_uid}, "
+        f"kubeconfig {cluster.kubeconfig}): its namespace {namespace!r} runs this install"
+    )
+    return cluster
+
+
+def _refuse_cluster_search(namespace: str, search: Any) -> None:
+    if search.found:
+        typer.echo(
+            f"error: namespace {namespace!r} runs this install's workloads on "
+            f"{len(search.found)} clusters; name the one with --kube-context "
+            "[--kubeconfig]:",
+            err=True,
+        )
+        for c in search.found:
+            typer.echo(f"  context {c.context!r} (cluster {c.cluster_uid}, kubeconfig {c.kubeconfig})", err=True)
+    else:
+        typer.echo(
+            f"error: no cluster reachable from this host runs namespace {namespace!r} "
+            f"with this install's workloads ({search.searched} contexts searched in "
+            "$KUBECONFIG, ~/.kube/config and ~/.kube/*); name it with --kube-context "
+            "[--kubeconfig]",
+            err=True,
+        )
+    for line in search.unreachable:
+        typer.echo(f"  did not answer: {line}", err=True)
+    raise typer.Exit(2)
+
+
+def _write_recover_diffs(
+    diff_dir: Path, comparison: recover_state.Comparison, disk: dict[str, str], rendered: dict[str, str],
+) -> None:
+    """One unified diff per differing file (the whole rendered file for one not
+    on disk). The files hold secret values: owner-only permissions."""
+    import difflib
+
+    diff_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for rel in [*comparison.changed, *comparison.missing]:
+        text = "".join(difflib.unified_diff(
+            disk.get(rel, "").splitlines(keepends=True), rendered[rel].splitlines(keepends=True),
+            fromfile=f"on disk/{rel}", tofile=f"this render/{rel}",
+        ))
+        target = diff_dir / f"{rel}.diff"
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target.touch(mode=0o600)
+        target.write_text(text)
+    typer.echo(f"Complete diffs: {diff_dir}")
 
 
 def _refuse_readable_state(folder: Path, name: str) -> None:
