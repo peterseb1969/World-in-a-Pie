@@ -565,6 +565,10 @@ Configuration for PostgreSQL sync:
 class ReportingConfig(BaseModel):
     """Configuration for reporting sync to PostgreSQL."""
 
+    # One value each per template: a write that sets them on one version
+    # sets them on every version. Turning sync off (sync_enabled false, or
+    # sync_strategy "disabled") deletes the rows the template synced, in
+    # every namespace's tables; turning it on again re-syncs its documents.
     sync_enabled: bool = Field(default=True)
     sync_strategy: Literal["latest_only", "all_versions", "disabled"] = Field(
         default="latest_only"

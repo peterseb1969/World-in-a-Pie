@@ -1649,36 +1649,55 @@ class TemplateService:
 
     @staticmethod
     async def _one_sync_strategy(template: Template) -> int:
-        """Give every version of the template the sync_strategy ``template``
-        (just written) has; return how many of the other versions that took.
+        """Give every version of the template the sync_strategy and
+        sync_enabled ``template`` (just written) has; return how many of the
+        other versions that took.
 
-        The strategy is one value per template, not per version: reporting-
-        sync keeps one live row per document across the version tables, and
-        versions that disagree delete rows another version must keep. A
-        write that sets it — in place on one version, or on a new version —
-        sets it for the template. A version with no reporting config runs on
-        the default strategy, and is given the config that says otherwise.
+        Both are one value per template, not per version. Reporting-sync keeps
+        one live row per document across the version tables, and versions
+        whose strategies disagree delete rows another version must keep.
+        Whether the template syncs is read from its latest version by parity,
+        batch sync and the document sync alike, and turning it off deletes
+        the template's synced rows; a version still syncing would write them
+        back. A write that sets either — in place on one version, or on a new
+        version — sets it for the template. A version with no reporting
+        config runs on the defaults, and is given the config that says
+        otherwise.
         """
-        strategy = (template.reporting or ReportingConfig()).sync_strategy
-        default = ReportingConfig().sync_strategy
+        config = template.reporting or ReportingConfig()
+        strategy, enabled = config.sync_strategy, config.sync_enabled
+        default = ReportingConfig()
         others = {"template_id": template.template_id, "version": {"$ne": template.version}}
         collection = Template.get_motor_collection()
-        # A sibling whose strategy changed must move its change stamp with it:
-        # consumers cache a template version until the namespace stamp
+        # A sibling whose settings changed must move its change stamp with
+        # them: consumers cache a template version until the namespace stamp
         # (count:max(updated_at)) moves, and would go on syncing that version
-        # with the strategy they read before the repair.
+        # with the settings they read before the repair.
         stamp = {"updated_at": datetime.now(UTC)}
         aligned = await collection.update_many(
-            {**others, "reporting": {"$ne": None}, "reporting.sync_strategy": {"$ne": strategy}},
-            {"$set": {"reporting.sync_strategy": strategy, **stamp}},
+            {
+                **others,
+                "reporting": {"$ne": None},
+                "$or": [
+                    {"reporting.sync_strategy": {"$ne": strategy}},
+                    {"reporting.sync_enabled": {"$ne": enabled}},
+                ],
+            },
+            {"$set": {
+                "reporting.sync_strategy": strategy,
+                "reporting.sync_enabled": enabled,
+                **stamp,
+            }},
         )
         changed = aligned.modified_count
-        if strategy != default:
+        if strategy != default.sync_strategy or enabled != default.sync_enabled:
             given = await collection.update_many(
                 {**others, "reporting": None},
                 {
                     "$set": {
-                        "reporting": ReportingConfig(sync_strategy=strategy).model_dump(),
+                        "reporting": ReportingConfig(
+                            sync_strategy=strategy, sync_enabled=enabled,
+                        ).model_dump(),
                         **stamp,
                     }
                 },
@@ -1693,40 +1712,43 @@ class TemplateService:
         """``_one_sync_strategy`` as a best-effort step, returning what the
         caller of the write must know.
 
-        The spread runs after the write that set the strategy has landed, so a
-        failure here cannot unsay that write: the answer stays the write's own —
-        changed, with its event published unless the template is a draft — and
-        carries this warning instead of failing. The versions can then disagree
-        until a write sets the strategy again, which is what the warning names;
-        the spread is idempotent, so any write naming the strategy closes the
-        gap.
+        The spread runs after the write that set the sync settings has landed,
+        so a failure here cannot unsay that write: the answer stays the write's
+        own — changed, with its event published unless the template is a
+        draft — and carries this warning instead of failing. The versions can
+        then disagree until a write sets the settings again, which is what the
+        warning names; the spread is idempotent, so any write naming them
+        closes the gap.
 
         ``announce_aligned`` is for a caller that changed nothing of its own —
         a repeat of the config the template already holds. The siblings the
         spread aligned are then the only thing that happened, so they are
         reported like any other write: named in the answer, and published as one
         TEMPLATE_UPDATED, since the consumers that hold a template until a
-        template event clears it would otherwise keep the strategy this repair
+        template event clears it would otherwise keep the settings this repair
         just replaced.
 
         Every spread path above publishes unless the template is a draft: a
         draft announces nothing, as create and the version path also hold, and
         activation is the event that brings it into service.
         """
-        strategy = (template.reporting or ReportingConfig()).sync_strategy
+        config = template.reporting or ReportingConfig()
+        settings = (
+            f"sync_enabled={config.sync_enabled}, sync_strategy {config.sync_strategy!r}"
+        )
         try:
             aligned = await TemplateService._one_sync_strategy(template)
         except Exception as exc:  # the write above landed; this spread did not
             logger.exception(
-                "sync_strategy propagation failed for %s v%s",
+                "sync settings propagation failed for %s v%s",
                 template.template_id,
                 template.version,
             )
             return [
-                f"sync_strategy {strategy!r} is set on version {template.version} of "
+                f"{settings} is set on version {template.version} of "
                 f"'{template.value}' but may not have reached all of its other versions "
                 f"({type(exc).__name__}: {exc}): some may still disagree. A later write "
-                "that sets the strategy propagates it again."
+                "that sets the reporting config propagates it again."
             ]
         if not aligned or not announce_aligned:
             return []
@@ -1737,8 +1759,8 @@ class TemplateService:
                 changed_by=get_identity_string(),
             )
         return [
-            f"sync_strategy {strategy!r} was applied to {aligned} other version(s) "
-            f"of '{template.value}'; the versions of a template carry one strategy."
+            f"{settings} was applied to {aligned} other version(s) "
+            f"of '{template.value}'; the versions of a template carry one value of each."
         ]
 
     @staticmethod
@@ -1995,10 +2017,11 @@ class TemplateService:
 
         # Check if anything has actually changed
         if not await TemplateService._template_has_changed(original, request):
-            # A request that names the strategy still gets it enforced for the
-            # whole template: the spread is idempotent, and this is the repair
-            # for versions an earlier failed spread left disagreeing. The answer
-            # says what it aligned, since the request itself changed nothing.
+            # A request that names the reporting config still gets its sync
+            # settings enforced for the whole template: the spread is
+            # idempotent, and this is the repair for versions an earlier failed
+            # spread left disagreeing. The answer says what it aligned, since
+            # the request itself changed nothing.
             warnings = (
                 await TemplateService._propagate_sync_strategy(original, announce_aligned=True)
                 if request.reporting is not None else []
@@ -2962,8 +2985,9 @@ class TemplateService:
         Behavior per non-draft item:
         - no existing (namespace, value) → standard create (status='created')
         - identical existing schema → status='unchanged' (id/version of existing;
-          a re-post that names reporting.sync_strategy still spreads it to the
-          template's other versions and says so in warnings)
+          a re-post that carries a reporting config still spreads its
+          sync_enabled and sync_strategy to the template's other versions and
+          says so in warnings)
         - any schema difference → version N+1 via the update path
           (status='updated', is_new_version=True, details=<diff> — the loud
           report; never blocking)
@@ -3165,7 +3189,7 @@ class TemplateService:
                     existing, cosmetic_probe
                 ):
                     # The idempotent re-post still enforces the one-value rule:
-                    # a seed run that names the strategy is the repair for the
+                    # a seed run that names the reporting config is the repair for the
                     # versions an earlier failed spread left disagreeing, and the
                     # item says what it aligned.
                     warnings = (

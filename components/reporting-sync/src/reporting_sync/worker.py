@@ -9,13 +9,15 @@ Responsibilities:
 - Record metrics for monitoring
 """
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import json
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import asyncpg
 import httpx
@@ -30,6 +32,9 @@ from .schema_manager import NamespaceDeletedError, SchemaManager
 from .term_closure import TermClosureMaintainer
 from .transformer import DocumentTransformer, _parse_datetime, term_name_rows, write_counter
 from .url_path import seg
+
+if TYPE_CHECKING:
+    from .batch_sync import BatchSyncService
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +61,7 @@ class SyncWorker:
         postgres_pool: asyncpg.Pool,
         status: SyncStatus,
         closure: TermClosureMaintainer | None = None,
+        batch_sync: BatchSyncService | None = None,
     ):
         """``closure`` is the process's one closure maintainer, when the caller
         has one. Term and relation events queue a rebuild from here, and the
@@ -63,6 +69,10 @@ class SyncWorker:
         maintainer it holds: a consumer running its own queues rebuilds nobody
         can see, and ``term_closure`` is then proved stale during the very
         debounce that is closing it.
+
+        ``batch_sync`` is the process's batch-sync service: a template whose
+        sync is turned off has its running jobs stopped before its rows are
+        deleted (see ``_delete_synced_rows``).
         """
         self.nc = nats_client
         self.js = jetstream
@@ -70,6 +80,7 @@ class SyncWorker:
         self.status = status
         self.schema_manager = SchemaManager(postgres_pool)
         self.closure = closure or TermClosureMaintainer(postgres_pool, self.schema_manager)
+        self.batch_sync = batch_sync
         self._running = False
         self._template_cache: dict[str, dict[str, Any]] = {}
         self._managed_tables: set[str] = set()
@@ -163,8 +174,7 @@ class SyncWorker:
         template_value = template.get("value", "unknown")
         config = self._get_reporting_config(template)
 
-        # Check if sync is enabled
-        if not config.syncs:
+        if not await self._template_syncs(template_id, template):
             logger.debug(f"Sync disabled for template {template_value}, skipping")
             metrics.record_event_skipped(template_value, "sync_disabled")
             return True  # Not an error, just skipped
@@ -301,6 +311,43 @@ class SyncWorker:
                     logger.debug(f"Values (truncated): {truncated}")
                     raise
 
+    async def _template_syncs(self, template_id: str, pinned: dict[str, Any]) -> bool:
+        """Whether a document of the template syncs: read from the template's
+        latest version, as parity and batch sync read it. Turning sync off
+        deletes the template's rows, and a document pinned to a version that
+        still said "on" would write them back. The pinned version still shapes
+        the row; it answers only when the latest cannot be read."""
+        latest = await self._fetch_template(template_id)
+        return self._get_reporting_config(latest or pinned).syncs
+
+    async def _delete_synced_rows(
+        self, event_type: str | None, template_id: str | None, template_value: str,
+        config: ReportingConfig,
+    ) -> None:
+        """Turning a template's sync off deletes the rows it synced.
+
+        Acts on a template event, other than a deactivation, whose template
+        does not sync; any other event returns at once. Template
+        Store keeps sync_enabled and sync_strategy one value per template, so
+        the event's version speaks for the template. Its running batch-sync
+        jobs are stopped first, since a job decides whether to sync only when
+        it starts and would write the rows back. Its rows are deleted from
+        every namespace schema, by template_id, so a template sharing its
+        table keeps its own. Running on every such event makes it idempotent:
+        a redelivery or a restore deletes whatever is there. Turning sync on
+        again needs nothing here: parity finds the template's documents
+        missing and starts the repair.
+        """
+        if not template_id or event_type == "template.deleted" or config.syncs:
+            return
+        stopped = await self.batch_sync.stop_template_jobs(template_id) if self.batch_sync else 0
+        deleted = await self.schema_manager.delete_template_rows(template_value, config, template_id)
+        if stopped or deleted:
+            logger.info(
+                f"Sync off for template {template_value}: stopped {stopped} batch sync "
+                f"job(s), deleted {deleted} synced row(s)"
+            )
+
     async def _process_template_event(self, event_data: dict[str, Any]) -> bool:
         """
         Process a template event (created, updated, activated, deleted/deactivated).
@@ -324,6 +371,8 @@ class SyncWorker:
                 del self._template_cache[key]
 
         config = self._get_reporting_config(template)
+
+        await self._delete_synced_rows(event_type, template_id, template_value, config)
 
         # A template event ensures the reporting table in the template's own
         # namespace schema (CASE-628); documents from other namespaces
@@ -1050,7 +1099,10 @@ async def run_sync_worker(
     postgres_pool: asyncpg.Pool,
     status: SyncStatus,
     closure: TermClosureMaintainer | None = None,
+    batch_sync: BatchSyncService | None = None,
 ) -> None:
     """Run the sync worker."""
-    worker = SyncWorker(nats_client, jetstream, postgres_pool, status, closure=closure)
+    worker = SyncWorker(
+        nats_client, jetstream, postgres_pool, status, closure=closure, batch_sync=batch_sync,
+    )
     await worker.start()

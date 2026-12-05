@@ -1,5 +1,5 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-wip://data-model sha256:004a36c31d4d1177 reviewed:ad15744b
+wip://data-model sha256:4802d30bd20e2cfb reviewed:b321cae2
 wip://conventions § Bulk-First: 200 OK Always sha256:b4ebae4a0b03c35b reviewed:ad15744b
 wip://conventions § Timeouts: a Timed-Out Write May Still Land sha256:38a8fce824029f07 reviewed:ad15744b
 wip://conventions § Partial Updates: update_document (PATCH) sha256:7eca0220b79bc99d reviewed:ad15744b
@@ -75,6 +75,7 @@ docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868
 ## Template versions
 - `create_template` upserts on (namespace, value): identical → `unchanged`; any difference → `updated`, version N+1, diff in `details`. Read the status; only a draft onto an existing value errors.
 - `usage`, `versioned`, `reporting.table_name` and edge endpoint lists never change (`immutable_property`).
+- `reporting.sync_enabled` and `sync_strategy` are one value per template: setting them on one version sets every version. Turning sync off deletes the template's reporting rows.
 - The old version STAYS ACTIVE. Retire it with `deactivate_template(template_id, version=N)` — `version` is required.
 - Always pass `template_version` in `create_document`; without it WIP picks "latest active", which may be the wrong one.
 - "Latest" resolution is cached for 5 s — after a template change, wait or pin the version.

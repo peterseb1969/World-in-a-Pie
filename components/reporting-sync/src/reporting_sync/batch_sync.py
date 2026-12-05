@@ -1108,6 +1108,29 @@ class BatchSyncService:
             return True
         return False
 
+    async def stop_template_jobs(self, template_id: str) -> int:
+        """Cancel every pending or running job of the template and wait until
+        each has stopped; return how many were stopped.
+
+        A job decides whether the template syncs once, when it starts, so a
+        job already running when sync is turned off would write rows back
+        after they were deleted. Waiting for it to stop is what lets the
+        caller delete them afterwards.
+        """
+        tasks = []
+        for job in self._jobs.values():
+            if job.template_id != template_id:
+                continue
+            if job.status not in (BatchSyncStatus.PENDING, BatchSyncStatus.RUNNING):
+                continue
+            task = self._running_tasks.get(job.job_id)
+            if task and not task.done():
+                task.cancel()
+                tasks.append(task)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return len(tasks)
+
     async def batch_sync_terminologies(
         self,
         namespace: str | None = None,

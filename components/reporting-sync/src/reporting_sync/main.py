@@ -744,7 +744,8 @@ def _start_postgres_work(pool: asyncpg.Pool, read_pool: asyncpg.Pool) -> None:
     state.sync_task = state.bus.supervise(
         "sync-worker",
         lambda js: run_sync_worker(
-            state.bus.client, js, pool, state.sync_status, closure=batch_sync.closure
+            state.bus.client, js, pool, state.sync_status, closure=batch_sync.closure,
+            batch_sync=batch_sync,
         ),
     )
     logger.info("Sync worker scheduled (runs while NATS is connected)")

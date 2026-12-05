@@ -785,7 +785,12 @@ All-or-nothing: if any template in the chain fails validation, none activate.
 
 ### Reporting Configuration
 Templates can configure PostgreSQL sync behaviour:
-- sync_enabled, sync_strategy (latest_only, all_versions, disabled)
+- sync_enabled, sync_strategy (latest_only, all_versions, disabled): one
+  value each per template — a write that sets them on one version sets them
+  on every version. Turning sync off (sync_enabled false or sync_strategy
+  disabled) deletes the rows the template synced, in every namespace's
+  tables; turning it on again re-syncs its documents through the parity
+  repair (within a few minutes)
 - table_name (fixed once the template exists), include_metadata
 - flatten_arrays, max_array_elements are accepted but not implemented:
   arrays stay one JSONB column, one row per document

@@ -83,11 +83,20 @@ class ReportingConfig(BaseModel):
 
     sync_enabled: bool = Field(
         default=True,
-        description="Whether to sync documents of this template to PostgreSQL"
+        description=(
+            "Whether to sync documents of this template to PostgreSQL. One value "
+            "per template: a write that sets it sets it on every version. Turning "
+            "it off deletes the rows the template synced; turning it on again "
+            "re-syncs its documents"
+        )
     )
     sync_strategy: str = Field(
         default="latest_only",
-        description="Sync strategy: 'latest_only' (upsert the latest version), 'all_versions' (insert every version) or 'disabled'"
+        description=(
+            "Sync strategy: 'latest_only' (upsert the latest version), "
+            "'all_versions' (insert every version) or 'disabled' (no sync, as "
+            "sync_enabled false). One value per template"
+        )
     )
     table_name: str | None = Field(
         default=None,

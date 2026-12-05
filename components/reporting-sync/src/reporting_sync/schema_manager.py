@@ -2299,6 +2299,37 @@ CREATE INDEX IF NOT EXISTS "{table_name}_ns_target_terminology_idx"
                     )
             return await _delete_document_rows(conn, schema, siblings, document_id, keep_revision)
 
+    async def delete_template_rows(
+        self,
+        template_value: str,
+        config: ReportingConfig | None,
+        template_id: str,
+    ) -> int:
+        """Delete the rows one template synced, from every open namespace
+        schema, and return how many went.
+
+        A template's documents can live in other namespaces than its own, and
+        each lands in its own namespace's schema, so every open schema is
+        swept. The tables are found by the template's table name, which
+        another template can share (``reporting.table_name``, or the same
+        value); only the rows carrying this ``template_id`` are deleted. The
+        tables and their views stay.
+        """
+        deleted = 0
+        for schema in await self.open_namespace_schemas():
+            tables = await self.list_version_tables(schema, template_value, config)
+            if not tables:
+                continue
+            async with self.pool.acquire() as conn, conn.transaction():
+                for table in tables.values():
+                    result = await conn.execute(
+                        f'DELETE FROM "{schema}"."{table}" WHERE template_id = $1',  # nosec B608  # identifiers from list_version_tables, value bound
+                        template_id,
+                    )
+                    with contextlib.suppress(ValueError, IndexError):
+                        deleted += int(result.split()[-1])
+        return deleted
+
     async def drop_relations_for_template(
         self,
         namespace: str,
