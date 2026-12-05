@@ -18,5 +18,4 @@ watches the specs its gates compare against.
 watch the whole `schemas/` directory, as it already did for the MCP server.
 
 **Action:** nothing to change. A wip-auth run can be superseded (exit 75) by a
-commit to `schemas/` it did not notice before; rebase and rerun as the wrapper's
-`superseded:` line says.
+commit to `schemas/` it did not notice before; rebase onto upstream and rerun.
