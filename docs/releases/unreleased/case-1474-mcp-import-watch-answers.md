@@ -17,12 +17,13 @@ cases: [1474]
   before.
 - **The four-minute watch counts wall clock.** It added two seconds per poll and
   never counted how long a poll took to answer, so a slow job route could carry
-  the watch past the host's tool-call limit (about five minutes) that the budget
-  is sized against. The budget is now a deadline set once, before the first
-  poll: a slow poll shortens the watch by what it took instead of adding to it,
-  and only the poll already in flight when the deadline passes can finish after
-  it. A long file is still not refused, and the import keeps running as a job
-  whichever way the watch ends.
+  the watch past the host's tool-call limit (about five minutes). The watch now
+  runs on a deadline set once, when it starts — after the job is submitted, the
+  template lookup, the preview and the submit having come before it, each
+  bounded by the client's timeout. A slow poll shortens the
+  watch by what it took instead of adding to it; when the deadline passes, the
+  last wait and its poll can still finish after it. A long file is still not
+  refused, and the import keeps running as a job whichever way the watch ends.
 - **A timeout before the submit says a retry is safe.** A read or write timeout
   in the template lookup or the file preview carried the general timeout answer,
   which warns "do not retry it before checking what it did" — but those two

@@ -4951,9 +4951,11 @@ async def delete_reporting_view(name: str, namespace: str | None = None) -> str:
 # the point of running the import as a job is that the answer outlives this
 # call — so the watch ends short of the limit, with the id in hand, rather than
 # at it with nothing. No file is refused for being long.
-# The budget is wall clock: the deadline is set once, before the first poll, so
-# a slow poll shortens the watch by what it took instead of adding to it. Only
-# the poll already in flight when the deadline passes can finish after it.
+# The budget is wall clock: the deadline is set once, when the watch starts,
+# after the job is submitted — the template lookup, the preview and the submit
+# come before it, each bounded by the client's timeout — so a slow poll
+# shortens the watch by what it took instead of adding to it. When the deadline
+# passes, the last wait and its poll can still finish after it.
 _IMPORT_POLL_BUDGET_SECONDS = 240.0
 _IMPORT_POLL_INTERVAL_SECONDS = 2.0
 _TERMINAL_JOB_STATUSES = ("complete", "failed")
@@ -5042,9 +5044,9 @@ async def import_documents_csv(
     The rows are written as a job, so the answer is the job snapshot: its
     `result` is the report — every row attempted and reported, as
     `skip_errors` says — once `status` is complete or failed. This tool
-    watches the job for up to four minutes (plus the poll in flight), which
-    covers a file of a few thousand rows; when it hands back a job that is
-    still running, poll get_backup_job with its job_id. The import goes on
+    watches the job for up to four minutes after the submit (plus the last
+    wait and poll), which covers a file of a few thousand rows; when it hands
+    back a job that is still running, poll get_backup_job with its job_id. The import goes on
     either way: a long file is not refused, and giving up never stopped it.
 
     A row that fails validation does not fail the job. A row that meets an
