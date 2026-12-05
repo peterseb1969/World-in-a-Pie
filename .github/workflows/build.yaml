@@ -22,7 +22,9 @@ name: Build & Push Images
 # Tag convention: version tags (e.g. 1.2.0, 20260703a) are write-once —
 # never re-push an existing version, bump instead. An empty tag input falls
 # back to sha-<short>. The per-arch tags (<tag>-amd64, <tag>-arm64) are
-# provenance; deploys pin the bare <tag>.
+# provenance; deploys pin the bare <tag>. The stitch job also points
+# `latest` at the multi-arch index it just made, so `latest` always names
+# the newest complete set: it is what an install without --tag pulls.
 
 on:
   workflow_dispatch:
@@ -99,6 +101,7 @@ jobs:
             echo "::group::$svc"
             if docker buildx imagetools create \
                  -t "$OWNER/$svc:$TAG" \
+                 -t "$OWNER/$svc:latest" \
                  "$OWNER/$svc:$TAG-amd64" \
                  "$OWNER/$svc:$TAG-arm64"; then
               docker buildx imagetools inspect "$OWNER/$svc:$TAG" | head -20
@@ -111,4 +114,4 @@ jobs:
             echo "::error::Stitch failed for:$FAILED"
             exit 1
           fi
-          echo "Done: $TAG is a multi-arch index (amd64+arm64) for every service."
+          echo "Done: $TAG (and latest) is a multi-arch index (amd64+arm64) for every service."
