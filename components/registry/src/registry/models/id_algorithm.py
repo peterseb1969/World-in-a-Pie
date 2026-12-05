@@ -185,9 +185,12 @@ def validate_id_config_write(
     (re-sent as stored, or read back and re-sent) is returned as stored, even
     if it predates this validation: refusing it would break a bootstrap
     resume, a restore or a reserved app's upsert for a namespace that already
-    holds the value. The same rule grandfathers the prefix-uniqueness check
-    (services/id_prefixes.claim_for_write). Anything else is validated, and
-    returned with only the keys it was submitted with.
+    holds the value. The prefix-uniqueness check (services/id_prefixes.claim_for_write)
+    is grandfathered the same way only for an existing namespace, whose update
+    passes the old config; a namespace re-created from an archive has no old
+    config, so it claims its prefixes afresh, and a prefix another namespace
+    holds is refused. Anything else is validated, and returned with only the
+    keys it was submitted with.
     """
     if stored is not None and same_id_config(submitted, stored):
         return stored
