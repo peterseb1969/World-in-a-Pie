@@ -2,12 +2,9 @@
 section: first-start
 ---
 
-def-store converts stored terms to the unified names shape before serving
-traffic (legacy `aliases`/`translations` fields fold into `names`,
-exact duplicates deduped first-occurrence-wins, the legacy alias index is
-dropped). Idempotent and fast — look for `Term-name migration:` in the log.
-Restoring a pre-upgrade archive is also covered: the restore engine
-converts term rows at write time.
+def-store does not convert terms stored before the `names` model, and a
+restore does not convert an archive's: such terms load with no names (see
+the CASE-1613 note, which says how to convert them before upgrading).
 
 reporting-sync does this once, idempotently, while still connected as the
 bootstrap login:
