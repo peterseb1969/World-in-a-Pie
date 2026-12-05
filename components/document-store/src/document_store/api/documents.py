@@ -389,9 +389,14 @@ field) while the source version is still writable, optionally freeze the
 source version (deactivate) as a migration lock, then re-run with
 `dry_run=false`.
 
-Bulk-first: always HTTP 200, per-document outcome in the `results` array.
-Operation-level problems (bad versions, identity mismatch, inactive target)
-return a 4xx.
+Bulk-first: the answer is HTTP 200 with every document's outcome in the
+`results` array. A problem with the request itself is answered with a status
+and no `results`: 400 `invalid_migration`; 404 `template_not_found`, or a
+`template_id` that names no template; 409 `target_inactive`,
+`identity_fields_changed`, or a `template_id` that names several templates;
+422 when no namespace can be derived from the key; 403 without write
+permission on the cohort's namespace; or 503 when the Registry cannot answer
+the `template_id` resolve.
 """,
 )
 async def migrate_documents(

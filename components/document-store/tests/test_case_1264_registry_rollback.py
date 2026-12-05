@@ -313,6 +313,23 @@ async def test_a_row_that_may_have_been_stored_keeps_its_entry(
 
 
 @pytest.mark.asyncio
+async def test_a_bulk_insert_that_breaks_after_send_keeps_each_rows_entry(
+    client: AsyncClient, auth_headers: dict, monkeypatch, released,
+):
+    """The insert raises after send and the read-back shows nothing stored:
+    the rows may yet land, so their minted entries are kept, not released."""
+    from pymongo.errors import AutoReconnect
+
+    async def broken(documents, *args, **kwargs):
+        raise AutoReconnect("connection closed while the batch was in flight")
+
+    monkeypatch.setattr(Document, "insert_many", broken)
+    results = await _bulk(client, auth_headers, "In flight 1585 a", "In flight 1585 b")
+    assert [r["status"] for r in results] == ["error", "error"], results
+    assert released == []
+
+
+@pytest.mark.asyncio
 async def test_a_duplicate_key_row_whose_retry_fails_keeps_its_entry(
     client: AsyncClient, auth_headers: dict, monkeypatch, released,
 ):

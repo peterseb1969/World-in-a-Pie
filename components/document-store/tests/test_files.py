@@ -454,6 +454,46 @@ async def test_upload_refuses_custom_that_is_not_a_json_object(file_client: Asyn
     assert "custom" in response.json()["detail"]
 
 
+def _nested_object(depth: int) -> dict:
+    """A JSON object nested ``depth`` levels: depth 1 is {"a": 1}."""
+    value: dict = {"a": 1}
+    for _ in range(depth - 1):
+        value = {"a": value}
+    return value
+
+
+@pytest.mark.asyncio
+async def test_upload_refuses_custom_nested_deeper_than_the_store_can(
+    file_client: AsyncClient, auth_headers: dict,
+):
+    """The bound is the store's, and it runs before the bytes are stored: a
+    custom the File document insert would refuse never reaches the object
+    store."""
+    from document_store.api.files import MAX_CUSTOM_DEPTH
+
+    response = await _upload_with(
+        file_client, auth_headers,
+        {"custom": json.dumps(_nested_object(MAX_CUSTOM_DEPTH + 1))},
+    )
+    assert response.status_code == 422
+    assert "nested too deeply" in response.json()["detail"]
+    _storage().upload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_accepts_custom_nested_at_the_store_s_limit(
+    file_client: AsyncClient, auth_headers: dict,
+):
+    """At the limit the upload goes through whole: the bytes are stored and
+    the File document, custom included, is inserted."""
+    from document_store.api.files import MAX_CUSTOM_DEPTH
+
+    deep = _nested_object(MAX_CUSTOM_DEPTH)
+    response = await _upload_with(file_client, auth_headers, {"custom": json.dumps(deep)})
+    assert response.status_code == 200, response.text
+    assert response.json()["metadata"]["custom"] == deep
+
+
 @pytest.mark.asyncio
 async def test_upload_empty_file(file_client: AsyncClient, auth_headers: dict):
     """Upload an empty file returns 400."""

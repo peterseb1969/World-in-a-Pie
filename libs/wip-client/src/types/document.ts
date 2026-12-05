@@ -560,9 +560,10 @@ export interface DocumentMigrateRequest {
 }
 
 /**
- * Bulk-first migrate result — always HTTP 200, per-document outcome in
- * `results` (status `updated` or `error`). When `dry_run` is true the
- * statuses are PROJECTED — nothing was written.
+ * Bulk-first migrate result — HTTP 200, per-document outcome in
+ * `results` (status `updated` or `error`). A problem with the request
+ * itself is answered with a status and no `results`. When `dry_run` is
+ * true the statuses are PROJECTED — nothing was written.
  */
 export interface DocumentMigrateResponse extends BulkResponse {
   dry_run: boolean

@@ -124,17 +124,47 @@ def require_file_storage():
         )
 
 
+# How deep the store takes a custom depends on the shape of its nesting: a
+# custom that is one container kind throughout is stored to 178 levels, but a
+# list-heavy mix of the two is refused once it reaches 90 (measured on
+# mongo:7, which the test containers and the deploy stack run). The upload's
+# bytes are stored before the File document is inserted, so a custom the
+# store would refuse is answered here, before any upload, once it nests
+# deeper than the shallowest depth measured across the shapes: 89 levels.
+MAX_CUSTOM_DEPTH = 89
+
+
+def _custom_nests_too_deeply(value: Any) -> bool:
+    """Whether value nests deeper than MAX_CUSTOM_DEPTH levels — container
+    levels only; a scalar is not a document. Walked with an explicit stack:
+    a walk recursive in Python would meet the interpreter's recursion limit
+    long before the store's bound."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        node, level = stack.pop()
+        if not isinstance(node, dict | list):
+            continue
+        if level > MAX_CUSTOM_DEPTH:
+            return True
+        children = node.values() if isinstance(node, dict) else node
+        stack.extend((child, level + 1) for child in children)
+    return False
+
+
 def _parse_custom(custom: str | None) -> dict[str, Any]:
     """The upload's custom metadata: a JSON object, or 422."""
     if custom is None or not custom.strip():
         return {}
-    # Nesting deeper than the interpreter's recursion limit, in the decoder
-    # or in the number check that walks the decoded value, is refused like
-    # any other malformed custom instead of failing as a server error.
+    # Nesting deeper than the interpreter's recursion limit, in the decoder,
+    # is refused like any other malformed custom instead of failing as a
+    # server error; the store's own bound is checked before the number check
+    # walks the value, so it never meets the limit either.
     try:
         value = json.loads(custom)
         if not isinstance(value, dict):
             raise HTTPException(status_code=422, detail="custom must be a JSON object")
+        if _custom_nests_too_deeply(value):
+            raise HTTPException(status_code=422, detail="custom is nested too deeply")
         return refuse_unstorable_numbers(value, "custom")
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=422, detail=f"custom is not valid JSON: {e}") from None

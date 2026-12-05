@@ -305,9 +305,11 @@ async def test_migrate_runs_the_reference_gates(client: AsyncClient, auth_header
     assert item["status"] == "error" and item["error_code"] == "reference_violation", item
 
 
-async def _migrate_with(client: AsyncClient, auth_headers: dict, validator, molecule_id: str) -> dict:
-    """Dry-run migrate MOLECULE v1 to a v2 with an extra field, with this
-    reference validator; the result item of the molecule created here."""
+async def _migrate_with(client: AsyncClient, auth_headers: dict, validator, molecule_id: str,
+                        target: dict | None = None) -> dict:
+    """Dry-run migrate MOLECULE v1 to version 2, with this reference validator;
+    the result item of the molecule created here. ``target`` is the version 2
+    to migrate to; the default is version 1 plus one optional string field."""
     import copy
 
     from .conftest import VERSIONED_TEMPLATE_OVERRIDES
@@ -315,9 +317,12 @@ async def _migrate_with(client: AsyncClient, auth_headers: dict, validator, mole
     mol = await _create(client, auth_headers, "MOLECULE", {"molecule_id": molecule_id, "name": "m"})
     assert mol["status"] == "created", mol
     tpl = next(t for t in SAMPLE_TEMPLATES.values() if t.get("value") == "MOLECULE")
-    v2 = copy.deepcopy(tpl)
-    v2["version"] = 2
-    v2["fields"].append({"name": "note", "label": "Note", "type": "string", "mandatory": False})
+    if target is not None:
+        v2 = target
+    else:
+        v2 = copy.deepcopy(tpl)
+        v2["version"] = 2
+        v2["fields"].append({"name": "note", "label": "Note", "type": "string", "mandatory": False})
     VERSIONED_TEMPLATE_OVERRIDES[(tpl["template_id"], 2)] = v2
     try:
         with patch("document_store.services.document_service.get_reference_validator",
@@ -339,17 +344,40 @@ async def test_migrate_hands_the_stored_version_and_placements_to_the_gate(
 ):
     """The carry-over rests on these: the stored version as ``previous`` (a
     reference it holds is not re-checked) and validation's ``placements``."""
+    import copy
+
     captured: dict = {}
 
     class _Recorder(ReferenceValidator):
         async def validate_document_references(self, **kwargs):
             captured.update(kwargs)
 
-    item = await _migrate_with(client, auth_headers, _Recorder(), "MOL-1546r")
+    # MOLECULE holds no reference, so validation would record no placement.
+    # Version 2 renames name into a terminology reference: the molecule's
+    # name resolves through a def-store that places it in "vocab".
+    tpl = next(t for t in SAMPLE_TEMPLATES.values() if t.get("value") == "MOLECULE")
+    target = copy.deepcopy(tpl)
+    target["version"] = 2
+    target["fields"] = [
+        {"name": "molecule_id", "label": "Molecule ID", "type": "string", "mandatory": True},
+        {"name": "origin", "label": "Origin", "type": "reference",
+         "reference_type": "terminology", "mandatory": False},
+    ]
+    target["renames"] = {"origin": "name"}
+
+    terminologies = AsyncMock()
+    terminologies.get_terminology.return_value = {
+        "terminology_id": "TL-1585", "value": "ORIGIN", "namespace": "vocab", "status": "active",
+    }
+    with patch("document_store.services.validation_service.get_def_store_client",
+               return_value=terminologies), \
+         patch("document_store.services.validation_service.gate_refuses",
+               AsyncMock(return_value=False)):
+        item = await _migrate_with(client, auth_headers, _Recorder(), "MOL-1585p", target=target)
     assert item["status"] != "error", item
     assert captured["previous"].document_id == item["document_id"]
     assert captured["previous"].version == 1
-    assert "placements" in captured
+    assert captured["placements"] == {"TL-1585": "vocab"}
 
 
 @pytest.mark.asyncio

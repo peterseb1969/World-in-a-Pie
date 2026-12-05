@@ -355,9 +355,11 @@ export class DocumentStoreService extends BaseService {
    * a validated, identity-preserving bulk re-pin.
    *
    * `dry_run` defaults to true on the server: run it first and check
-   * `failed === 0` before applying. Bulk-first: always HTTP 200,
-   * per-document outcome in `results`. Operation-level problems (bad
-   * versions, identity-fields mismatch, inactive target) throw as 4xx.
+   * `failed === 0` before applying. Bulk-first: HTTP 200 with the
+   * per-document outcome in `results`. A problem with the request itself
+   * throws with its status and no `results` — 400 `invalid_migration`,
+   * 404 `template_not_found`, 409 `target_inactive` or
+   * `identity_fields_changed`, 422, 403 or 503.
    *
    * @param request Template (UUID or value/synonym), from/to versions, dry_run.
    * @param namespace Cohort namespace. Omittable when the key reads only one namespace,
