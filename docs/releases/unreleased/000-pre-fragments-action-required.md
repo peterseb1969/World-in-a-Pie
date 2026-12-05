@@ -125,8 +125,7 @@ section: action-required
   carried — while the abort message it replaces tells you a backup copy is all
   that is needed. The file is now set aside as
   `deployment.deployer-state.retired` (an extension `kubectl apply -R` ignores)
-  and the warning names it, matching what already happened to an unusable legacy
-  `deployment.json`.
+  and the warning names it.
 - **`app-deploy` also refuses an app that is opted into the registry but pointed
   at a local checkout.** The dev renderer tests `--app-source` before
   `--app-from-registry`, so such an app is still built as
