@@ -3209,8 +3209,8 @@ now feeds the resolved ID like a top-level field, and is fail-closed like one.
 - **Templates** carry a new server-owned field, `referent_identity_paths`: the
   identity paths whose value is a term or a reference, worked out by the
   template store when a non-draft version is written (activation, for
-  drafts). It is filled in at template-store startup for versions stored
-  before. A write that sends it is refused (422).
+  drafts). A version stored before carries none; see the CASE-1615 entry. A
+  write that sends it is refused (422).
 - **Callers that compute identity hashes** pass it as `referent_paths` to
   `resolved_identity_values` / `referent_identity_fields` (wip-auth and
   `wip-archive` 0.26.0). Without it, a dotted path into a nested template is
