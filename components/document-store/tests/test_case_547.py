@@ -7,8 +7,10 @@ and polled by clients showed an empty list (and, for a multi-namespace archive,
 `namespace` = the URL anchor). A UI could not enumerate what was being restored.
 
 The endpoint now populates `namespaces` from the manifest prefixes it already
-reads. For a multi-namespace archive `namespace` stays the URL anchor (each
-namespace restores into itself) while `namespaces` carries the actual set.
+reads. For a multi-namespace archive without a `namespace_map`, `namespace`
+stays the URL anchor (each namespace restores into itself) while
+`namespaces` carries the actual set; a fresh restore carrying one names its
+first target as `namespace` and the map's targets as `namespaces`.
 """
 
 import asyncio

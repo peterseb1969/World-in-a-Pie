@@ -82,7 +82,7 @@ class BackupJob(BeanieDocument):
     )
     namespace: str = Field(
         ...,
-        description="Primary namespace (the URL anchor). It need not be the "
+        description="Primary namespace. It need not be the "
                     "first of `namespaces`, nor one of them; for a "
                     "single-namespace restore it is the target, but a "
                     "multi-namespace restore writes several — each archived "
