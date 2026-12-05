@@ -274,6 +274,15 @@ def _base_table(template: dict[str, Any]) -> str:
     return str(override) if override else f"doc_{str(template.get('value', '')).lower()}"
 
 
+def _syncs(template: dict[str, Any]) -> bool:
+    """Whether the template's documents reach reporting at all.
+
+    A template that does not sync writes no rows: its documents belong in no
+    expected count, and it must not hold a table behind which a syncing
+    template's documents go unchecked."""
+    return ReportingConfig(**(template.get("reporting") or {})).syncs
+
+
 async def _fetch_foreign_templates(
     namespace: str, owned: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[TemplateParity]]:
@@ -284,14 +293,18 @@ async def _fetch_foreign_templates(
     template materialises tables here too; the owned listing cannot see it.
     Document Store's template facets name them (live documents, each
     template's own namespace). Each is read at its latest version, resolved,
-    and grouped by the table it writes to (_base_table). One writing to an
-    owned template's table is no row of its own: the owned template defines
-    the table, and its row's count covers the foreign documents too (the
-    owned dict gains ``_count_template_ids``). Foreign templates writing to
-    the same table (two namespaces' ORDER) are checked once, and the count
-    covers the documents of all of them. A template that cannot be read is a row with
-    the reason; its documents are counted under doc_<its value>, the table
-    it writes to unless it names another. A facet listing that fails raises
+    and grouped by the table it writes to (_base_table) — but only the
+    templates whose documents reach reporting (_syncs) are grouped: a
+    template that does not sync is a row of its own, which the caller counts
+    as skipped. Two syncing templates writing to the same table are one row:
+    the first carries ``_count_template_ids`` for every template sharing that
+    table, and the count covers the documents of all of them. One writing to
+    an owned template's table is no row of its own: the owned template
+    defines the table, and its row's count covers the foreign documents too
+    (the owned dict gains ``_count_template_ids``). A template that cannot be
+    read is a row with the reason; its documents are counted under
+    doc_<its value> — the table it writes to unless it names another — when a
+    template that syncs holds that table. A facet listing that fails raises
     (the caller reports the sweep as not done)."""
     owned_ids = {t.get("template_id") for t in owned}
     async with httpx.AsyncClient() as client:
@@ -307,10 +320,11 @@ async def _fetch_foreign_templates(
             if f.get("template_id") not in owned_ids and f.get("document_count")
         ]
         failed: list[TemplateParity] = []
-        by_table = await _group_by_table(
-            client, facets, {_base_table(t): t for t in owned}, failed,
+        rows = await _group_by_table(
+            client, facets,
+            {_base_table(t): t for t in owned if _syncs(t)}, failed,
         )
-    return list(by_table.values()), failed
+    return rows, failed
 
 
 def _count_under(holder: dict[str, Any], template_id: str) -> None:
@@ -322,16 +336,37 @@ def _count_under(holder: dict[str, Any], template_id: str) -> None:
     ids.append(template_id)
 
 
+def _group_one(
+    item: dict[str, Any], template_id: str,
+    owned_by_table: dict[str, dict[str, Any]], by_table: dict[str, dict[str, Any]],
+) -> None:
+    """Put a read template's documents where they land: the row of the
+    template already holding its table, or a new row for that table."""
+    table = _base_table(item)
+    holder = owned_by_table.get(table) or by_table.get(table)
+    if holder is None:
+        by_table[table] = item
+    else:
+        _count_under(holder, template_id)
+
+
 async def _group_by_table(
     client: httpx.AsyncClient, facets: list[dict[str, Any]],
     owned_by_table: dict[str, dict[str, Any]], failed: list[TemplateParity],
-) -> dict[str, dict[str, Any]]:
-    """Each facet's template, read, one per table it writes to; the first
-    read carries ``_count_template_ids`` for every template sharing that
-    table, the unreadable ones counted under doc_<their value>. A template
-    writing to an owned table is not a row of its own: the owned row counts
-    its documents."""
+) -> list[dict[str, Any]]:
+    """One row per table the facets' syncing templates write to, and one row
+    each for the ones that do not sync. The first syncing read carries
+    ``_count_template_ids`` for every syncing template sharing that table, the
+    unreadable ones counted under doc_<their value>. A template writing to an
+    owned table is not a row of its own: the owned row counts its documents.
+
+    ``owned_by_table`` holds only the owned templates that sync, so a
+    non-syncing template neither takes documents into a count nor holds a
+    table behind which a syncing template's documents go unchecked. A
+    non-syncing template is still a row of its own, so the caller counts it as
+    skipped rather than folding it into a count it cannot contribute to."""
     by_table: dict[str, dict[str, Any]] = {}
+    unsynced: list[dict[str, Any]] = []
     unread: list[tuple[str, str]] = []
     for facet in facets:
         item = await _read_foreign_template(client, facet, failed)
@@ -340,17 +375,15 @@ async def _group_by_table(
             if value:
                 unread.append((f"doc_{value}", facet["template_id"]))
             continue
-        table = _base_table(item)
-        holder = owned_by_table.get(table) or by_table.get(table)
-        if holder is None:
-            by_table[table] = item
+        if _syncs(item):
+            _group_one(item, facet["template_id"], owned_by_table, by_table)
         else:
-            _count_under(holder, facet["template_id"])
+            unsynced.append(item)
     for table, template_id in unread:
         holder = owned_by_table.get(table) or by_table.get(table)
         if holder is not None:
             _count_under(holder, template_id)
-    return by_table
+    return [*by_table.values(), *unsynced]
 
 
 async def _read_foreign_template(

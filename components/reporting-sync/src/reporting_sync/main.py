@@ -387,7 +387,16 @@ async def _recreate_registered_views(pool: asyncpg.Pool) -> None:
     NOW. A view whose source tables have not been re-synced yet fails, is
     logged, and comes back after the next reporting rebuild touches its
     namespace — or via the app's bootstrap re-registration, which remains
-    the authoritative recovery after a full reset. Never blocks startup.
+    the authoritative recovery after a full reset.
+
+    It does not hold up the HTTP startup: the service is up and /health and
+    /status keep answering while it runs. The PostgreSQL bring-up does wait
+    for it — it runs before the pools are stored, so nothing that needs a
+    pool runs yet. A namespace whose schema is missing is ensured first, and
+    that wait on the schema's advisory lock has no timeout: a namespace drop
+    counts every table's rows while holding it. A namespace that fails is
+    logged and skipped; the _wip_views listing is not per namespace, so a
+    failure there fails the whole bring-up attempt, which is retried.
     """
     sm = SchemaManager(pool)
     async with pool.acquire() as conn:
