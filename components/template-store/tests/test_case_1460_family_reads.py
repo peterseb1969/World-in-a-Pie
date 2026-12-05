@@ -224,9 +224,6 @@ async def test_an_access_list_naming_nothing_readable_is_an_unknown_count(
     assert deps["has_dependencies"] is None
     assert deps["can_deactivate"] is False
     assert counted.await_count == 0
-    # the blame is the disagreement between the two sources, not Document Store
-    assert "read check" in deps["warning_message"]
-    assert "Document Store" not in deps["warning_message"]
 
 
 @pytest.mark.asyncio

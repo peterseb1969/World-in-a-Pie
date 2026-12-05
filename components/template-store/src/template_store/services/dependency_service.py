@@ -145,7 +145,14 @@ class DependencyService:
             warnings.append(unknown_reason)
 
         if warnings:
-            result.warning_message = "This template has dependencies: " + ", ".join(warnings)
+            # With has_dependencies None (unknown count, no children counted)
+            # nothing was established: say so instead of claiming dependencies.
+            lead = (
+                "Whether this template has dependencies could not be established: "
+                if result.has_dependencies is None
+                else "This template has dependencies: "
+            )
+            result.warning_message = lead + ", ".join(warnings)
 
         # Can only deactivate with no active children (documents can remain,
         # with force) and a document count that was actually taken. Counts
@@ -200,11 +207,12 @@ class DependencyService:
         that ``visible`` admits. That cross-check matters: the accessible-
         namespaces list and ``can_read`` are two caches of their own, so the one
         the count comes from is judged by the one the names are filtered by.
-        An admitted set that comes out empty counts nothing, and is not "no
-        documents": the door that passes ``counted_in`` has already read-gated
-        this template's own namespace, so an empty set means the two sources
-        disagree about what the caller can read, not that there is nothing to
-        count.
+        A ``counted_in`` naming no namespace stays unknown too: nothing was
+        listed, so no read check ran and no count could be taken. An admitted
+        set that comes out empty counts nothing, and is not "no documents": the
+        door that passes ``counted_in`` has already read-gated this template's
+        own namespace, so an empty set means the two sources disagree about
+        what the caller can read, not that there is nothing to count.
         """
         if counted_in is None:
             try:
@@ -212,7 +220,15 @@ class DependencyService:
             except Exception:
                 return -1, "Could not check document count (Document Store unavailable)"
 
-        namespaces = await cls._admitted_namespaces(counted_in, visible)
+        listed = list(dict.fromkeys(counted_in))
+        if not listed:
+            # No namespace was ever listed, so no read check ran: the reason
+            # must not blame one.
+            return -1, (
+                "Could not check document count (the caller's accessible-namespace "
+                "list named no namespace)"
+            )
+        namespaces = await cls._admitted_namespaces(listed, visible)
         if not namespaces:
             return -1, (
                 "Could not check document count (no listed namespace passed the read check)"
