@@ -149,7 +149,8 @@ def unregister_app(
     registers the app. Each such file is removed, so no registration of
     `name` is left for an install to read. `<name>.yaml` is removed too when
     it names no app (unreadable, which installs skip); one that names another
-    app is that app's registration and stays.
+    app is that app's registration and stays. A `<name>.yaml` that is a
+    directory is no registration — `read_registry` skips it — and stays.
 
     Silent and idempotent when there is none — the operator can re-run
     `unregister-app NAME` without worrying about prior state.
@@ -168,7 +169,8 @@ def unregister_app(
         return False
     entries = [
         f for f in sorted(target.glob("*.yaml"))
-        if _names(f) == name or (f.name == f"{name}.yaml" and _names(f) is None)
+        if f.is_file()
+        and (_names(f) == name or (f.name == f"{name}.yaml" and _names(f) is None))
     ]
     for entry_file in entries:
         entry_file.unlink()

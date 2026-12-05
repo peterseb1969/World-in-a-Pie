@@ -329,7 +329,8 @@ def _dev_render_notes(
     """What the dev render tells the operator: each mounted component that
     does not reload (an edit needs a restart), each --app-source app built
     from its production Dockerfile for want of a Dockerfile.dev, and each
-    whose checkout has neither, which cannot build."""
+    whose checkout has neither, so the render names no Dockerfile for its
+    build."""
     notes: list[str] = []
     install = deployment.metadata.name
     if source_mount:
@@ -351,8 +352,9 @@ def _dev_render_notes(
         if not (path / "Dockerfile").is_file():
             notes.append(
                 f"{a.metadata.name}: {path} has neither a Dockerfile.dev nor a Dockerfile, "
-                "so its dev build will fail. Add a Dockerfile.dev for a dev server, or point "
-                "--app-source at the app's checkout."
+                "so the dev build has no Dockerfile to build from — an engine that also reads "
+                "a Containerfile, as podman-compose does, may build from that. Add a "
+                "Dockerfile.dev for a dev server, or point --app-source at the app's checkout."
             )
         else:
             notes.append(

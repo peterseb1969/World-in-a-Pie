@@ -111,14 +111,13 @@ def test_every_uvicorn_image_pins_its_command(disc: Discovery) -> None:
 # only where they are news (CASE-1527, review of b04f72a2).
 
 
-def test_an_app_with_neither_dockerfile_is_noted_as_unbuildable(tmp_path: Path, disc: Discovery) -> None:
+def test_an_app_with_neither_dockerfile_is_noted(tmp_path: Path, disc: Discovery) -> None:
     checkout = tmp_path / "wip-kb"
     checkout.mkdir()
     notes = _render(tmp_path, disc, app_sources={"wip-kb": checkout}).notes
     mine = [n for n in notes if n.startswith("wip-kb:")]
     assert len(mine) == 1, notes
     assert "neither a Dockerfile.dev nor a Dockerfile" in mine[0]
-    assert "will fail" in mine[0]
 
 
 def _deployment(tmp_path: Path, disc: Discovery):

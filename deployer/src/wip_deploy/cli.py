@@ -94,7 +94,7 @@ from wip_deploy.spec.deployment import (
     SpecAPIKey,
 )
 from wip_deploy.spec.validators import validate_all
-from wip_deploy.tls_trust import Untrusted
+from wip_deploy.tls_trust import Untrusted, anchor_from_cluster
 
 app = typer.Typer(
     help="WIP declarative deployer (v2).",
@@ -1800,13 +1800,17 @@ def verify(
             if canary_key_file is not None
             else read_canary_key(resolved_dir, previous)
         )
-        # A self-signed k8s install's trust anchor is the certificate in its
-        # TLS Secret, read with kubectl from the cluster the install records.
-        # A cluster that cannot be selected leaves the live checks not run,
-        # reported with every other check, as a missing anchor does.
+        # Only a self-signed install's trust anchor is the certificate in its
+        # TLS Secret, read with kubectl from the cluster the install records;
+        # `letsencrypt` and `external` anchor on the system trust store and
+        # `internal` on the Caddy CA, so they select no cluster here. A cluster
+        # that cannot be selected leaves a self-signed install's live checks not
+        # run, reported with every other check, as a missing anchor does.
         from wip_deploy.check_app import CheckResult
 
-        refused = _select_cluster(previous, mutating=False)
+        refused = (
+            _select_cluster(previous, mutating=False) if anchor_from_cluster(previous) else None
+        )
         with _install_trust(previous) if refused is None else contextlib.nullcontext(
             Untrusted(
                 f"the install's cluster could not be selected ({refused}), and "
