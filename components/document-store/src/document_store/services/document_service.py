@@ -4477,7 +4477,7 @@ class DocumentService:
         its failure. Its file references were counted before the insert; a row
         that is not written releases them. A row that may still be stored (a
         duplicate key whose retry failed: another writer holds that key; or a
-        failed insert the store could not account for) adds its document to
+        failed insert whose landing is unknown) adds its document to
         ``uncertain``."""
         document = plan.document
         if err.get("code") == 11000:
@@ -4531,12 +4531,14 @@ class DocumentService:
         self, namespace: str, chunk: list["_PlannedWrite"], exc: Exception,
     ) -> dict[int, dict]:
         """The rows of a chunk whose insert_many raised (connection, step-down,
-        timeout) that are not stored, keyed by position in the chunk, each
-        refused with the failure: which rows landed is unknown, so ask. A row
-        landed when the row this write planned, by its own _id, is stored: a
-        row another write stored at the same (document_id, version) is not
-        this one. If the store cannot be asked either, every row of the chunk
-        is refused, saying it may have been stored."""
+        timeout) that the store does not show as stored, keyed by position in
+        the chunk, each refused with the failure and may_have_landed: the
+        store may still be applying the batch when the connection broke, so a
+        row it does not show may yet land, and its entry is kept. A row is
+        shown stored when the row this write planned, by its own _id, is
+        stored: a row another write stored at the same (document_id, version)
+        is not this one. If the store cannot be asked either, every row of
+        the chunk is refused the same way."""
         logger.exception("Bulk insert of %d documents failed", len(chunk))
         coll = Document.get_motor_collection()
         ids = [p.document.id for p in chunk]
@@ -4560,7 +4562,9 @@ class DocumentService:
                 for offset in range(len(chunk))
             }
         return {
-            offset: {"errmsg": str(exc)}
+            offset: {"errmsg": f"{exc}; whether this document was stored "
+                               "is unknown, read it before sending it again",
+                     "may_have_landed": True}
             for offset, plan in enumerate(chunk)
             if plan.document.id not in landed
         }
