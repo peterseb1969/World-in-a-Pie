@@ -38,7 +38,7 @@ podman. `--tag` names the image set; without it every WIP image resolves to
 [podman quickstart](../podman/README.md) names the recommended multi-arch
 image set and how to list the published ones.
 
-The runtime is **recorded with the install** (in its saved `deployment.deployer-state`, as `spec.runtime`). Every later verb — `redeploy`, `status`, `stop`, `start`, `rebuild`, `restart`, `up`, `remove-app`, `nuke`, `export-ca` — drives the recorded runtime, so a host with both podman and docker installed never mixes them within one install. To re-specify an existing install's runtime, pass `--runtime` to `install` again (a re-run that would change it aborts unless `--reconcile` is given, the same guard as any identity field).
+The runtime is **recorded with the install** (in its saved `deployment.deployer-state`, as `spec.runtime`). Every later verb — `redeploy`, `status`, `stop`, `start`, `rebuild`, `restart`, `up`, `remove-app`, `nuke`, `export-ca` — drives the recorded runtime, so a host with both podman and docker installed never mixes them within one install. An existing install's runtime does not change: `install` refuses another `--runtime` for it, `--reconcile` included, because the old runtime's containers and volumes would stay behind where no verb reaches them. To move an install to the other runtime, remove it with `wip-deploy nuke --name <install>` (it acts on the recorded runtime) and install it again with the new `--runtime`; its data does not move with it.
 
 An install saved before the runtime field existed is read as **podman** — the only runtime it could have been made with.
 
@@ -48,7 +48,7 @@ An install saved before the runtime field existed is read as **podman** — the 
 
 - **No podman-machine tuning.** The journal-cap and log-level tune (`scripts/podman-machine-tune.sh`) is a podman-machine concern; the deployer skips its healthcheck log note on a docker install. Docker's log driver and size are daemon settings, set on the host if you want them capped.
 - **GHCR credentials live in `~/.docker/config.json`.** The deployer does not manage registry login on either runtime; a private image pull uses whatever credentials your docker already holds (`docker login ghcr.io`). Podman keeps its own in `~/.config/containers/auth.json`.
-- **`nuke --purge-all` sweeps every runtime on the host.** It is host-wide, so it removes `wip-*` containers, volumes, networks and images from both podman and docker when both are installed. The **pod** sweep is podman's — docker has no pods, so a docker-only host has none to remove.
+- **`nuke --purge-all` sweeps every runtime on the host.** It is host-wide, so it removes `wip-*` containers and networks from both podman and docker when both are installed, and their volumes with `--remove-data` and images with `--remove-images`. The **pod** sweep is podman's — docker has no pods, so a docker-only host has none to remove.
 - **Container naming, listing, healthchecks and the stale-container wipe are the same.** Both compose tools set the `com.docker.compose.project` label the deployer filters on, and containers get explicit names.
 
 ---

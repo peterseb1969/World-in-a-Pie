@@ -12,7 +12,9 @@ instead of podman-compose. The runtime is recorded with the install
 `stop`, `start`, `rebuild`, `restart`, `up`, the app and module mutations,
 and the scoped `nuke` and `export-ca` — drive that recorded runtime, so a
 host with both podman and docker installed never mixes them within one
-install. (`nuke --purge-all` is host-wide by design: it sweeps every runtime
+install. An existing install's runtime does not change: `install` refuses
+another `--runtime` for it, `--reconcile` included; remove it with `nuke`
+first. (`nuke --purge-all` is host-wide by design: it sweeps every runtime
 on the host, and its pod sweep is podman's, since docker has no pods.)
 
 Supported host shapes: rootful `docker compose` on Linux and Docker Desktop

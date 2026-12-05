@@ -1418,6 +1418,7 @@ def install(
         )
         raise typer.Exit(2)
     if previous is not None:
+        _refuse_runtime_change(previous, deployment, name)
         dropped_apps, dropped_modules = _diff_spec_for_drops(previous, deployment)
         drifted = _diff_spec_for_identity_drift(previous, deployment)
         if (dropped_apps or dropped_modules or drifted) and not reconcile:
@@ -8026,6 +8027,27 @@ _DRIFT_ABSENT = object()
 # fact from one absent before this run, and reading "(not present before this
 # run)" on the new side states it backwards.
 _DRIFT_REMOVED = object()
+
+
+def _refuse_runtime_change(previous: Deployment, current: Deployment, name: str) -> None:
+    """Refuse an install that would move an existing install to another
+    container runtime, `--reconcile` included. The apply drives only the new
+    runtime: the old runtime's containers keep running (holding the install's
+    ports) and its volumes keep the data, and every later verb acts on the
+    new runtime alone, so nothing could reach the old stack again. The k8s
+    target drives no local runtime and is not compared."""
+    old, new = previous.spec.runtime, current.spec.runtime
+    if previous.spec.target == "k8s" or current.spec.target == "k8s" or old == new:
+        return
+    typer.echo(
+        f"error: install '{name}' runs on {old}; --runtime {new} would leave its "
+        f"{old} containers running and its data in {old}'s volumes, where no "
+        "wip-deploy verb reaches them. An install's runtime does not change, "
+        f"--reconcile included. Remove it with `wip-deploy nuke --name {name}` "
+        f"(it acts on {old}), then install again with --runtime {new}.",
+        err=True,
+    )
+    raise typer.Exit(2)
 
 
 def _diff_spec_for_identity_drift(
