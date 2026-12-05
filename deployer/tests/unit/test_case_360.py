@@ -152,7 +152,7 @@ class TestExportCaddyInternalCA:
     def test_raises_when_podman_missing(self) -> None:
         with (
             patch("wip_deploy.apply.shutil.which", return_value=None),
-            pytest.raises(ExportCAError, match="neither podman nor docker"),
+            pytest.raises(ExportCAError, match="podman is not on PATH"),
         ):
             export_caddy_internal_ca("wip-caddy")
 
@@ -188,20 +188,19 @@ class TestExportCaddyInternalCA:
             with pytest.raises(ExportCAError, match="empty"):
                 export_caddy_internal_ca("wip-caddy")
 
-    def test_docker_is_used_when_podman_is_absent(self) -> None:
-        """The apply path falls back to docker; reading the CA does too, so an
-        internal-TLS install on a docker-only host gets its trust anchor."""
+    def test_docker_alone_is_not_a_runtime(self) -> None:
+        """wip-deploy requires podman; a docker-only host gets the
+        not-on-PATH error, not a docker call."""
         def which(name: str) -> str | None:
             return "/usr/bin/docker" if name == "docker" else None
 
-        with patch("wip_deploy.apply.shutil.which", side_effect=which), \
-             patch("wip_deploy.export_ca.subprocess.run") as run:
-            run.side_effect = [
-                self._ps_mock(running=True),
-                self._exec_mock(success=True),
-            ]
-            assert export_caddy_internal_ca("wip-caddy") == _FAKE_PEM
-        assert [c[0][0][0] for c in run.call_args_list] == ["docker", "docker"]
+        with (
+            patch("wip_deploy.apply.shutil.which", side_effect=which),
+            patch("wip_deploy.export_ca.subprocess.run") as run,
+            pytest.raises(ExportCAError, match="podman is not on PATH"),
+        ):
+            export_caddy_internal_ca("wip-caddy")
+        run.assert_not_called()
 
     def test_a_longer_name_holding_the_container_name_is_not_it(self) -> None:
         with patch("wip_deploy.apply.shutil.which", return_value="/usr/bin/podman"), \

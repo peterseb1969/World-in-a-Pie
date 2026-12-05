@@ -86,7 +86,9 @@ class TestStopAndRemoveContainer:
         assert cmd[:3] == ["podman", "rm", "-f"]
         assert cmd[-1] == "pi-a_wip-react-console"
 
-    def test_falls_back_to_docker_when_no_podman(self) -> None:
+    def test_docker_alone_is_silent(self) -> None:
+        """wip-deploy requires podman: with only docker on PATH the call
+        is a silent no-op, never a docker call."""
         def which_stub(name: str) -> str | None:
             return "/usr/local/bin/docker" if name == "docker" else None
 
@@ -94,14 +96,12 @@ class TestStopAndRemoveContainer:
             patch("wip_deploy.apply.shutil.which", side_effect=which_stub),
             patch("wip_deploy.apply.subprocess.run") as mock_run,
         ):
-            mock_run.return_value = MagicMock(returncode=0)
             stop_and_remove_container("pi-a", "kb")
 
-        cmd = mock_run.call_args_list[0].args[0]
-        assert cmd[0] == "docker"
+        mock_run.assert_not_called()
 
     def test_silent_when_no_container_runtime(self) -> None:
-        """No podman and no docker — silent no-op, doesn't raise."""
+        """No podman on PATH — silent no-op, doesn't raise."""
         with (
             patch("wip_deploy.apply.shutil.which", return_value=None),
             patch("wip_deploy.apply.subprocess.run") as mock_run,

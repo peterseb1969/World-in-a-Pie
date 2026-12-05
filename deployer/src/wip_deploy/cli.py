@@ -6966,7 +6966,7 @@ PRESETS — pick one, then tweak with --add NAME / --remove NAME / --app NAME
   full       analytics + files (Garage) + ingest (NATS streaming)
 
 TARGETS
-  compose   production-style podman-compose / docker-compose deployment
+  compose   production-style podman-compose deployment
   dev       hot-reload for local development (compose + bind-mounts + --reload)
   k8s       Kubernetes manifests (Ingress + Deployment + Service)
 

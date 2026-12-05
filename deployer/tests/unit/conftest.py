@@ -44,15 +44,13 @@ def podman() -> None:
 
 @pytest.fixture
 def container_runtime() -> str:
-    """The container CLI to drive, podman preferred as the product code prefers it.
-
-    Skip unless one answers, rather than run the test against a runtime that
-    cannot reply: the assertions here are about what the runtime accepts.
-    """
-    for cli in ("podman", "docker"):
-        if _runtime_answers(cli):
-            return cli
-    pytest.skip("needs a container runtime that answers")
+    """The container CLI the product code drives: podman, the only runtime
+    wip-deploy supports. Skip unless a podman answers, rather than run the
+    test against a runtime that cannot reply: the assertions here are about
+    what the runtime accepts."""
+    if not _runtime_answers("podman"):
+        pytest.skip("needs a podman that answers")
+    return "podman"
 
 
 @pytest.fixture(autouse=True)

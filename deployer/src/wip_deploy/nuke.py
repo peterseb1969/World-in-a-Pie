@@ -34,7 +34,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wip_deploy.apply import PODMAN_COMPOSE_PARALLEL
+from wip_deploy.apply import ApplyError, _detect_compose_cmd
 from wip_deploy.kube import DELETE_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS, kubectl
 from wip_deploy.naming import NETWORK_KEY
 
@@ -148,7 +148,10 @@ def nuke_install_dir(
     networks = _networks_in_compose(compose_file)
 
     report = NukeReport(dry_run=dry_run)
-    cmd_prefix = _detect_compose_cmd()
+    try:
+        cmd_prefix = _detect_compose_cmd()
+    except ApplyError as e:
+        raise NukeError(str(e)) from e
 
     if dry_run:
         report.compose_down_ran = True
@@ -575,14 +578,6 @@ def _podman(args: list[str]) -> subprocess.CompletedProcess[str]:
     if not shutil.which("podman"):
         raise NukeError("podman is not available on PATH")
     return subprocess.run(["podman", *args], check=False, capture_output=True, text=True)
-
-
-def _detect_compose_cmd() -> list[str]:
-    if shutil.which("podman-compose"):
-        return ["podman-compose", "--parallel", str(PODMAN_COMPOSE_PARALLEL)]
-    if shutil.which("docker"):
-        return ["docker", "compose"]
-    raise NukeError("neither podman-compose nor docker is available on PATH")
 
 
 def _remove_each(

@@ -76,20 +76,15 @@ class TestRemoveInstallContainers:
     @patch("wip_deploy.apply.subprocess.run")
     @patch(
         "wip_deploy.apply.shutil.which",
-        side_effect=lambda name: (
-            None if name == "podman" else "/usr/bin/docker" if name == "docker" else None
-        ),
+        side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None,
     )
-    def test_falls_back_to_docker(
+    def test_docker_alone_removes_nothing(
         self, _which: MagicMock, mock_run: MagicMock
     ) -> None:
-        mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="pi-a_wip-registry\n", stderr=""),
-            MagicMock(returncode=0, stdout="", stderr=""),
-        ]
+        """wip-deploy requires podman: with only docker on PATH the wipe
+        is a silent no-op, never a docker call."""
         _remove_install_containers("pi-a", keep=None)
-        for call in mock_run.call_args_list:
-            assert call.args[0][0] == "docker"
+        mock_run.assert_not_called()
 
     @patch("wip_deploy.apply.subprocess.run")
     @patch("wip_deploy.apply.shutil.which", **_PODMAN)

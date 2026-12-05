@@ -40,19 +40,25 @@ class ExportCAError(Exception):
     """
 
 
+_NO_PODMAN_MESSAGE = (
+    "podman is not on PATH. wip-deploy export-ca needs it to read from "
+    "the running wip-caddy container."
+)
+
+
 def _runtime() -> str | None:
     """The container runtime CLI the apply path drives (`apply.runtime_cli`:
-    the one matching the compose command), else None. Both podman and docker
-    take the ps, inspect and exec calls below unchanged."""
+    podman, the only supported runtime), else None."""
     from .apply import runtime_cli
 
     return runtime_cli()
 
 
 def _podman(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:
-    """One container-runtime call (podman, else docker), bounded: a hung
-    socket would hang export-ca."""
-    runtime = _runtime() or "podman"
+    """One podman call, bounded: a hung socket would hang export-ca."""
+    runtime = _runtime()
+    if runtime is None:
+        raise ExportCAError(_NO_PODMAN_MESSAGE)
     try:
         return subprocess.run(
             [runtime, *args], check=False, capture_output=True, text=text,
@@ -86,9 +92,8 @@ def export_caddy_internal_ca(
 ) -> bytes:
     """Read the Caddy internal-CA root cert from a running container.
 
-    Uses `<runtime> exec <container> cat <path>` (podman, else docker)
-    rather than `cp`, so the output is the raw PEM bytes (cp would produce a
-    tar stream).
+    Uses `podman exec <container> cat <path>` rather than `cp`, so the
+    output is the raw PEM bytes (cp would produce a tar stream).
 
     Returns:
         PEM-encoded certificate bytes.
@@ -100,10 +105,7 @@ def export_caddy_internal_ca(
             install has no CA on disk).
     """
     if _runtime() is None:
-        raise ExportCAError(
-            "neither podman nor docker is on PATH. wip-deploy export-ca "
-            "needs one to read from the running wip-caddy container."
-        )
+        raise ExportCAError(_NO_PODMAN_MESSAGE)
 
     # Container-running check first — gives a much clearer error than
     # falling through to `exec` against a non-existent container.
