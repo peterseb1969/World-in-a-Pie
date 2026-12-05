@@ -86,11 +86,12 @@ templates as follows.
    is decided before the alignment and writes nothing, so it pins no version
    and is not counted.
 4. **History versions are not definitions to add.** An archive version that
-   no arriving document pins (normally the source's retired history, or a
-   draft nobody activated) is neither compared nor added, whatever its
-   status. The versions decided are the ones arriving documents pin, and the
-   versions of aligned templates those name (an `extends_version`, a
-   `template_ref_version`), transitively. Among them, a target draft is never
+   no arriving document pins, either directly or through a version reference
+   (normally the source's retired history, or a draft nobody activated) is
+   neither compared nor added, whatever its status. The versions decided are
+   the ones arriving documents pin, and the versions of aligned templates
+   those name (an `extends_version`, a `template_ref_version`), transitively.
+   Among them, a target draft is never
    a version to map onto, and an archived draft is refused (no document can
    be written against a draft, so an archive that holds one in scope — pinned,
    or named by a version that is — does not hold what it claims). See *Settling
