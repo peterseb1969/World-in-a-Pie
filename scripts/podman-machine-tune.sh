@@ -115,6 +115,11 @@ $jc --disk-usage
 # Each drop-in is checked by asking systemd what the unit now reads. The run
 # fails when a unit reads another level (a drop-in of higher precedence sets
 # it) or when no podman.service took the setting at all.
+#
+# A user unit this shell cannot check does not fail the run on its own: the
+# system unit may have taken the setting. Both skips are said on stdout under
+# one shared opening, which the script reads back so its closing line can name
+# the skip.
 # shellcheck disable=SC2016  # expanded on the podman host by on_host, never here
 LOG_LEVEL_SNIPPET='
 set -e
@@ -153,10 +158,10 @@ if systemctl --user show-environment >/dev/null 2>&1; then
     if systemctl --user cat podman.service >/dev/null 2>&1; then
         check --user "user unit"
     else
-        echo "the user manager has no podman.service: the user drop-in waits for one" >&2
+        echo "the user unit is not checked: the user manager has no podman.service, so its drop-in waits for one"
     fi
 else
-    echo "no systemd user manager answers here: user unit left unchanged" >&2
+    echo "the user unit is not checked: no systemd user manager answers here, so the unit is left unchanged"
 fi
 left=0
 for scope in --user ""; do
@@ -247,9 +252,16 @@ echo "== before"
 run "$MEASURE_SNIPPET" || echo "(no before-count)"
 echo "== podman service log level"
 # A log level not set fails the run at the end: the steps below do not
-# depend on it.
+# depend on it. The step's stdout is also kept in a file, so the closing line
+# can name a user unit this step skipped.
 LOG_LEVEL_FAILED=0
-run "$LOG_LEVEL_SNIPPET" || LOG_LEVEL_FAILED=1
+USER_UNIT_SKIPPED=0
+log_level_capture="$(mktemp)"
+run "$LOG_LEVEL_SNIPPET" | tee "$log_level_capture" || LOG_LEVEL_FAILED=1
+if grep -q "^the user unit is not checked" "$log_level_capture"; then
+    USER_UNIT_SKIPPED=1
+fi
+rm -f "$log_level_capture"
 echo "== podman events and container logs"
 run "$EVENTS_SNIPPET"
 if [ -n "$JOURNAL_MAX" ]; then
@@ -260,4 +272,8 @@ if [ "$LOG_LEVEL_FAILED" = 1 ]; then
     echo "== done, except the podman service's log level (see above)" >&2
     exit 1
 fi
-echo "== done. Measure again in 10 minutes or more: $0 --measure"
+skipped_note=""
+if [ "$USER_UNIT_SKIPPED" = 1 ]; then
+    skipped_note=" The podman user unit was not checked (see above)."
+fi
+echo "== done.$skipped_note Measure again in 10 minutes or more: $0 --measure"

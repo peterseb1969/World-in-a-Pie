@@ -12,7 +12,10 @@ user manager only when told; `show` reads back the drop-in written) and
   the user cannot, and not at all when neither works. It changes nothing, so
   it is refused together with --journal-max.
 - The podman.service drop-ins are checked by asking systemd what the unit now
-  reads: another level, or no unit that took it, fails the run.
+  reads: another level, or no unit that took it, fails the run. A user unit the
+  shell cannot check — no systemd manager answers, or the manager has no
+  podman.service — is said on stdout and named in the closing line; the skip
+  itself does not fail the run.
 - The containers.conf drop-ins are checked by asking podman what it now reads:
   a read that fails gets them removed again, a read of other values fails the
   run and keeps them, and a warning on stderr changes neither.
@@ -205,7 +208,20 @@ class TestTheLogLevelIsChecked:
         proc, _, _ = _run(tmp_path, STUB_SYSTEM_UNIT="0", STUB_USER_MANAGER="1")
         assert proc.returncode == 0, proc.stderr
         assert "podman service log level: warn (user unit)" in proc.stdout
+        assert "was not checked" not in proc.stdout
         assert (tmp_path / ".config/systemd/user/podman.service.d/wip-log-level.conf").is_file()
+
+    def test_a_host_with_no_user_manager_passes_and_names_the_skip(self, tmp_path):
+        # a root or sudo shell, or a non-login session: the system unit is the
+        # right one there, so the run passes and says what it could not check
+        proc, _, _ = _run(tmp_path, STUB_USER_MANAGER="0")
+        assert proc.returncode == 0, proc.stderr
+        assert "podman service log level: warn (system unit)" in proc.stdout
+        assert "the user unit is not checked: no systemd user manager answers here" in proc.stdout
+        # stdout's, not stderr's: a run whose output was captured still ends on
+        # a line that names the skip
+        assert "the user unit is not checked" not in proc.stderr
+        assert "== done. The podman user unit was not checked (see above)." in proc.stdout
 
     def test_a_unit_reading_another_level_fails_the_run(self, tmp_path):
         proc, conf_d, _ = _run(tmp_path, STUB_SHOW_ENV="LOGGING=--log-level=info")
@@ -224,7 +240,7 @@ class TestTheLogLevelIsChecked:
     def test_a_user_manager_without_the_unit_is_not_counted(self, tmp_path):
         proc, _, _ = _run(tmp_path, STUB_SYSTEM_UNIT="0", STUB_USER_MANAGER="1", STUB_USER_UNIT="0")
         assert proc.returncode == 1
-        assert "the user manager has no podman.service" in proc.stderr
+        assert "the user unit is not checked: the user manager has no podman.service" in proc.stdout
         assert "no podman.service took the log level" in proc.stderr
 
 
