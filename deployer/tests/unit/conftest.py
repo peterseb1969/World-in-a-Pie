@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import functools
+import os
 import shutil
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -50,6 +52,29 @@ def container_runtime() -> str:
     if not _runtime_answers("podman"):
         pytest.skip("needs a podman that answers")
     return "podman"
+
+
+_REAL_HOME = os.environ.get("HOME")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test reaches the real home directory through `Path.home()`.
+
+    The deployer finds every install under `Path.home() / ".wip-deploy"`, and
+    `nuke --purge-all --remove-data` deletes the saved spec of each one there:
+    a unit test that called it without `install_root` deleted every install's
+    saved spec on the machine running the suite. `Path.home()` answers a
+    fresh temporary directory instead, or the `HOME` a test sets itself. The
+    `HOME` variable is left alone, so a live test's podman subprocess still
+    finds its machine connection."""
+    fake = tmp_path_factory.mktemp("home")
+
+    def home(cls: type[Path]) -> Path:
+        env = os.environ.get("HOME")
+        return Path(env) if env and env != _REAL_HOME else fake
+
+    monkeypatch.setattr(Path, "home", classmethod(home))
 
 
 @pytest.fixture(autouse=True)

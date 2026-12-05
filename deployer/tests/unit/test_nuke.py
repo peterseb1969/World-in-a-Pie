@@ -269,7 +269,7 @@ class TestPurgeAll:
         assert call_log == []
 
     def test_live_run_invokes_destructive_commands(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         call_log: list[tuple[str, ...]] = []
 
@@ -289,7 +289,7 @@ class TestPurgeAll:
         monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
-        nuke_purge_all(remove_data=False)
+        nuke_purge_all(remove_data=False, install_root=tmp_path)
 
         # Exactly two destructive calls: rm containers, pod rm — through podman.
         cmds = [c[1] for c in call_log]
@@ -297,7 +297,7 @@ class TestPurgeAll:
         assert all(c[0] == "podman" for c in call_log)
 
     def test_no_remove_data_skips_volume_scan(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         queried: list[str] = []
 
@@ -312,7 +312,7 @@ class TestPurgeAll:
             lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
         )
 
-        nuke_purge_all(remove_data=False)
+        nuke_purge_all(remove_data=False, install_root=tmp_path)
 
         # ps, pod, network scanned; volume not (no --remove-data)
         assert "ps" in queried
@@ -321,7 +321,7 @@ class TestPurgeAll:
         assert "volume" not in queried
 
     def test_a_docker_only_host_is_swept_too(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """purge-all is host-wide: a host with only docker sweeps docker,
         and never a pod (docker has none)."""
@@ -341,7 +341,7 @@ class TestPurgeAll:
             lambda cmd, **kw: __import__("subprocess").CompletedProcess(cmd, 0),
         )
 
-        nuke_purge_all(remove_data=True)
+        nuke_purge_all(remove_data=True, install_root=tmp_path)
 
         # Every scan runs against docker; no pod scan (podman's).
         assert all(rt == "docker" for rt, _ in queried)
@@ -640,7 +640,7 @@ class TestNukeInstallDirRemoveImages:
 
 class TestPurgeAllImagesNetworks:
     def test_remove_images_collects_wip_images(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "ps":
@@ -677,7 +677,7 @@ class TestPurgeAllImagesNetworks:
         monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
-        report = nuke_purge_all(remove_images=True)
+        report = nuke_purge_all(remove_images=True, install_root=tmp_path)
 
         # All three wip-* images filtered in, mongo/postgres filtered out.
         assert sorted(report.images_removed) == [
@@ -691,7 +691,7 @@ class TestPurgeAllImagesNetworks:
         assert len(net_calls) == 1
 
     def test_dry_run_does_not_invoke_rmi(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def fake_ls_names(runtime, args):  # type: ignore[no-untyped-def]
             if args[0] == "images":
@@ -715,7 +715,7 @@ class TestPurgeAllImagesNetworks:
         monkeypatch.setattr("wip_deploy.nuke._ls_names", fake_ls_names)
         monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
 
-        report = nuke_purge_all(remove_images=True, dry_run=True)
+        report = nuke_purge_all(remove_images=True, dry_run=True, install_root=tmp_path)
 
         # Reported but not actually removed.
         assert report.images_removed == ["registry:dev"]
