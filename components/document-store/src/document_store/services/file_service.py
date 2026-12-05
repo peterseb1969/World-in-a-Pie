@@ -160,13 +160,15 @@ async def _restriction_refusal(
 async def stored_allowed_templates(file_doc: File) -> list[str] | None:
     """A stored file's ``allowed_templates`` as canonical template ids.
 
-    A row written by a current upload or PATCH holds ids; one stored before
-    that, or restored from an older archive, can still hold values. Comparing
-    such a row against a document's canonical id by spelling would refuse the
+    A row written by a current upload or PATCH holds ids — and an id is not
+    bound to one template for the row's life: the Registry merges two template
+    entries into one, after which the merged-away id resolves to the survivor
+    (`docs/uniqueness-and-identity.md`, "ID Merging"). Comparing the stored
+    list against a document's canonical id by spelling would then refuse the
     very template the entry names, so the entries are resolved on every use —
     through the Registry, in the file's namespace — and never written back:
     the validation stage that reads this is shared by the dry-run validation
-    doors, which persist nothing. Nothing rewrites such a row into ids; this
+    doors, which persist nothing. Nothing rewrites a row's entries; this
     resolution is what makes it enforce what it names. Inside a request that
     may write, the Registry is asked every time (a write never reads the
     resolve cache); outside one, a cached answer may serve.
@@ -1082,9 +1084,9 @@ class FileService:
             return False, f"File type '{file_doc.content_type}' not allowed. Allowed: {allowed_types}", None
 
         # The file's own restriction: the canonical ids of the templates whose
-        # documents may use it (None = any). The stored entries are read as ids
-        # even on a row that still holds values, so the restriction means the
-        # same whatever the row's spelling (stored_allowed_templates).
+        # documents may use it (None = any). The stored entries are resolved on
+        # every read, so an entry whose template was merged into another still
+        # restricts the template that holds it (stored_allowed_templates).
         refused = await _restriction_refusal(file_doc, template_id, check_template_restriction)
         if refused is not None:
             return False, refused, None

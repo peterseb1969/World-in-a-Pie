@@ -21,6 +21,9 @@ whose list does not name the document's template. So a row that still holds
 values — stored before writes resolved ids, or restored from an older
 archive — restricts exactly the templates its values name.
 
+The resolve also follows a Registry merge of two templates: an entry whose
+template was merged into another restricts the template that now holds it.
+
 **Who notices:** an install carrying such rows keeps them as they are. File
 responses echo the stored list, so `GET /files` and `GET /files/{file_id}`
 report values for those rows where the startup task used to report ids after
