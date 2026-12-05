@@ -22,15 +22,21 @@ v2.0 one, and writes one this release's restore accepts:
   again;
 - each non-draft template version gets `referent_identity_paths`, worked out
   from the templates in the archive;
-- each document's identity synonym is qualified by its template
+- each document's bare identity synonym is qualified by its template
   (`{"@template": …}`).
 
 It works offline and keeps format 3.0. It refuses an archive that already
-carries namespace ids or states format 3.1 or later. It also refuses an
-archive with a template version whose identity path ends at a term field
-inside a nested template (`address.country`), and names those versions:
-v2.1.0 did not resolve nested term fields, so their documents' identity
-cannot be brought to this release's rule. That data does not come forward.
+carries namespace ids or states format 3.1 or later. It also refuses, naming
+what it found:
+
+- an archive with a template version whose identity path ends at a term or
+  reference field inside a nested template (`address.country`). v2.1.0
+  resolved neither inside a nested template, so those documents' identity
+  cannot be brought to this release's rule. That data does not come forward;
+- an archive with a document whose identity fields come from a template the
+  archive does not carry, whether its own or an ancestor's. Whether its
+  identity synonym needs the qualifier cannot be told. Back up the
+  namespaces involved together, in one archive.
 
 A template version whose identity path runs into a parent or nested template
 the archive does not carry is left without `referent_identity_paths`, and the

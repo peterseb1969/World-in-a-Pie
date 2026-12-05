@@ -130,7 +130,7 @@ class TestRealV210Archive:
             for s in e["synonyms"]:
                 assert s["composite_key_hash"] == compute_composite_key_hash(s["composite_key"])
         assert report.synonyms_qualified == 7
-        assert report.entries_template_unknown == []
+        assert report.entries_identity_unknown == []
 
     def test_other_members_are_copied(self, tmp_path, archive):
         out = tmp_path / "out.zip"
@@ -222,6 +222,80 @@ class TestReferentPaths:
         report = convert_archive(src, out)
         assert "referent_identity_paths" not in _rows(out, "n", "templates")[0]
         assert report.namespaces_without_config == ["n"]
+
+
+SMALL_MANIFEST = {"format_version": "3.0", "namespaces": [
+    {"prefix": "n", "namespace_config": {"prefix": "n"}}]}
+
+
+class TestRefusals:
+    """Synthetic v2.1.0-shaped archives for the two refusals the fixture does
+    not reach."""
+
+    def _template(self, tid, value, fields, identity=(), extends=None, extends_version=None):
+        return {"namespace": "n", "template_id": tid, "value": value, "version": 1,
+                "status": "active", "fields": fields, "identity_fields": list(identity),
+                "extends": extends, "extends_version": extends_version}
+
+    @pytest.mark.parametrize("leaf", [
+        {"name": "r", "type": "reference", "reference_type": "term", "target_terminologies": ["T"]},
+        {"name": "r", "type": "reference", "reference_type": "document", "target_templates": ["X"]},
+    ])
+    def test_nested_reference_identity_is_refused(self, tmp_path, leaf):
+        """v2.1.0 resolved reference fields only at the top level, like term
+        fields, so a nested reference identity is refused too."""
+        nested = self._template("N", "NESTED", [leaf])
+        outer = self._template("O", "OUTER", [
+            {"name": "o", "type": "object", "template_ref": "N", "template_ref_version": 1},
+        ], identity=["o.r"])
+        src = tmp_path / "in.zip"
+        _write(src, SMALL_MANIFEST, {"namespaces/n/templates.jsonl": _jsonl(nested, outer)})
+
+        with pytest.raises(ValueError, match="term or reference field inside a nested template") as exc:
+            convert_archive(src, tmp_path / "out.zip")
+        assert "n:OUTER v1: o.r" in str(exc.value)
+
+    def test_identity_from_a_template_outside_the_archive_is_refused(self, tmp_path):
+        """C takes its identity from P, which the archive does not carry, and
+        one entry's own template is missing: neither synonym can be judged."""
+        child = self._template("C", "CHILD", [{"name": "k", "type": "string"}],
+                               extends="P", extends_version=1)
+        entries = [
+            {"entry_id": "D1", "entity_type": "documents", "namespace": "n",
+             "primary_composite_key": {"ns": "n", "template_id": "C", "identity_hash": "h"},
+             "synonyms": [{"composite_key": {"k": "v"}, "composite_key_hash": "x"}]},
+            {"entry_id": "D2", "entity_type": "documents", "namespace": "n",
+             "primary_composite_key": {"ns": "n", "template_id": "GONE", "identity_hash": "h"},
+             "synonyms": [{"composite_key": {"k": "w"}, "composite_key_hash": "y"}]},
+        ]
+        src = tmp_path / "in.zip"
+        _write(src, SMALL_MANIFEST, {
+            "namespaces/n/templates.jsonl": _jsonl(child),
+            "namespaces/n/registry_entries.jsonl": _jsonl(*entries),
+        })
+
+        with pytest.raises(ValueError, match="back up the namespaces those templates live in") as exc:
+            convert_archive(src, tmp_path / "out.zip")
+        assert "D1 (template C)" in str(exc.value)
+        assert "D2 (template GONE)" in str(exc.value)
+
+    def test_inherited_identity_in_the_archive_is_qualified(self, tmp_path):
+        parent = self._template("P", "PARENT", [{"name": "k", "type": "string"}], identity=["k"])
+        child = self._template("C", "CHILD", [], extends="P", extends_version=1)
+        entry = {"entry_id": "D1", "entity_type": "documents", "namespace": "n",
+                 "primary_composite_key": {"ns": "n", "template_id": "C", "identity_hash": "h"},
+                 "synonyms": [{"composite_key": {"k": "v"}, "composite_key_hash": "x"}]}
+        src = tmp_path / "in.zip"
+        _write(src, SMALL_MANIFEST, {
+            "namespaces/n/templates.jsonl": _jsonl(parent, child),
+            "namespaces/n/registry_entries.jsonl": _jsonl(entry),
+        })
+        out = tmp_path / "out.zip"
+
+        convert_archive(src, out)
+
+        [row] = _rows(out, "n", "registry_entries")
+        assert row["synonyms"][0]["composite_key"] == {"@template": "CHILD", "k": "v"}
 
 
 class TestInputs:

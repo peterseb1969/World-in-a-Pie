@@ -62,15 +62,20 @@ flat. For both inputs it then:
 - turns each term's `aliases` / `translations` into `names`;
 - gives each non-draft template version `referent_identity_paths`, worked out
   from the archive's own templates;
-- qualifies each document's identity synonym with `@template`.
+- qualifies each document's bare identity synonym with `@template`.
 
-The output stays format 3.0. The converter refuses an archive that already
-carries namespace ids or states format 3.1 or later, and one with a template
-version whose identity path ends at a term field inside a nested template
-(v2.1.0 never resolved those, so the documents' identity cannot be carried
-forward). A template version whose
-identity path runs into a template the archive does not carry is left
-without `referent_identity_paths`; the converter lists it. After restoring,
+The output stays format 3.0. The converter refuses an archive that:
+
+- already carries namespace ids or states format 3.1 or later;
+- has a template version whose identity path ends at a term or reference
+  field inside a nested template (v2.1.0 never resolved those, so the
+  documents' identity cannot be carried forward);
+- has a document whose identity fields come from a template the archive does
+  not carry (back up the namespaces involved together, in one archive).
+
+A template version whose identity path runs into a parent or nested template
+the archive does not carry is left without `referent_identity_paths`; the
+converter lists it. After restoring,
 run the document-store's `rehash-identities` maintenance pass: v2.1.0 hashed
 term and reference identity fields from their spelling.
 

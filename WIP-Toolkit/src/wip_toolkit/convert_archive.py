@@ -27,10 +27,16 @@ the 3.0 shape, which the restore upgrades.
 
 Offline (file in, file out) and one-way. Refuses an archive that is already
 current (format 3.1 or later, or a namespace config that has an id), an input
-it cannot read as either shape, and an archive with a template version whose
-identity path ends at a term field inside a nested template: v2.1.0 did not
-resolve nested term fields, so those documents' identity cannot be brought to
-today's rule.
+it cannot read as either shape, and two more:
+
+- an archive with a template version whose identity path ends at a term or
+  reference field inside a nested template: v2.1.0 resolved neither inside a
+  nested template, so those documents' identity cannot be brought to today's
+  rule;
+- an archive with a document whose identity fields cannot be read from the
+  archive (its template, or the ancestor its identity comes from, is not in
+  it): whether its synonym is bare cannot be told, and a bare one left in
+  place is either refused by the restore or written into the install.
 
 CLI:  python -m wip_toolkit.convert_archive OLD.zip NEW.zip
 """
@@ -79,11 +85,12 @@ class ConversionReport:
     templates_unclassified: list[str] = field(default_factory=list)
     synonyms_qualified: int = 0
     # "<ns>:<value> v<N>: <paths>" for each version whose identity runs into a
-    # nested term field; any one of them refuses the conversion.
-    templates_nested_term_identity: list[str] = field(default_factory=list)
-    # Document entries whose template the archive does not carry, so a bare
-    # identity synonym on them could not be qualified.
-    entries_template_unknown: list[str] = field(default_factory=list)
+    # term or reference field inside a nested template; any one of them
+    # refuses the conversion.
+    templates_nested_referent_identity: list[str] = field(default_factory=list)
+    # "<entry id> (template <id>)" for each document entry whose identity
+    # fields the archive cannot tell; any one of them refuses the conversion.
+    entries_identity_unknown: list[str] = field(default_factory=list)
 
 
 def new_namespace_id() -> str:
@@ -202,11 +209,6 @@ def _leaf_field(
     return _leaf_field(nested_fields, segments[1:], templates)
 
 
-def _is_term_field(field: dict[str, Any]) -> bool:
-    return field.get("type") == "term" or (
-        field.get("type") == "array" and field.get("array_item_type") == "term")
-
-
 def referent_identity_paths(row: dict[str, Any], templates: Templates) -> list[str]:
     """The version's identity paths whose value is a term or a reference, as
     the template store works them out when it writes a version. Raises
@@ -217,27 +219,28 @@ def referent_identity_paths(row: dict[str, Any], templates: Templates) -> list[s
             and is_referent_field(leaf)]
 
 
-def nested_term_identity_paths(row: dict[str, Any], templates: Templates) -> list[str]:
-    """The version's identity paths that end at a term field inside a nested
-    template. v2.1.0 did not resolve nested term fields, so a document's
-    stored identity cannot be brought to today's rule for these."""
-    identity, fields = _resolved(row, templates)
-    return [p for p in identity if "." in p
-            and (leaf := _leaf_field(fields, p.split("."), templates)) is not None
-            and _is_term_field(leaf)]
+def nested_referent_identity_paths(row: dict[str, Any], templates: Templates) -> list[str]:
+    """The version's identity paths that end at a term or reference field
+    inside a nested template. v2.1.0 resolved term and reference fields only
+    at the top level, so a document's stored identity cannot be brought to
+    today's rule for these."""
+    return [p for p in referent_identity_paths(row, templates) if "." in p]
 
 
 QUALIFIER_KEY = "@template"
 
 
-def _effective_identity(template_id: str, by_id: dict[str, dict[str, Any]]) -> list[str]:
+def _effective_identity(template_id: str, by_id: dict[str, dict[str, Any]]) -> list[str] | None:
     """A template's identity_fields, else its nearest ancestor's along
-    ``extends``; [] when the chain leaves the archive or has none."""
+    ``extends``; [] when the chain has none; None when the chain reaches a
+    template the archive does not carry before it finds one."""
     seen: set[str] = set()
     current: str | None = template_id
-    while current and current not in seen and current in by_id:
+    while current and current not in seen:
+        row = by_id.get(current)
+        if row is None:
+            return None
         seen.add(current)
-        row = by_id[current]
         if row.get("identity_fields"):
             return list(row["identity_fields"])
         current = row.get("extends")
@@ -252,19 +255,20 @@ def qualify_identity_synonyms(
 
     A synonym is bare when its keys are exactly its template's identity
     fields; it becomes ``{"@template": <template value>, **keys}`` with the
-    hash recomputed. Returns "qualified", "unchanged", or "unknown_template"
-    when the entry's template is not in the archive (its value is needed).
+    hash recomputed. Returns "qualified", "unchanged", or "unknown_identity"
+    when the archive does not carry the entry's template or the ancestor its
+    identity comes from, so its identity fields cannot be told.
     """
     template_id = (entry.get("primary_composite_key") or {}).get("template_id")
     if not isinstance(template_id, str):
         return "unchanged"  # an append-only document: no identity, no such synonym
-    template = by_id.get(template_id)
-    if template is None:
-        return "unknown_template"
-    keys = set(_effective_identity(template_id, by_id))
+    identity = _effective_identity(template_id, by_id)  # None also when the template is missing
+    if identity is None:
+        return "unknown_identity"
+    keys = set(identity)
     bare = [s for s in entry.get("synonyms") or [] if keys and _is_bare(s, keys)]
     for syn in bare:
-        syn["composite_key"] = {QUALIFIER_KEY: template.get("value"), **syn["composite_key"]}
+        syn["composite_key"] = {QUALIFIER_KEY: by_id[template_id].get("value"), **syn["composite_key"]}
         syn["composite_key_hash"] = compute_composite_key_hash(syn["composite_key"])
     return "qualified" if bare else "unchanged"
 
@@ -385,9 +389,9 @@ def _stamp_template(row: dict[str, Any], templates: Templates, report: Conversio
     if "referent_identity_paths" in row or row.get("status") == "draft":
         return
     try:
-        nested = nested_term_identity_paths(row, templates)
+        nested = nested_referent_identity_paths(row, templates)
         if nested:
-            report.templates_nested_term_identity.append(
+            report.templates_nested_referent_identity.append(
                 f"{row.get('namespace')}:{row.get('value')} v{row.get('version')}: "
                 f"{', '.join(nested)}")
             return
@@ -404,8 +408,9 @@ def _qualify_entry(row: dict[str, Any], by_id: dict[str, dict[str, Any]], report
     outcome = qualify_identity_synonyms(row, by_id)
     if outcome == "qualified":
         report.synonyms_qualified += 1
-    elif outcome == "unknown_template":
-        report.entries_template_unknown.append(str(row.get("entry_id")))
+    elif outcome == "unknown_identity":
+        template_id = (row.get("primary_composite_key") or {}).get("template_id")
+        report.entries_identity_unknown.append(f"{row.get('entry_id')} (template {template_id})")
 
 
 def _convert_rows(members: Members, rows: dict[str, list[dict[str, Any]]], report: ConversionReport) -> None:
@@ -422,13 +427,22 @@ def _convert_rows(members: Members, rows: dict[str, list[dict[str, Any]]], repor
                 _qualify_entry(row, by_id, report)
 
 
-def _refuse_nested_term_identity(report: ConversionReport, src: Path) -> None:
-    if report.templates_nested_term_identity:
-        raise ValueError(
-            f"{src} cannot be converted: these template versions base their "
-            "identity on a term field inside a nested template, which v2.1.0 "
-            "never resolved, so their documents' identity cannot be carried "
-            "forward: " + "; ".join(report.templates_nested_term_identity))
+def _refuse_unconvertible(report: ConversionReport, src: Path) -> None:
+    problems = []
+    if report.templates_nested_referent_identity:
+        problems.append(
+            "these template versions base their identity on a term or reference "
+            "field inside a nested template, which v2.1.0 never resolved, so "
+            "their documents' identity cannot be carried forward: "
+            + "; ".join(report.templates_nested_referent_identity))
+    if report.entries_identity_unknown:
+        problems.append(
+            "the identity fields of these documents come from a template the "
+            "archive does not carry, so their identity synonyms cannot be "
+            "converted; back up the namespaces those templates live in together, "
+            "in one archive: " + "; ".join(report.entries_identity_unknown))
+    if problems:
+        raise ValueError(f"{src} cannot be converted: " + " Also, ".join(problems))
 
 
 def _validated(manifest: dict[str, Any], src: Path) -> Manifest:
@@ -470,7 +484,7 @@ def convert_archive(src_path: str | Path, dst_path: str | Path) -> ConversionRep
         members = _entity_members(manifest, names, layout)
         rows = {out: _jsonl(zin.read(source), source) for out, (source, _) in members.items()}
         _convert_rows(members, rows, report)
-        _refuse_nested_term_identity(report, src)
+        _refuse_unconvertible(report, src)
         parsed = _validated(manifest, src)
 
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -504,9 +518,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  terms given names: {report.terms_converted}")
     print(f"  template versions given referent_identity_paths: {report.templates_stamped}")
     print(f"  document identity synonyms qualified with @template: {report.synonyms_qualified}")
-    if report.entries_template_unknown:
-        print(f"  document entries whose template is not in the archive "
-              f"(identity synonym left as is): {', '.join(report.entries_template_unknown)}")
     if report.templates_unclassified:
         print("  template versions left without referent_identity_paths "
               "(their documents cannot be written until a new version is saved "
