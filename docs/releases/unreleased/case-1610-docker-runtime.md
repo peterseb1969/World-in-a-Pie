@@ -24,7 +24,8 @@ runtime it could have been made with.
 A docker lane runs in CI (`.github/workflows/docker-lane.yaml`, weekly and on
 demand): a rootful-docker Ubuntu runner installs a minimal stack with
 `--runtime docker`, reads it back with `status`, and tears it down with
-`nuke`, so the support stays tested. Docker Desktop cannot run in hosted CI
+`nuke`, so the support stays tested. It installs the image set a manual
+run's `tag` input names, else `latest`. Docker Desktop cannot run in hosted CI
 and gets a documented periodic manual check (`docs/deploy/docker/README.md`).
 
 **Action:** to run on docker, install with `--runtime docker`. An existing

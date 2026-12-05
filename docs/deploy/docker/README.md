@@ -28,8 +28,15 @@ The one difference from the podman install is `--runtime docker`:
 
 ```bash
 wip-deploy install --target compose --runtime docker \
-  --hostname wip.localhost --preset standard
+  --hostname wip.localhost --preset standard \
+  --registry ghcr.io/peterseb1969 --tag <image-set>
 ```
+
+The compose target pulls pre-built images, so `--registry` is required, as on
+podman. `--tag` names the image set; without it every WIP image resolves to
+`latest`, and the install fails at the pull when no `latest` is published. The
+[podman quickstart](../podman/README.md) names the recommended multi-arch
+image set and how to list the published ones.
 
 The runtime is **recorded with the install** (in its saved `deployment.deployer-state`, as `spec.runtime`). Every later verb — `redeploy`, `status`, `stop`, `start`, `rebuild`, `restart`, `up`, `remove-app`, `nuke`, `export-ca` — drives the recorded runtime, so a host with both podman and docker installed never mixes them within one install. To re-specify an existing install's runtime, pass `--runtime` to `install` again (a re-run that would change it aborts unless `--reconcile` is given, the same guard as any identity field).
 
@@ -48,4 +55,4 @@ An install saved before the runtime field existed is read as **podman** — the 
 
 ## Keeping it tested
 
-A docker lane runs in CI (`.github/workflows/docker-lane.yaml`, weekly and on demand): a rootful docker on a GitHub-hosted Ubuntu runner installs a minimal stack with `--runtime docker`, reads it back with `status`, and tears it down with `nuke`. Docker Desktop cannot run in hosted CI, so it gets a **periodic manual check**: on a Mac with Docker Desktop, run the install above, confirm `wip-deploy status --name <install>` shows the services healthy through `docker compose ps`, then `wip-deploy nuke --name <install> --remove-data --yes`.
+A docker lane runs in CI (`.github/workflows/docker-lane.yaml`, weekly and on demand): a rootful docker on a GitHub-hosted Ubuntu runner installs a minimal stack with `--runtime docker`, reads it back with `status`, and tears it down with `nuke`. It installs the image set a manual run's `tag` input names, else `latest`. Docker Desktop cannot run in hosted CI, so it gets a **periodic manual check**: on a Mac with Docker Desktop, run the install above, confirm `wip-deploy status --name <install>` shows the services healthy through `docker compose ps`, then `wip-deploy nuke --name <install> --remove-data --yes`.

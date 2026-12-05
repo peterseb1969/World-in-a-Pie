@@ -10,10 +10,20 @@ name: Docker runtime lane
 # manual check instead (docs/deploy/docker/README.md).
 #
 # Scheduled weekly and run manually, not on every pull request: a full
-# compose install builds the service images, which is minutes of work.
+# compose install pulls every service image, which is minutes of work.
+#
+# The compose target pulls pre-built images (it builds none). The lane
+# installs the image set a manual run's `tag` input names; with none it
+# installs without --tag, so every WIP image resolves to `latest`, and the
+# run fails at the pull when no `latest` is published.
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to install (empty: latest)"
+        required: false
+        default: ""
   schedule:
     - cron: "0 6 * * 1"
 
@@ -21,6 +31,8 @@ jobs:
   docker-lane:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      WIP_IMAGE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v5
 
@@ -36,7 +48,8 @@ jobs:
       - name: Install a minimal stack on docker
         run: |
           wip-deploy install --target compose --runtime docker --preset headless \
-            --remove mcp-server --hostname wip.localhost --name ci-docker --no-wait
+            --remove mcp-server --hostname wip.localhost --name ci-docker --no-wait \
+            --registry ghcr.io/peterseb1969 ${WIP_IMAGE_TAG:+--tag "$WIP_IMAGE_TAG"}
 
       - name: The install records docker as its runtime
         run: |
