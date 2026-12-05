@@ -17,6 +17,5 @@ accepts `aliases` and `translations` on a write and serves them.
 Earlier notes in this release that say stored terms or terminologies are
 converted at def-store startup describe passes this change removes.
 
-**Action:** before upgrading an install that holds terms stored before the
-`names` model (every v2.1.0 install), start its def-store once on a develop
-build up to `2241e4db`, which converts them, and take a new backup there.
+**Action:** a v2.1.0 install does not upgrade in place: every term it stores
+predates the `names` model. Install this release fresh.
