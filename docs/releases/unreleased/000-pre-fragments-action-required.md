@@ -3123,7 +3123,7 @@ origin, and old `/apps/<name>/` URLs answer 404, with no redirect.
   browser sent it. The attachment fields `strip_prefix`,
   `preserve_prefix_subpaths` and `redirect_bare_path`, and `path` in
   attachment responses and bulk results, are removed. Writes that send them
-  answer 422. The Registry drops them from stored records once at startup. A
+  answer 422. A stored record that still carries them keeps them unused, and a backup leaves them out. A
   system archive whose attachments carry them is refused: restore it on an
   install from before this change and back that install up again. An
   upstream that needed the prefix has to change. `@wip/client` 0.84.0 drops
