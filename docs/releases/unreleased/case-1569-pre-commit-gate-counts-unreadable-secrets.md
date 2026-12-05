@@ -19,9 +19,9 @@ narrower shape: a file that was listed and then failed to open.
 
 Paths that exist but cannot be read or searched are now counted — secret files
 and secrets folders; an install folder is counted only when it cannot be
-searched, since the gate traverses it to the fixed name `secrets`, not lists it.
-The commit is refused when this host has
-such paths and none of its secret files could be read, with the count named;
+searched, since the gate traverses it to the fixed name `secrets`, not lists
+it. The commit is refused when this host has such paths and none of its secret
+files could be read, with the count named;
 when some could be read, those are still checked and the count is printed as a
 note. A host with no secret files at all passes, as it did.
 
