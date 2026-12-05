@@ -242,3 +242,25 @@ def test_an_install_whose_state_reads_is_left_alone(tmp_path: Path, discovery: D
 
     assert result.exit_code == 2
     assert (folder / STATE).read_text() == before
+
+
+def test_a_secret_the_store_lacks_is_not_recorded(tmp_path: Path, discovery: Discovery) -> None:
+    # An install rendered before the renderer needed some secret: the store
+    # lacks it, so the recovery render generates it in memory. Recording its
+    # digest would make the next apply stop as if the store had lost it.
+    folder, deployment = _install_folder(tmp_path, discovery)
+    store = folder / "secrets"
+    missing = sorted(p.name for p in store.iterdir() if p.name.startswith("nats-password-"))[0]
+    (store / missing).unlink()
+
+    result = _recover(folder, "--write", "--accept-diff")
+
+    assert result.exit_code == 0, result.output
+    assert not (store / missing).exists()
+    digests = cli._load_state_secret_digests(folder)
+    assert missing not in digests
+    assert digests  # the stored secrets are still recorded
+    components, apps = discovery.components, discovery.apps
+    ensure_secrets(
+        deployment, components, apps, FileSecretBackend(store), persist=False, known=digests,
+    )

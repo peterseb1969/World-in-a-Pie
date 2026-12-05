@@ -1691,7 +1691,14 @@ def recover_state_cmd(
     _print_recover_comparison(comparison, fields, disk, rendered)
     if not _recover_may_write(comparison, fields, write=write, accept_diff=accept_diff):
         raise typer.Exit(0 if comparison.matches and not write else 1)
-    _persist_deployment(deployment, folder, repo_root=root, secrets=secrets)
+    # Record only what the store holds. A secret this render generated in
+    # memory (one today's renderer needs and the install never had) is in
+    # neither the store nor the cluster; recording its digest would make the
+    # next apply refuse the store as missing a secret the install runs.
+    stored = ResolvedSecrets(values={
+        k: v for k, v in secrets.values.items() if k not in secrets.generated
+    })
+    _persist_deployment(deployment, folder, repo_root=root, secrets=stored)
     typer.echo(typer.style(
         f"✓ wrote {folder / _DEPLOYMENT_STATE_FILENAME}; the running stack was not touched",
         fg=typer.colors.GREEN,
