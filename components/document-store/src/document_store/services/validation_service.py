@@ -280,8 +280,8 @@ def _terminology_miss_message(value: str, namespace: str | None) -> str:
     can mean an under-specified name rather than a missing vocabulary — the
     distinction the resolve layer draws (EntityNotFoundError), spelled for a
     field value. A qualified value was searched in the namespace its prefix
-    names, and a canonical id as an id, so neither was searched in the
-    document's namespace and neither gets that hint."""
+    names, and a canonical id in UUID7 form as an id, so neither was
+    searched in the document's namespace and neither gets that hint."""
     prefix, _ = split_qualified_value(value)
     if prefix:
         return f"Terminology '{value}' not found in namespace '{prefix}'"
