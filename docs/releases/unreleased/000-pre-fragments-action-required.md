@@ -5314,8 +5314,8 @@ import keeps each synonym's predicate in the name's `source` and no longer
 caps synonyms at 10 silently — `max_synonyms` defaults to unlimited and
 reports `dropped_synonyms` when a cap is passed. `@wip/client` 0.56.0
 ships the `TermName` types and `matched_name`.
-**Action:** none for most installs — the stored data migrates itself (see
-first start below) and legacy API shapes keep working. Review seeds for
+**Action:** stored terms are not converted by this release (see the
+CASE-1613 note); legacy API shapes keep working. Review seeds for
 literal duplicate aliases, and any consumer that assumed `aliases`
 excluded translations.
 
