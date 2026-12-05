@@ -79,7 +79,7 @@ add_val_file() {
 # install folder is only traversed on the way to the fixed name `secrets`, so
 # only execute is tested: wip-deploy chmods it 0700, so a folder left by a
 # deploy run under another uid is not searchable here and still counts. What
-# this stops counting is a mode wip-deploy does not write, such as 0711.
+# this stops counting is a folder this user can search but not list.
 # An unexpanded pattern fails `-d`, so a closed folder counts once, at the
 # level where it was found.
 for d in "$HOME"/.wip-deploy "$HOME"/.wip-deploy/*/secrets; do
