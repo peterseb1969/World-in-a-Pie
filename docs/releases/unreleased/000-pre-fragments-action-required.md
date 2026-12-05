@@ -157,8 +157,7 @@ section: action-required
 - `nuke --purge-all` also removes each install's pod (`pod_<install>`), which
   it left behind. `nuke` and `status` bound their kubectl calls (30 s for
   reads, 600 s for deletes that wait on finalizers).
-- `render`'s live-install guard reads the pre-rename `deployment.json` too;
-  `discover()` collects a non-UTF-8 manifest as an error instead of raising.
+- `discover()` collects a non-UTF-8 manifest as an error instead of raising.
 - Help and docs say what the code does: `--secrets-backend` (only `file` is
   implemented), `--namespace` (derives `--name` on k8s only), `status`
   (no image tags), `images` (the public edge is not listed), dev image tags
