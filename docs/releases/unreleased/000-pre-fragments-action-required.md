@@ -224,8 +224,7 @@ section: action-required
   what the runtime actually removed; a refusal is listed as "NOT removed"
   and the result line turns yellow. It no longer matches official upstream
   images (`docker.io/library/registry:2` was force-removed as if it were
-  WIP's `registry`). Its k8s guard, and `nuke`'s target detection, read the
-  pre-rename `deployment.json` too.
+  WIP's `registry`).
 - The preflight remedies name the install: a busy port points at
   `stop`/`nuke --name <install>`, and stray containers are removed with the
   `podman rm -f` of their own names; `--purge-all` is labelled host-wide.
