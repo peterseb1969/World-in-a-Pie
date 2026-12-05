@@ -188,7 +188,8 @@ async def test_the_miss_log_claims_every_bearer_only_when_the_registry_listed_th
         assert await resolve_bulk_ids(
             [{"template_id": "COLOR"}], "template_id", "template", "hidden", bypass_cache=True,
         ) == {}
-    assert "every entity bearing it is hidden from the caller" in caplog.text
+    assert "every bearer the Registry listed is hidden from the caller" in caplog.text
+    assert "stops at its cap" not in caplog.text
 
 
 @pytest.mark.asyncio
