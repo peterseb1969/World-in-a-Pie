@@ -291,6 +291,18 @@ def test_a_checkout_path_with_a_space_survives_the_advice_it_is_printed_into() -
     assert argv[argv.index("--app-source") + 1] == str(checkout), re_add
 
 
+def test_a_tag_with_a_space_survives_the_advice_it_is_printed_into() -> None:
+    """`images.tag_overrides` holds whatever tag the operator gave, spaces
+    included, and the advice is text they copy out of a terminal: unquoted,
+    the re-add splits into two arguments and `add-app` reads the second as
+    another option's value."""
+    re_add = next(
+        c for c in _main_sequence(tag="2026 11 13") if c.split()[1] == "add-app"
+    )
+    argv = shlex.split(re_add)
+    assert argv[argv.index("--tag") + 1] == "2026 11 13", re_add
+
+
 def test_the_re_add_carries_the_registry_opt_in_and_its_tag() -> None:
     """A dev app following published images needs both: the opt-in, and its tag,
     which on a dev install reaches a container only through the registry image."""
