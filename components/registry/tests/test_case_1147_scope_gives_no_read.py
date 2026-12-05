@@ -7,15 +7,13 @@ that ends a grant: deleting the namespace (which purges its grants) and
 creating another under the name, a system restore writing the grant
 orphaned because the namespace here is a different one, and revoking the
 key's grant. Now key creation writes a read grant on each listed namespace
-it gives no other permission on, the list gives nothing, and a one-off
-backfill wrote the read grants older keys relied on.
+it gives no other permission on, and the list gives nothing.
 """
 
 import uuid
 
 import pytest
 
-from registry.models.api_key import StoredAPIKey
 from registry.models.grant import NamespaceGrant
 
 BASE = "/api/registry"
@@ -112,29 +110,3 @@ async def test_the_scope_still_caps_what_grants_give(client, auth_headers):
 
     assert await _permission(client, key, inside) == "write"
     assert await _permission(client, key, outside) == "none"
-
-
-@pytest.mark.asyncio
-async def test_the_backfill_gives_older_keys_their_read_grants_once(client, auth_headers):
-    from registry.services import key_scope_grants
-
-    here, gone = _p("bf"), _p("bfgone")
-    await _namespace(client, auth_headers, here)
-    name = f"c1147-legacy-{uuid.uuid4().hex[:8]}"
-    await StoredAPIKey(
-        name=name, key_hash="x" * 60, namespaces=[here, gone], groups=[],
-    ).insert()
-    await key_scope_grants.reset_marker_for_tests()
-
-    written = await key_scope_grants.backfill_scope_read_grants()
-    assert written >= 1
-    grant = await NamespaceGrant.find_one({"namespace": here, "subject": name})
-    assert grant is not None and grant.permission == "read"
-    # A namespace that does not exist gets no grant.
-    assert await NamespaceGrant.find_one({"namespace": gone, "subject": name}) is None
-
-    # Once only: a later run changes nothing, so a grant purged by a deletion
-    # is never written back.
-    await grant.delete()
-    assert await key_scope_grants.backfill_scope_read_grants() == 0
-    assert await NamespaceGrant.find_one({"namespace": here, "subject": name}) is None

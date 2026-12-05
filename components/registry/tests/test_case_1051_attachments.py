@@ -372,17 +372,3 @@ async def test_the_prefix_settings_are_gone(client, auth_headers, policy, field)
     /apps/<name> prefix to strip, keep or redirect."""
     r = await client.post(URL, json=[_item(**field)], headers=auth_headers)
     assert r.status_code == 422
-
-
-async def test_stored_records_lose_the_prefix_settings_once(client, auth_headers, policy):
-    from registry.models.attachment import drop_removed_fields
-
-    await _post(client, auth_headers, _item())
-    await AppAttachment.get_motor_collection().update_one(
-        {"name": "aa"},
-        {"$set": {"strip_prefix": True, "preserve_prefix_subpaths": ["/apps/aa/x"], "redirect_bare_path": True}},
-    )
-    assert await drop_removed_fields() == 1
-    raw = await AppAttachment.get_motor_collection().find_one({"name": "aa"})
-    assert not {"strip_prefix", "preserve_prefix_subpaths", "redirect_bare_path"} & set(raw)
-    assert await drop_removed_fields() == 0

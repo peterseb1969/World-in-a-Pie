@@ -293,14 +293,3 @@ class AttachmentBulkResponse(BulkResponseBase[AttachmentBulkResultItem]):
 # Fields an attachment had while apps were served under /apps/<name> on WIP's
 # origin. An attachment is now served at its origin's root, so none applies.
 REMOVED_FIELDS = ("strip_prefix", "preserve_prefix_subpaths", "redirect_bare_path")
-
-
-async def drop_removed_fields() -> int:
-    """Remove REMOVED_FIELDS from every stored attachment, once: a record
-    written before they went still carries them. Returns how many records
-    changed."""
-    result = await AppAttachment.get_motor_collection().update_many(
-        {"$or": [{f: {"$exists": True}} for f in REMOVED_FIELDS]},
-        {"$unset": dict.fromkeys(REMOVED_FIELDS, "")},
-    )
-    return result.modified_count

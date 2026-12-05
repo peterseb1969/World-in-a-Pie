@@ -6,8 +6,7 @@ entry_id is unique across the whole Registry. Two namespaces with the prefix
 E11000. Every namespace write now refuses a prefix another (namespace, entity
 type) holds, an empty prefix, and a prefix ending in a digit ('DOC-00' and
 'DOC-' both mint 'DOC-000010'), before anything is stored. Configs stored
-before the rule are grandfathered: re-sending them is never refused, and the
-startup check only reports them.
+before the rule are grandfathered: re-sending them is never refused.
 """
 
 
@@ -15,7 +14,6 @@ import pytest
 from httpx import AsyncClient
 
 from registry.models.namespace import Namespace
-from registry.services.id_prefixes import backfill_id_prefixes
 
 
 def _cfg(**by_type: str) -> dict:
@@ -94,22 +92,3 @@ async def test_re_sending_the_stored_config_is_never_refused(
     assert ok.status_code == 200
     again = await _put(client, auth_headers, "pfx-own", {"id_config": _cfg(files="OWN-")})
     assert again.status_code == 200, again.text
-
-
-@pytest.mark.asyncio
-async def test_backfill_claims_and_reports_existing_conflicts(client: AsyncClient):
-    # Two namespaces written before the rule with the same prefix: the first
-    # claims it, the second is reported, and startup does not fail.
-    await Namespace(prefix="pfx-old-a", id_config=_cfg(documents="OLD-")).insert()
-    await Namespace(prefix="pfx-old-b", id_config=_cfg(terms="OLD-")).insert()
-
-    warnings = await backfill_id_prefixes()
-    a = await Namespace.find_one({"prefix": "pfx-old-a"})
-    b = await Namespace.find_one({"prefix": "pfx-old-b"})
-    assert (a.id_prefixes, b.id_prefixes) in ((["OLD-"], []), ([], ["OLD-"]))
-    assert any("OLD-" in w for w in warnings), warnings
-
-    # Idempotent, and the claim now blocks a new namespace.
-    assert await backfill_id_prefixes() == warnings
-    r = await _create(client, {"X-API-Key": "test_master_key"}, "pfx-new", _cfg(files="OLD-"))
-    assert r.status_code == 409, r.text

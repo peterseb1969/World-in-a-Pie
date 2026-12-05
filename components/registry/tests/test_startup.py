@@ -2,11 +2,9 @@
 database.
 
 Startup ensures the 'wip' namespace (recording that the bootstrap created
-it) and its three default group grants, and runs the stored-record
-maintenance: a namespace stored before namespace ids gets one, and an
-orphaned grant with no namespace id is deleted. Nothing else in the suite
-runs the lifespan, so without this file a change that broke startup or
-dropped a step would pass every test.
+it) and its three default group grants. Nothing else in the suite runs the
+lifespan, so without this file a change that broke startup or dropped a
+step would pass every test.
 """
 
 import pytest
@@ -17,18 +15,10 @@ from registry.models.namespace import Namespace
 
 
 @pytest.mark.asyncio
-async def test_startup_ensures_wip_and_runs_the_maintenance(client, monkeypatch):
-    # The fixture's database, with what startup has to put right.
+async def test_startup_ensures_wip_and_its_grants(client, monkeypatch):
+    # The fixture's database, without 'wip' or any grant.
     await NamespaceGrant.delete_all()
     await Namespace.find({"prefix": "wip"}).delete()
-    await Namespace.get_motor_collection().insert_one({
-        "prefix": "legacy-startup", "description": "stored before namespace ids",
-        "isolation_mode": "open", "status": "active", "id_config": {},
-    })
-    await NamespaceGrant(
-        namespace="legacy-startup", subject="team-orphan", subject_type="group",
-        permission="read", orphaned=True, granted_by="test",
-    ).create()
     # No NATS in the test: startup goes on without the bus.
     monkeypatch.setattr(registry_main.settings, "NATS_URL", "")
 
@@ -43,14 +33,9 @@ async def test_startup_ensures_wip_and_runs_the_maintenance(client, monkeypatch)
             ("wip-viewers", "read", "system:bootstrap"),
         ]
 
-        legacy = await Namespace.find_one({"prefix": "legacy-startup"})
-        assert legacy.namespace_id
-        assert await NamespaceGrant.find_one({"subject": "team-orphan"}) is None
-
-    # A second start changes nothing: one 'wip', the same grants, and the id
-    # the first start gave stays.
+    # A second start changes nothing: one 'wip', with the same id and grants.
     async with registry_main.lifespan(registry_main.app):
         assert await Namespace.find({"prefix": "wip"}).count() == 1
         assert await NamespaceGrant.find({"namespace": "wip"}).count() == 3
-        again = await Namespace.find_one({"prefix": "legacy-startup"})
-        assert again.namespace_id == legacy.namespace_id
+        again = await Namespace.find_one({"prefix": "wip"})
+        assert again.namespace_id == wip.namespace_id

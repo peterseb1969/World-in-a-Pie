@@ -179,35 +179,3 @@ async def after_namespace_deleted(prefix: str) -> None:
     )
     if result.modified_count:
         logger.info("Namespace '%s' deleted: the install's reservation of it holds no namespace id", prefix)
-
-
-async def migrate_namespace_ids() -> dict[str, int]:
-    """Give every namespace and reservation stored before the field an id, and
-    delete orphaned grants that have none: they cannot be told which
-    namespace they were made for. Runs at startup; conditional on the field
-    being absent, so a second run changes nothing."""
-    counts = {"namespaces": 0, "reservations": 0, "orphans_deleted": 0}
-    async for ns in Namespace.find({"namespace_id": None}):
-        result = await Namespace.get_motor_collection().update_one(
-            {"_id": ns.id, "namespace_id": None}, {"$set": {"namespace_id": new_namespace_id()}},
-        )
-        counts["namespaces"] += result.modified_count
-    async for r in RuntimeReservation.find({"namespace_id": None}):
-        ns = await Namespace.find_one(Namespace.prefix == r.prefix)
-        if ns is None and r.managed_by is not None:
-            continue  # an install's reservation of an absent namespace holds none
-        value = ns.namespace_id if ns is not None and ns.namespace_id else new_namespace_id()
-        result = await RuntimeReservation.get_motor_collection().update_one(
-            {"_id": r.id, "namespace_id": None}, {"$set": {"namespace_id": value}},
-        )
-        counts["reservations"] += result.modified_count
-    async for g in NamespaceGrant.find({"orphaned": True, "namespace_id": None}):
-        logger.warning(
-            "Orphaned grant %s/%s:%s (%s) has no namespace id and cannot be matched to "
-            "a namespace: deleted", g.namespace, g.subject_type, g.subject, g.permission,
-        )
-        await g.delete()
-        counts["orphans_deleted"] += 1
-    if any(counts.values()):
-        logger.info("Namespace ids: %s", counts)
-    return counts

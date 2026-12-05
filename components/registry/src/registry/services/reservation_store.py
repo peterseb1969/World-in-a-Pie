@@ -12,7 +12,6 @@ import: the file's reservation replaces it, logged CRITICAL. The key that
 made it keeps its grants.
 """
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,8 +24,6 @@ from ..models.reservation import RuntimeReservation
 from .id_prefixes import IdPrefixError, assert_prefixes_free, check_prefix_rule, claimed_prefixes
 from .managed import reservation_refusal
 from .reservations import Reservation, ReservationSettings
-
-logger = logging.getLogger("registry.reservations")
 
 
 class ReservationRefused(Exception):
@@ -55,34 +52,6 @@ def reservation_id_prefixes(prefix: str, app: str, settings: dict[str, Any]) -> 
         prefix=prefix, app=app, settings=ReservationSettings(**settings),
     ).effective_settings()
     return claimed_prefixes(effective["id_config"])
-
-
-async def backfill_id_prefixes() -> list[str]:
-    """Derive id_prefixes for every stored reservation whose field is
-    missing or stale (records written before the field). Returns the
-    prefixes of the reservations that cannot hold theirs because another
-    reservation already does: they are logged, and left as they were."""
-    clashing: list[str] = []
-    for doc in await RuntimeReservation.find_all().to_list():
-        try:
-            wanted = reservation_id_prefixes(doc.prefix, doc.app, doc.settings)
-        except (ValidationError, ValueError):
-            continue  # unreadable settings: nothing to claim
-        if doc.id_prefixes == wanted:
-            continue
-        try:
-            await RuntimeReservation.get_motor_collection().update_one(
-                {"_id": doc.id}, {"$set": {"id_prefixes": wanted}},
-            )
-        except DuplicateKeyError:
-            clashing.append(doc.prefix)
-            logger.critical(
-                "Reservation of namespace '%s' claims an id_config prefix another "
-                "reservation holds (%s); it was made before one prefix was kept to one "
-                "reservation. Release one of them (DELETE /reservations/{prefix}).",
-                doc.prefix, ", ".join(wanted),
-            )
-    return clashing
 
 
 def is_id_prefix_clash(exc: DuplicateKeyError) -> bool:

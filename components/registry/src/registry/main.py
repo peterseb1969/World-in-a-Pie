@@ -206,36 +206,10 @@ async def _ensure_wip_namespace() -> None:
 
 
 async def _startup_maintenance() -> None:
-    """One-time and idempotent fix-ups of stored records, before the service
-    takes requests. They run after the 'wip' namespace is ensured, and beside
-    the deletion recovery started just before them; neither needs them: 'wip'
-    is created with its own id and its grants are matched by name, and the
-    recovery compares namespace ids only where both sides hold one. A failure
-    of the later ones is reported and startup goes on."""
-    # Give namespaces and reservations stored before namespace ids their id,
-    # and delete orphaned grants that have none (nothing says which namespace
-    # they were made for). First, so the steps after it see every id.
-    from .services.namespace_identity import migrate_namespace_ids
-    await migrate_namespace_ids()
-
-    # Once per install: give runtime keys the read grants their namespace
-    # lists used to stand in for (a key's list is a scope and gives nothing).
-    from .services.key_scope_grants import backfill_scope_read_grants
-    try:
-        await backfill_scope_read_grants()
-    except Exception as e:
-        # Left without its marker, so the next start runs it again.
-        logger.warning("Failed to backfill runtime keys' scope read grants: %s", e)
-
-    # Store each namespace's claimed `prefixed` ID prefixes and report the
-    # ones it cannot claim (a prefix two namespaces already share) — configs
-    # written before the uniqueness rule are reported, never rewritten.
-    from .services.id_prefixes import backfill_id_prefixes
-    try:
-        await backfill_id_prefixes()
-    except Exception as e:
-        logger.warning("Failed to check id_config prefixes: %s", e)
-
+    """Idempotent clean-ups of stored records, before the service takes
+    requests. They run after the 'wip' namespace is ensured, and beside the
+    deletion recovery started just before them; neither needs them. A failure
+    is reported and startup goes on."""
     # Resolve stale pending composite-key claims (two-phase protocol):
     # pending older than the grace window are confirmed when their entry
     # backs them (the request died between insert and flip) or deleted when
@@ -257,16 +231,6 @@ async def _startup_maintenance() -> None:
             logger.info("Dropped %s orphaned namespace-deletion key batch(es).", dropped)
     except Exception as e:
         logger.warning("Failed to sweep namespace-deletion key batches: %s", e)
-
-    # Attachments are served at their origin's root: records written while
-    # they were served under /apps/<name> lose their prefix settings, once.
-    from .models.attachment import drop_removed_fields
-    try:
-        if changed := await drop_removed_fields():
-            logger.info("Dropped the /apps/<name> prefix settings from %s attachment(s).", changed)
-    except Exception as e:
-        logger.warning("Failed to drop attachments' prefix settings: %s", e)
-
 
 
 async def _report_stored_keys_made_before_rules() -> None:
@@ -316,9 +280,6 @@ async def _start_key_management(api_key_provider: APIKeyProvider) -> asyncio.Tas
         await key_import.run_pass(api_key_provider)
     except Exception as e:
         logger.warning("Key import failed; the previous import stands: %s", e)
-    # Reservations stored before id_prefixes was kept on each record.
-    from .services.reservation_store import backfill_id_prefixes
-    await backfill_id_prefixes()
 
     # Load runtime keys from MongoDB and add to provider. A managed key
     # the provider already holds as a config key of the same name stays

@@ -22,20 +22,16 @@ A multikey index does not compare values within one document, so two entity
 types of ONE namespace sharing a prefix are refused here, before the write.
 
 Configs stored before this rule are grandfathered: a write that leaves a
-namespace's `id_config` unchanged is never refused, and the startup check only
-reports what it cannot claim.
+namespace's `id_config` unchanged is never refused.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from pymongo.errors import DuplicateKeyError
 
 from ..models.namespace import ID_PREFIXES_INDEX, Namespace
-
-logger = logging.getLogger(__name__)
 
 
 class IdPrefixError(Exception):
@@ -156,43 +152,3 @@ def collision_error(namespace: str) -> IdPrefixError:
         f"id_config prefix for namespace '{namespace}' was claimed by another "
         f"namespace at the same time; pick another prefix",
     )
-
-
-async def backfill_id_prefixes() -> list[str]:
-    """Store each namespace's claimed prefixes; report what cannot be claimed.
-
-    Runs at startup. A namespace whose stored config breaks the rule (empty
-    prefix, trailing digit, a prefix shared with another entity type or
-    namespace) is reported, never rewritten or refused — its config predates
-    the rule. Returns the warnings, which are also logged.
-    """
-    warnings: list[str] = []
-    async for ns in Namespace.find_all():
-        entries = prefixed_entries(ns.id_config)
-        if not entries:
-            continue
-        try:
-            check_prefix_rule(ns.id_config)
-        except IdPrefixError as e:
-            warnings.append(f"namespace '{ns.prefix}': {e.detail}")
-        wanted = claimed_prefixes(ns.id_config)
-        if (ns.id_prefixes or []) == wanted:
-            continue
-        try:
-            await Namespace.get_motor_collection().update_one(
-                {"_id": ns.id}, {"$set": {"id_prefixes": wanted}}
-            )
-        except DuplicateKeyError:
-            holders = [
-                other.prefix
-                async for other in Namespace.find(
-                    {"id_prefixes": {"$in": wanted}, "prefix": {"$ne": ns.prefix}}
-                )
-            ]
-            warnings.append(
-                f"namespace '{ns.prefix}': prefix(es) {wanted} are already held by "
-                f"{holders}; their IDs can collide. Give one of them another prefix"
-            )
-    for w in warnings:
-        logger.warning("id_config prefix conflict: %s", w)
-    return warnings

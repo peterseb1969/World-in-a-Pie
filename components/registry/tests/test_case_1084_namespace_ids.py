@@ -262,32 +262,6 @@ async def test_an_archive_without_namespace_ids_is_refused(client, auth_headers)
     assert resp.status_code == 422, resp.text
 
 
-@pytest.mark.asyncio
-async def test_the_migration_gives_ids_and_drops_orphans_it_cannot_match(client):
-    from registry.services.namespace_identity import migrate_namespace_ids
-
-    with_ns, alone = _p("old-ns"), _p("old-resv")
-    await Namespace(prefix=with_ns).insert()
-    await RuntimeReservation(prefix=with_ns, app="a").insert()
-    await RuntimeReservation(prefix=alone, app="b").insert()
-    await _orphan(with_ns, "unknowable", None)
-    await NamespaceGrant(
-        namespace=with_ns, subject="effective", subject_type="group", permission="read",
-        granted_by="t",
-    ).insert()
-
-    counts = await migrate_namespace_ids()
-    assert counts["namespaces"] >= 1 and counts["reservations"] >= 2 and counts["orphans_deleted"] >= 1
-    ns = await Namespace.find_one(Namespace.prefix == with_ns)
-    assert ns.namespace_id and await _reserved_id(with_ns) == ns.namespace_id
-    assert await _reserved_id(alone) not in (None, ns.namespace_id)
-    assert await NamespaceGrant.find_one({"namespace": with_ns, "subject": "unknowable"}) is None
-    assert await NamespaceGrant.find_one({"namespace": with_ns, "subject": "effective"}) is not None
-
-    assert await migrate_namespace_ids() == {"namespaces": 0, "reservations": 0, "orphans_deleted": 0}
-    assert (await Namespace.find_one(Namespace.prefix == with_ns)).namespace_id == ns.namespace_id
-
-
 # --- the install's reservations file -----------------------------------------
 
 

@@ -12,9 +12,7 @@ cases: [1266]
   settings, the install's reservations file, or a system restore. The API
   refuses such a write with 409 (with `managed_by_deployer` when the install's
   reservation holds the prefix); the reservations-file import logs and skips
-  it; a system restore skips it as `id_prefix_taken`. Reservations stored
-  before the field get it at the Registry's next start; two that already
-  claim one prefix are named in its log, to release one of them.
+  it; a system restore skips it as `id_prefix_taken`.
 - **A namespace widen that does not land leaves the key as it was**: the
   namespace it added to the key's scope is taken back, as is the reservation
   it made.

@@ -141,16 +141,6 @@ async def test_a_runtime_reservation_still_refuses_another_archived_id(client, a
 
 
 @pytest.mark.asyncio
-async def test_the_migration_leaves_an_install_reservation_without_an_id(client, install_reserves):
-    from registry.services.namespace_identity import migrate_namespace_ids
-
-    prefix = _p("kb")
-    await install_reserves(prefix)
-    await migrate_namespace_ids()
-    assert (await _reserved(prefix)).namespace_id is None
-
-
-@pytest.mark.asyncio
 async def test_a_system_backup_archives_it_without_an_id(client, auth_headers, install_reserves):
     """It holds no namespace id, and the archive says so: the restore skips it
     (`managed_on_source`) so it comes back neither as a runtime reservation with

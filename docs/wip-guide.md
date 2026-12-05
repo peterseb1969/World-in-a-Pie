@@ -957,10 +957,7 @@ in §5.5.
   archives alike. A namespace archive whose manifest records no namespace
   config at all (the namespace had no Registry record when it was backed up)
   is the exception: nothing in it names a namespace, so it is restored under
-  the id and settings this install gives the namespace, with a job warning. To bring one forward, restore it on a WIP from before
-  namespace ids, start this version (its startup gives every namespace and
-  reservation an id, and deletes orphaned grants it cannot match), and back
-  up again.
+  the id and settings this install gives the namespace, with a job warning.
 - **A namespace restore creates namespaces as the requester.** A platform
   admin's namespace restore applies the archive's namespace settings. Anyone
   else's never changes a namespace's settings: an existing namespace keeps
@@ -1243,8 +1240,8 @@ curl -k -X POST https://<host>/api/registry/attachments/deactivate \
   `auth_required`, `allowed_groups`, `upstream_host_header`, `streaming`.
   An attachment is served at its origin's root, so there is no prefix
   setting; a record stored with `strip_prefix`,
-  `preserve_prefix_subpaths` or `redirect_bare_path` loses them once at
-  the Registry's startup, and a system archive carrying them is refused
+  `preserve_prefix_subpaths` or `redirect_bare_path` keeps them unused and
+  a backup leaves them out, while a system archive carrying them is refused
   (restore it on an install from before, and back that install up again). Then `upstream_tls` (`verify`, and
   an optional `ca_pem` holding the CA certificate itself), `display_name`,
   `ui_only` and `health`. Writes are bulk upserts: a request whose body

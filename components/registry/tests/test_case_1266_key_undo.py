@@ -96,21 +96,6 @@ async def test_a_re_reservation_moving_onto_a_held_prefix_is_refused(client):
 
 
 @pytest.mark.asyncio
-async def test_records_from_before_the_field_are_backfilled_and_clashes_reported(client):
-    from registry.services.reservation_store import backfill_id_prefixes
-
-    id_prefix = f"R2B{uuid.uuid4().hex[:4].upper()}-"
-    config = {"id_config": {"documents": {"algorithm": "prefixed", "prefix": id_prefix, "pad": 6}}}
-    a, b = _p("old-a"), _p("old-b")
-    for prefix in (a, b):  # written before the field: no id_prefixes
-        await RuntimeReservation(prefix=prefix, app=_p("k"), settings=config).insert()
-    clashing = await backfill_id_prefixes()
-    assert (await _reservation(a)).id_prefixes == [id_prefix]
-    assert (await _reservation(b)).id_prefixes == []
-    assert clashing == [b]
-
-
-@pytest.mark.asyncio
 async def test_a_prefix_the_deployer_holds_is_refused_as_the_deployers(client):
     """a225a5d9 R8: the install's reservation holding the prefix is refused as
     managed_by_deployer, as the check before the write refuses it."""
