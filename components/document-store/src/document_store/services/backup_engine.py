@@ -2809,9 +2809,11 @@ class DirectRestoreEngine:
         # question went unanswered or was refused — by the reason why. Named in
         # one warning at the end of the validation phase, so a run that checked
         # some targets' shadows is never read as one that checked all of them.
-        # Only a run that lost an answer has entries: an install without
-        # reporting-sync (no client injected) never had the gate to lose, and
-        # says nothing rather than warning about a service it does not deploy.
+        # Entries come only from a run that had a client to ask with and lost
+        # the answer. Production always injects a client, so an install without
+        # reporting-sync warns as unreachable rather than staying silent; an
+        # engine built without one (only tests do that) has no gate to lose and
+        # records nothing.
         self._precondition_unchecked: dict[str, str] = {}
         self._reporting_off = False
         self._registry_url = registry_base_url or os.getenv(
@@ -8276,9 +8278,12 @@ class DirectRestoreEngine:
     def _gate_can_ask(self, namespace: str) -> ReportingSyncClient | None:
         """The reporting-sync this gate may ask, or None when it may not.
 
-        None for an install that deploys no reporting-sync — nothing was lost,
-        so nothing is warned about — and for one that stopped answering earlier,
-        which is a gate this target never got and says so."""
+        None when reporting is off because the service stopped answering
+        earlier — a gate this target never got, and it is recorded as one — or
+        when the engine was built without a client, which has nothing to ask
+        and records nothing. Production always injects a client, so a real
+        install without reporting-sync loses the answer and is warned about;
+        only tests build the engine without one."""
         if self._reporting is None and self._reporting_off:
             self._note_precondition_unchecked(
                 namespace, "reporting-sync stopped answering earlier in this run",

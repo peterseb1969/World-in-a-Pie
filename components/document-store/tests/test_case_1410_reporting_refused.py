@@ -173,9 +173,10 @@ class TestASilenceStillCostsOneQuestion:
         assert _warnings(events) == []
 
     @pytest.mark.asyncio
-    async def test_an_install_without_reporting_sync_warns_about_nothing(self):
-        """No client injected is not a lost answer: the core preset deploys
-        without reporting-sync, and a run there never had the gate to lose."""
+    async def test_an_engine_built_without_a_client_warns_about_nothing(self):
+        """An engine built without a client — only tests do that; production
+        always injects one — has no gate to lose: nothing is recorded and
+        nothing is warned about."""
         events: list[Any] = []
         eng = DirectRestoreEngine(MagicMock(), None, events.append)
         await eng._check_reporting_precondition("ns1", drop_stale=False)
