@@ -10,12 +10,12 @@
 #      under ~/.wip-deploy/*/secrets/ (not .DS_Store or *.crt) plus each key
 #      file the local config names (*_FILE entries in .env, kb_api_key_file in
 #      .claude/kb.json), whose value is 12 characters or longer. Catches a
-#      real key pasted anywhere, whatever its shape. A secret file, secrets
-#      folder or install folder (~/.wip-deploy/<name>) that exists but cannot
-#      be read or searched is counted: while some secret files can still be
-#      read the count is named in a note, and the commit is refused when the
-#      host has such paths but none of its secret files could be read. A host
-#      with no secret files at all passes this check.
+#      real key pasted anywhere, whatever its shape. A secret file or secrets
+#      folder that exists but cannot be read or searched, and an install folder
+#      (~/.wip-deploy/<name>) that cannot be searched, is counted: while some
+#      secret files can still be read the count is named in a note, and the
+#      commit is refused when the host has such paths but none of its secret
+#      files could be read. A host with no secret files at all passes this check.
 #   3. Shapes of known credentials (Anthropic keys, private-key blocks), and
 #      gitleaks when it is installed.
 #
@@ -74,14 +74,20 @@ add_val_file() {
 }
 # A folder this user cannot open contributes no file to the glob below: without
 # read the names cannot be listed, and without execute a name that was listed
-# cannot be stat'd, so `[ -f ]` fails on each. The install folder is looked at
-# for the same reason — wip-deploy chmods ~/.wip-deploy/<name> 0700 when it
-# writes the install tree, so a folder left by a deploy run under another uid
-# hides the secrets folder inside it — and so is ~/.wip-deploy itself, since an
-# unlistable one leaves the `*` patterns unexpanded. An unexpanded pattern fails
-# `-d`, so a closed folder counts once, at the level where it was found.
-for d in "$HOME"/.wip-deploy "$HOME"/.wip-deploy/* "$HOME"/.wip-deploy/*/secrets; do
+# cannot be stat'd, so `[ -f ]` fails on each. ~/.wip-deploy and each secrets
+# folder are listed by a `*` glob, so both read and execute are tested. An
+# install folder is only traversed on the way to the fixed name `secrets`, so
+# only execute is tested: a folder at 0711 left by a deploy run under another
+# uid still lets `secrets` be stat'd inside it. wip-deploy chmods both 0700,
+# so the trigger is a hand-made mode. An unexpanded pattern fails `-d`, so a
+# closed folder counts once, at the level where it was found.
+for d in "$HOME"/.wip-deploy "$HOME"/.wip-deploy/*/secrets; do
   if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then
+    unread=$((unread + 1))
+  fi
+done
+for d in "$HOME"/.wip-deploy/*; do
+  if [ -d "$d" ] && [ ! -x "$d" ]; then
     unread=$((unread + 1))
   fi
 done

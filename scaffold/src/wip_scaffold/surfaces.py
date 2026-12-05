@@ -162,6 +162,14 @@ SUPERSEDED_PRE_COMMIT_GATES = {
         "and passed the commit having compared nothing on a host whose secrets "
         "were closed to the committing user"
     ),
+    # The seventh counted an install folder as unreadable when it only needed to
+    # be searched: the install folder is traversed to the fixed name `secrets`,
+    # not listed, so execute alone is enough. A folder at execute-only mode left
+    # an empty secrets folder and the commit was refused.
+    "4cf42bef8b9f2ba6791ee478bd5bbca26137f0bd3d14458067caa7dab3e1f926": (
+        "it counted an install folder that could be searched but not read, so a "
+        "host with an execute-only install folder and no secret files was refused"
+    ),
 }
 
 

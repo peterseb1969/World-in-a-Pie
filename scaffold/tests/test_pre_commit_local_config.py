@@ -304,6 +304,24 @@ def test_a_commit_is_refused_when_the_install_folder_cannot_be_searched(repo):
 
 
 @skip_root
+def test_a_commit_passes_when_the_install_folder_can_be_searched_but_not_read(repo):
+    # The install folder is traversed to the fixed name `secrets`, not listed,
+    # so execute alone is enough: a folder the user can search but not read
+    # hides nothing. With no secret files to read the gate counted the folder
+    # as unreadable and refused; it now passes.
+    root, env = repo
+    install = Path(env["HOME"]) / ".wip-deploy" / "dev"
+    (_secrets_dir(env) / "api-key").unlink()
+    install.chmod(0o100)
+    try:
+        result = _hook(root, env, "readme.md", "nothing secret here\n")
+    finally:
+        install.chmod(0o700)
+    assert result.returncode == 0, result.stderr
+    assert "could not be read" not in result.stderr
+
+
+@skip_root
 def test_a_key_file_named_in_local_config_that_cannot_be_read_is_counted(repo):
     root, env = repo
     dark = _unreadable(Path(env["HOME"]) / "config-key")
