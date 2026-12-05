@@ -9,7 +9,8 @@ packages: [wip-auth, wip-deploy]
 A podman machine running one dev stack and the test suites wrote 87,000 to
 107,000 journal lines per 10 minutes. The 4 GB journal therefore rotated
 within hours, and incidents were gone before anyone looked. Three sources are
-fixed or made configurable:
+fixed or made configurable, and the install now says when the host is still
+noisy:
 
 - **Health probes are not logged when they succeed.** `wip_auth.configure_logging`,
   which every backend service calls, and the MCP server's HTTP transport drop
