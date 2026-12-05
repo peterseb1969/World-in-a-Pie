@@ -58,6 +58,13 @@ def test_parse_refuses_a_module_that_states_the_binding_twice(generator):
         generator.parse_definition_defaults(text)
 
 
+def test_parse_reads_the_assignment_when_a_bare_annotation_precedes_it(generator):
+    # A bare annotation binds nothing at import, so the assignment's value is
+    # what the module states; the annotation is not a second binding.
+    text = "DEFINITION_DEFAULTS: dict\nDEFINITION_DEFAULTS = {'roots': {}}\n"
+    assert generator.parse_definition_defaults(text) == {"roots": {}}
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -74,4 +81,6 @@ def test_check_names_the_file_it_could_not_read(generator, monkeypatch, capsys, 
     monkeypatch.setattr(sys, "argv", [str(GENERATOR), "--check"])
 
     assert generator.main() == 1
-    assert str(committed) in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert str(committed) in err
+    assert "cannot be read" in err

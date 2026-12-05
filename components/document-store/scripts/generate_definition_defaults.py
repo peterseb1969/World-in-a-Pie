@@ -141,7 +141,7 @@ def parse_definition_defaults(text: str) -> dict[str, Any]:
         targets: list[ast.expr] = []
         if isinstance(node, ast.Assign):
             targets = list(node.targets)
-        elif isinstance(node, ast.AnnAssign):
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
             targets = [node.target]
         if any(isinstance(t, ast.Name) and t.id == "DEFINITION_DEFAULTS" for t in targets):
             values.append(node.value)
