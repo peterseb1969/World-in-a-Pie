@@ -4,9 +4,9 @@
 gateway presets list it, `add-module` / `remove-module` toggle it, and a spec
 validator refuses it without the auth gateway or with core suppressed. One
 source decides whether it runs, so the component, its key, its k8s egress
-policy and the attach policy's `app_edge` field agree. A saved spec from
-before the module existed (deployer-state format 1) is upgraded once on load:
-an install that ran the edge keeps it.
+policy and the attach policy's `app_edge` field agree. A saved spec at an
+older deployer-state format (format 1, from before the module existed) is
+refused by both loaders: re-specify the install rather than upgrade it.
 """
 
 from __future__ import annotations

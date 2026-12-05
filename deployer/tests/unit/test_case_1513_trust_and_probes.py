@@ -3,9 +3,9 @@
 - `trust_anchor` answers Untrusted, not KubeError, when no cluster was selected
   for a k8s install's TLS Secret.
 - The post-rotation probe reports "not run" (RotationNotChecked), not "the new
-  key is not accepted", when the trust anchor file cannot be loaded or every
-  attempt fails in the TLS handshake; a handshake failure followed by an answer
-  is still retried.
+  key is not accepted", when the trust anchor file cannot be loaded, or when no
+  attempt got an answer and the last failed in the TLS handshake; an answer one
+  attempt got stands against a later attempt that could not ask.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def test_a_handshake_every_attempt_fails_is_not_run_not_a_refused_key() -> None:
 
 
 def test_a_handshake_failure_then_a_refused_connection_is_a_problem() -> None:
-    """Only a last attempt that failed in TLS makes the check "not run"."""
+    """A run whose last attempt failed to connect is a problem, not "not run"."""
     calls = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -72,3 +72,22 @@ def test_a_handshake_failure_then_a_refused_connection_is_a_problem() -> None:
                                   transport=httpx.MockTransport(handler),
                                   attempts=2, delay_seconds=0)
     assert len(problems) == 1  # a problem with the rotation, not "not checked"
+
+
+def test_an_answer_before_a_tls_failure_fails_the_rotation() -> None:
+    """The install answered 401, then the last attempt tore down in the TLS
+    handshake: the rotation failed, it was not merely left unchecked."""
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(401)
+        return _ssl_failure(request, ssl.SSLError("UNSUPPORTED_PROTOCOL"))
+
+    problems = check_key_rotation(_deployment(), "new", None,
+                                  transport=httpx.MockTransport(handler),
+                                  attempts=2, delay_seconds=0)
+    assert len(problems) == 1
+    assert "new key is not accepted" in problems[0]
+    assert "last answer: 401" in problems[0]
