@@ -533,9 +533,15 @@ def _differs_from_reservation(
     prefix: str, field: str, value: Any, reserved: Any, ns: Namespace | None,
 ) -> HTTPException:
     """The 403 for a setting that differs from the reservation. An existing
-    namespace's id_config is compared as the namespace stores it (the
-    reservation's, when both mint the same ids), and the message says so."""
-    stored = " as this namespace stores it" if ns is not None and field == "id_config" else ""
+    namespace's id_config is quoted as the namespace stores it — and the
+    message says so — only when the reservation mints the same ids as the
+    stored config, so the quoted config is the stored one; a reservation
+    changed to mint different ids is quoted as itself, with no such claim."""
+    stored = (
+        " as this namespace stores it"
+        if ns is not None and field == "id_config" and reserved == ns.id_config
+        else ""
+    )
     return HTTPException(
         status_code=403,
         detail=(
