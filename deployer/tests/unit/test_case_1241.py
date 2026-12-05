@@ -92,6 +92,19 @@ def test_a_file_named_for_the_app_but_holding_another_stays(tmp_path: Path) -> N
     assert set(read_registry(registry)) == {"other-app"}
 
 
+def test_a_directory_named_for_the_app_is_no_registration(tmp_path: Path) -> None:
+    """`<name>.yaml` that is a directory registers nothing — `read_registry`
+    cannot read it and skips it — so unregistering leaves it alone rather
+    than raising on the unlink."""
+    registry = tmp_path / "apps"
+    registry.mkdir()
+    (registry / "wip-kb.yaml").mkdir()
+
+    assert unregister_app("wip-kb", directory=registry) is False
+
+    assert (registry / "wip-kb.yaml").is_dir()
+
+
 # ── 2. validate_manifest ─────────────────────────────────────────────────
 
 
