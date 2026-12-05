@@ -51,7 +51,12 @@ from ..models.api_models import (
     operator_path_segment,
 )
 from ..models.document import Document, DocumentMetadata, DocumentStatus, current_revision
-from .errors import DocumentStoreError, dependency_unavailable, error_fields
+from .errors import (
+    DocumentStoreError,
+    dependency_unavailable,
+    error_fields,
+    reference_violation_headline,
+)
 from .file_storage_client import is_file_storage_enabled
 from .identity_service import IdentityService
 from .inbound_gate import InboundGate, carried_ids, placement_batch
@@ -6190,7 +6195,7 @@ class DocumentService:
         except ReferenceValidationError as exc:
             return BulkResultItem(
                 index=index, status="error", document_id=doc.document_id,
-                error=f"Cross-namespace reference violation: {exc.violations}",
+                error=reference_violation_headline(exc),
                 error_code="reference_violation",
                 details={"rule": exc.rule, "violations": exc.violations},
             )
@@ -6538,7 +6543,8 @@ class DocumentService:
         except ReferenceValidationError as exc:
             raise PatchError(
                 "reference_violation",
-                f"Cross-namespace reference violation: {exc.violations}",
+                reference_violation_headline(exc),
+                rule=exc.rule,
             ) from exc
         except RegistryUnavailableError as exc:
             raise PatchError("registry_error", str(exc), rule="registry_unavailable") from exc

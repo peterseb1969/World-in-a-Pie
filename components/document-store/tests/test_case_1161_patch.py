@@ -85,6 +85,26 @@ async def test_a_refused_reference_check_fails_the_patch(
 
 
 @pytest.mark.asyncio
+async def test_a_refused_reference_names_the_rule_it_refused_on(
+    client: AsyncClient, auth_headers: dict,
+):
+    # PATCH serves details.rule as create and migrate do, so a refusal made
+    # only of references the Registry could not place is not read as a
+    # cross-namespace one.
+    doc_id = await _person(client, auth_headers, "116110023")
+    refused = ReferenceValidationError(
+        "refused",
+        [{"type": "term", "entity_id": "T-1", "rule": "unresolved_reference"}],
+        rule="unresolved_reference",
+    )
+    with patch.object(ReferenceValidator, "validate_document_references",
+                      AsyncMock(side_effect=refused)):
+        result = await _patch(client, auth_headers, doc_id)
+    assert (result["status"], result["error_code"]) == ("error", "reference_violation")
+    assert result["details"]["rule"] == "unresolved_reference"
+
+
+@pytest.mark.asyncio
 async def test_losing_the_version_race_on_every_retry_is_a_conflict(
     client: AsyncClient, auth_headers: dict,
 ):

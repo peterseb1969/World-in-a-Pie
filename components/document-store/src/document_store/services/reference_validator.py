@@ -56,7 +56,9 @@ class ReferenceValidationError(Exception):
     ``rule`` is the refusal's ``details.rule``: ``cross_namespace`` when a
     reference crosses into a namespace the setting forbids,
     ``unresolved_reference`` when every refused reference is one the
-    Registry could not place. Each violation names its own kind."""
+    Registry could not place. Each violation entry carries its own kind: one
+    the Registry could not place names it with ``rule: unresolved_reference``,
+    a cross-namespace one carries ``namespace`` and no rule."""
 
     def __init__(
         self, message: str, violations: list[dict[str, Any]],
@@ -215,9 +217,18 @@ class ReferenceValidator:
 
         if violations:
             unresolved = all(v.get("rule") == "unresolved_reference" for v in violations)
+            if unresolved:
+                message = (
+                    f"Document references entities whose namespace cannot be established: "
+                    f"{len(violations)} violation(s)"
+                )
+            else:
+                message = (
+                    f"Document references entities outside the '{document_namespace}' namespace "
+                    f"(isolation_mode=strict): {len(violations)} violation(s)"
+                )
             raise ReferenceValidationError(
-                f"Document references entities outside the '{document_namespace}' namespace "
-                f"(isolation_mode=strict): {len(violations)} violation(s)",
+                message,
                 violations=violations,
                 rule="unresolved_reference" if unresolved else "cross_namespace",
             )
