@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { WipClient } from '@wip/client'
+import type { WipClient, DeprecateTermRequest } from '@wip/client'
 
 import { WipProvider } from '../src/provider'
 import { wipKeys } from '../src/utils/keys'
@@ -38,7 +38,10 @@ const CASES: [string, () => { mutateAsync: (v: never) => Promise<unknown> }, unk
   // A rename registers a synonym for the terminology's new value.
   ['useUpdateTerminology', () => useUpdateTerminology(), { id: 'tid', data: { value: 'NEW' } }],
   ['useDeleteTerminology', () => useDeleteTerminology(), 'tid'],
-  ['useDeprecateTerm', () => useDeprecateTerm(), { termId: 't1', data: {} }],
+  // The mocked client resolves to {} whatever it is sent, so a payload missing
+  // a required field (DeprecateTermRequest.reason) passes unnoticed; `satisfies`
+  // checks it against the request type at compile time instead.
+  ['useDeprecateTerm', () => useDeprecateTerm(), { termId: 't1', data: { reason: 'superseded' } } satisfies { termId: string; data: DeprecateTermRequest }],
   ['useDeleteTerm', () => useDeleteTerm('tid'), 't1'],
   ['useDeleteTemplate', () => useDeleteTemplate(), { id: 'T' }],
   ['useActivateTemplate', () => useActivateTemplate(), { id: 'T', namespace: 'ns' }],

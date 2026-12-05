@@ -18,10 +18,9 @@ import { CLIENT_ONLY, MAPPED, SERVICES, type Mapping } from './types-schema-map'
 // service has one; otherwise it must be mapped or listed as client-only, so a
 // new type cannot slip past. A name listed as client-only expires when a
 // component of that name appears; a type with no properties is still compared
-// with a same-named component, and then lacks every field that component has,
-// while one no component shares its name needs no map entry. Field types
-// and optionality are not compared: the hand-written types keep their narrowed
-// unions and their docs.
+// with a same-named component, and then lacks every field that component has.
+// Field types and optionality are not compared: the hand-written types keep
+// their narrowed unions and their docs.
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libDir = resolve(here, '..')
@@ -124,7 +123,7 @@ describe("@wip/client's types match the served specs", () => {
 
   it('every exported object type is compared, or says why it cannot be', () => {
     const problems: string[] = []
-    for (const [name, keys] of types) {
+    for (const [name] of types) {
       if (name in MAPPED) continue
       const hits = sameNamed(name)
       if (name in CLIENT_ONLY) {
@@ -133,9 +132,6 @@ describe("@wip/client's types match the served specs", () => {
         if (hits.length) problems.push(`${name} is listed as client-only, but the schemas now have a component of that name (${hits.join(', ')}); map it`)
         continue
       }
-      // A type with no properties has no fields to compare: a free-form shape
-      // with nothing of that name in the schemas needs no map entry.
-      if (!keys.length && !hits.length) continue
       if (hits.length === 0) problems.push(`${name}: no schema component of that name; map it in tests/types-schema-map.ts or list it as client-only`)
       if (hits.length > 1) problems.push(`${name}: ${hits.join(' and ')} share the name; map it to one`)
     }

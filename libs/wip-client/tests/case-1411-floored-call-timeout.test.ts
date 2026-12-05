@@ -196,15 +196,20 @@ describe('the enumerated methods are exactly the floor-carrying ones', () => {
     // The floor is recognized by that position, not by the name written there, so
     // a call that passes it through a helper or a variable is found too.
     const floorPosition: Record<string, number> = { get: 3, getBlob: 3, post: 4, postBlob: 4 }
-    const baseCall = /this\.(getBlob|get|postBlob|post)\s*(?:<[^>]*>)?\(/g
+    const baseCall = /this\.(getBlob|get|postBlob|post)\s*(?=[<(])/g
+    const everyCall = /this\.(getBlob|get|postBlob|post)\b/g
     const enumerated = new Set(FLOORED.map(([key]) => key))
     const offenders: string[] = []
     const found = new Set<string>()
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
       const src = readFileSync(join(dir, file), 'utf8')
       const lines = src.split('\n')
+      let parsed = 0
       for (const m of src.matchAll(baseCall)) {
-        const args = splitArguments(src, m.index + m[0].length - 1)
+        const open = callArgumentsAt(src, m.index + m[0].length)
+        if (open < 0) continue
+        parsed += 1
+        const args = splitArguments(src, open)
         if (!args || args.length < floorPosition[m[1]]) continue
         const floor = args[floorPosition[m[1]] - 1].trim()
         if (floor === '' || floor === 'undefined') continue
@@ -216,6 +221,10 @@ describe('the enumerated methods are exactly the floor-carrying ones', () => {
           found.add(`${file}:${owner}`)
         }
       }
+      // A call the scan skips is a floor the gate never sees, so the parsed
+      // count must equal every plain occurrence of a helper call in the file.
+      const plain = src.match(everyCall)?.length ?? 0
+      if (parsed !== plain) offenders.push(`${file}: the scan parsed ${parsed} of ${plain} helper calls`)
     }
     expect(offenders).toEqual([])
     expect([...found].sort()).toEqual([...enumerated].sort())
@@ -240,6 +249,30 @@ describe('the enumerated methods are exactly the floor-carrying ones', () => {
     expect(carriers.sort()).toEqual(['http.ts', join('services', 'base.ts')])
   })
 })
+
+/** The index of the '(' that opens a call's arguments, or -1 when none follows.
+ * `at` is the character right after `this.<helper>`. A type argument list may
+ * sit before the '(', and it nests (`post<{ results: Array<…> }>`), so it is
+ * skipped by counting `<` and `>`; an arrow's `=>` opens no level. */
+function callArgumentsAt(src: string, at: number): number {
+  let i = at
+  while (i < src.length && /\s/.test(src[i])) i += 1
+  if (src[i] === '(') return i
+  if (src[i] !== '<') return -1
+  let depth = 0
+  for (; i < src.length; i++) {
+    const c = src[i]
+    if (c === '=' && src[i + 1] === '>') { i += 1; continue }
+    if (c === '<') depth += 1
+    else if (c === '>') {
+      depth -= 1
+      if (depth === 0) break
+    }
+  }
+  i += 1
+  while (i < src.length && /\s/.test(src[i])) i += 1
+  return src[i] === '(' ? i : -1
+}
 
 /** The text between the '(' at `open` and its match, without the parens. */
 function argumentText(src: string, open: number): string | undefined {
