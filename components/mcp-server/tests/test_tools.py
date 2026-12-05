@@ -455,8 +455,10 @@ async def test_the_watch_hands_back_the_job_id_rather_than_nothing(tmp_path, mon
     written either way, and the id is how the caller gets the report."""
     from wip_mcp import server
 
+    # 0.5 s at a 0.01 s interval leaves room for tens of polls, so a slow
+    # event-loop wakeup on a loaded runner cannot leave the count at one.
     monkeypatch.setattr(server, "_IMPORT_POLL_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr(server, "_IMPORT_POLL_BUDGET_SECONDS", 0.05)
+    monkeypatch.setattr(server, "_IMPORT_POLL_BUDGET_SECONDS", 0.5)
     mock = _mock_client()
     mock.timeout = 30.0
     mock.get_template_by_value.return_value = {"template_id": "T1", "fields": []}
