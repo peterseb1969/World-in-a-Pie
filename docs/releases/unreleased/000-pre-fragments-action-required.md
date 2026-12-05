@@ -962,9 +962,7 @@ fails its restore with the message naming them; remove or re-key them.
   attaching is platform-admin only, and a request with an item the request
   schema refuses is rejected whole with 422; `policy_unavailable` is the
   Registry's reading of the policy file, not what the edge serves.
-- **System restore.** A legacy `apikey:<name>` grant subject in an archive
-  is read as the bare key name, and two spellings of one grant collapse into
-  the higher permission. A replacing restore refuses to swap the caller's
+- **System restore.** A replacing restore refuses to swap the caller's
   key only when it would actually write that key. Adopting an archive's salt
   decides freshness again under the lock key creation holds, so a key
   created meanwhile is not killed by the adoption (the restore is refused,
