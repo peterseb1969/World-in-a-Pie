@@ -153,7 +153,8 @@ async def test_a_refused_upload_leaves_no_job(client: AsyncClient, auth_headers)
 async def test_a_terminated_import_reports_the_rows_it_had_written(client: AsyncClient):
     """A process lost mid-import leaves a RUNNING job no worker holds. Failing
     it is not enough: the error has to say how far it got, because the rows it
-    wrote are committed documents and the rest were never attempted."""
+    wrote are committed documents and the recorded count is a lower bound —
+    rows after it may have been written too, or failed."""
     await BackupJob(
         job_id="imp-1326terminated", kind=BackupJobKind.IMPORT, namespace="wip",
         namespaces=["wip"], status=BackupJobStatus.RUNNING, created_by="apikey:test",
@@ -169,7 +170,6 @@ async def test_a_terminated_import_reports_the_rows_it_had_written(client: Async
     # Counts are recorded after each batch, so the count is a lower bound.
     assert "at least 12000 of 30000 row(s)" in job.error
     assert "may have been written too" in job.error
-    assert "not attempted" in job.error
 
 
 @pytest.mark.asyncio

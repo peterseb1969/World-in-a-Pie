@@ -420,7 +420,9 @@ respective collections with zero modification.
 because every target entity is also in the dump.
 
 **Uses:** same-install rollback — each archived namespace restored back into
-its own name. A copy under a new name gets new IDs: see Mode 2 below.
+its own name. A **fresh** copy under a new name gets new IDs (see Mode 2
+below); a merge redirected to a new name keeps them (see the Restore
+section above).
 
 ### Mode 2: `target_namespace` — new IDs, different namespace name, same install
 

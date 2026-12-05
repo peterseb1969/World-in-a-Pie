@@ -1168,13 +1168,22 @@ async def start_validation(
 # ---------------------------------------------------------------------------
 
 
-# The 410 for an archive that is no longer retained.
-_ARCHIVE_GONE = (
-    "Archive no longer retained. With file storage enabled, archives stay "
-    "in the bucket until removed there (a bucket lifecycle rule or a manual "
-    "removal); without it, restore inputs are deleted when the job finishes "
-    "and backup archives are swept after the retention window."
-)
+# The 410 for an archive that is no longer retained. The clause keys on where
+# the job's archive lives, not on the install's storage mode: an archive whose
+# bucket upload failed is kept in scratch, and its job keeps the local backend.
+def _archive_gone(job: BackupJob) -> str:
+    if job.archive_backend == BACKEND_MINIO:
+        return (
+            "Archive no longer retained. With file storage enabled, archives "
+            "stay in the bucket until removed there (a bucket lifecycle rule "
+            "or a manual removal)."
+        )
+    return (
+        "Archive no longer retained. This job's archive was on the scratch "
+        "filesystem: restore inputs are deleted when the job finishes on an "
+        "install without file storage, and anything still in scratch is swept "
+        "after the retention window."
+    )
 
 
 async def _materialize(
@@ -1190,7 +1199,7 @@ async def _materialize(
         return await store.materialize_for_restore(src, new_job_id)
     except (FileNotFoundError, FileStorageNotFoundError) as e:
         await store.discard_materialized(new_job_id, object_copied)
-        raise HTTPException(status_code=410, detail=_ARCHIVE_GONE) from e
+        raise HTTPException(status_code=410, detail=_archive_gone(src)) from e
     except Exception:
         await store.discard_materialized(new_job_id, object_copied)
         raise
@@ -1500,7 +1509,7 @@ async def download_archive(
     if not await _archive_retained(store, job):
         raise HTTPException(
             status_code=410,
-            detail=_ARCHIVE_GONE,
+            detail=_archive_gone(job),
         )
 
     size = job.archive_size
@@ -1681,7 +1690,7 @@ async def restore_from_job(
     # between "retained" and the copy, and the caller got a bare 500.
     store.sweep_expired_scratch()
     if not src.archive_path or not await _archive_retained(store, src):
-        raise HTTPException(status_code=410, detail=_ARCHIVE_GONE)
+        raise HTTPException(status_code=410, detail=_archive_gone(src))
 
     new_job_id = f"rst-{uuid.uuid4().hex[:16]}"
     object_copied = src.archive_backend == BACKEND_MINIO
