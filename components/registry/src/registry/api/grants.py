@@ -198,8 +198,7 @@ async def _resolve_permission(identity: UserIdentity, namespace: str) -> str:
     when it is revoked. A key imported from the install's key file has its
     declared grants imported as grants, so steps 4-5 answer for it; step 3
     is reached only by a Registry that also loads keys as wip-auth config
-    keys (an install rendered before WIP_REGISTRY_KEY_FILE existed, or
-    WIP_AUTH_API_KEYS_JSON / WIP_AUTH_API_KEYS_FILE set by hand).
+    keys (WIP_AUTH_API_KEYS_JSON / WIP_AUTH_API_KEYS_FILE set by hand).
     """
     # A namespace record closed to everyone grants nothing, to an
     # administrator included

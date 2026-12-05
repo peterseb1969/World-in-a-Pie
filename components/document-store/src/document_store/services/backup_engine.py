@@ -8806,7 +8806,6 @@ class DirectRestoreEngine:
                 entity_type, n_ok, n_errors,
             )
             self._record_rows_landed(n_ok)
-            # For v1.0 restore into empty namespace, any failure is unexpected
             raise RestoreEngineError(
                 f"Bulk insert failed for {entity_type}: "
                 f"{n_errors} errors out of {len(batch)} documents. "
