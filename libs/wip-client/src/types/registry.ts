@@ -16,7 +16,7 @@ export interface Namespace {
   allowed_external_refs: string[]
   id_config: Record<string, IdAlgorithmConfig>
   /** `locked` while a deletion is under way (shown to platform admins). */
-  status: 'active' | 'archived' | 'deleted' | 'locked'
+  status: 'active' | 'archived' | 'locked'
   created_at: string
   created_by: string | null
   updated_at: string

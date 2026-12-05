@@ -1009,7 +1009,7 @@ class Namespace(BaseModel):
         default_factory=dict,
         description="Per-entity-type ID algorithm config (omitted types default to UUID7)"
     )
-    status: Literal["active", "archived", "deleted"] = Field(default="active")
+    status: Literal["active", "archived", "locked"] = Field(default="active")
     created_at: datetime
     created_by: str
     updated_at: datetime | None = None

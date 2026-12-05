@@ -47,15 +47,12 @@ logger = logging.getLogger("registry.grants")
 # Permission hierarchy for comparison
 _PERMISSION_LEVELS = {"none": 0, "read": 1, "write": 2, "admin": 3}
 
-# Namespace statuses that close the record to everyone. `locked` is a deletion
-# in progress; `deleted` is the soft-delete marker of the path journal-based
-# deletion replaced — no namespace route writes it, and it reaches an install
-# only as a pre-cutover record or inside a backup of one (see the status field
-# on the Namespace model). Neither status names a namespace anyone may use,
-# which is why `_unlocked_namespaces` — the allow-list behind every
-# accessible-namespace answer — reads active and archived, and why the
-# per-namespace answer refuses them alike.
-_CLOSED_NAMESPACE_STATUSES = frozenset({"locked", "deleted"})
+# Namespace statuses that close the record to everyone: `locked`, a deletion
+# in progress. It names no namespace anyone may use, which is why
+# `_unlocked_namespaces` — the allow-list behind every accessible-namespace
+# answer — reads active and archived, and why the per-namespace answer refuses
+# it alike.
+_CLOSED_NAMESPACE_STATUSES = frozenset({"locked"})
 
 
 def _build_synthetic_identity(
@@ -178,9 +175,9 @@ async def _resolve_permission(identity: UserIdentity, namespace: str) -> str:
     """Resolve the effective permission for an identity on a namespace.
 
     Resolution order (the first step that answers decides):
-    0. A namespace closed to everyone → "none": one locked for deletion, or one
-       carrying the legacy "deleted" soft-delete marker — the two statuses
-       `_unlocked_namespaces` keeps out of every accessible-namespace list
+    0. A namespace closed to everyone → "none": one locked for deletion, the
+       status `_unlocked_namespaces` keeps out of every accessible-namespace
+       list
     1. Superadmin (wip-admins group) → "admin"
     2. The owner of a runtime reservation of the prefix, while the namespace
        does not exist → "admin"
@@ -301,8 +298,7 @@ async def _best_grant(namespace: str, subjects: list[tuple[str, str]]) -> str:
 
 async def _unlocked_namespaces() -> list[str]:
     """Every live namespace an administrator reads: active and archived.
-    One locked for deletion is closed to everyone, and a legacy
-    ``status: "deleted"`` record names no namespace at all."""
+    One locked for deletion is closed to everyone."""
     return [
         ns.prefix
         for ns in await Namespace.find({"status": {"$in": ["active", "archived"]}}).to_list()
@@ -313,11 +309,10 @@ async def resolve_accessible_namespaces(identity: UserIdentity) -> list[str]:
     """The prefixes of the namespaces a directly-calling identity may read.
 
     Always a list: an administrator gets `_unlocked_namespaces` — active and
-    archived, so neither one locked for deletion nor one carrying the legacy
-    "deleted" marker — and anyone else those of them they can read (an
-    archived one included). A listing filtered by it drops a closed namespace
-    for every caller, and agrees with reading a namespace by name:
-    `_resolve_permission` refuses those two statuses to everyone. Used by the
+    archived, so not one locked for deletion — and anyone else those of them
+    they can read (an archived one included). A listing filtered by it drops a
+    locked namespace for every caller, and agrees with reading a namespace by
+    name: `_resolve_permission` refuses it to everyone. Used by the
     registry's own enumeration endpoints to scope listings to the caller's
     grants, the same way the stores scope their listings via
     wip_auth.permissions. This is the in-process twin of the
@@ -349,7 +344,7 @@ class NamespaceAccess:
     they are the platform services calling with the install's key, and they
     act on every namespace on behalf of their own callers — except a namespace
     closed to everyone, which is refused them as to anyone else: one locked for
-    deletion, or one carrying the legacy "deleted" soft-delete marker. Everyone
+    deletion. Everyone
     else gets exactly what _resolve_permission grants — reading an entry needs
     read on its namespace, changing one needs write.
 
@@ -391,8 +386,7 @@ class NamespaceAccess:
     async def readable_namespaces(self) -> list[str]:
         """The namespaces this caller may read, read once per request. A
         privileged caller gets `_unlocked_namespaces`: active and archived, so
-        neither one locked for deletion nor one carrying the legacy "deleted"
-        marker."""
+        not one locked for deletion."""
         if self._readable is None:
             self._readable = (
                 await _unlocked_namespaces() if self.unrestricted

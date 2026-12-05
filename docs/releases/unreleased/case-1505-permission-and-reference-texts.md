@@ -32,15 +32,5 @@ No rule, status or value changed.
   short-circuit and the omitted-namespace search as unrestricted for a
   superadmin. wip-auth asks the Registry for an administrator too, and
   `NamespaceFilter` is always a `namespace $in` list.
-- **The administrator's answer names both closed statuses.** Since a record left
-  with the retired `deleted` marker now grants nothing, `resolve_permission`'s
-  docstring and the §"Single-User Compatibility" note in
-  `docs/design/authentication-authorization.md` say "except one closed to
-  everyone" rather than only the locked one. Three sentences about the
-  accessible-namespace *list* still name only `locked`, though that list has left
-  `deleted` records out all along: `resolve_accessible_namespaces` in
-  `wip_auth.permissions`, the internal `accessible-namespaces` route in the
-  Registry, and the superseded note at the head of §"Principle: namespace stays
-  optional at API..." in `docs/design/cross-namespace-read-mode.md`.
 
 **Action:** none.

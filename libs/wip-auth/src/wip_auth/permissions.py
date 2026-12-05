@@ -214,8 +214,7 @@ async def resolve_permission(identity: UserIdentity, namespace: str) -> str:
 
     Always the Registry's answer, a platform administrator's included: the
     Registry gives wip-admins admin on every namespace except one closed to
-    everyone — locked for deletion, or left with the retired `deleted`
-    soft-delete marker, which names no namespace. A service answering admins
+    everyone: one locked for deletion. A service answering admins
     itself would keep that namespace's data open to them while the Registry
     deletes it. Uses a 30-second in-process cache to avoid hitting the
     Registry on every request; the Registry drops it when it locks a

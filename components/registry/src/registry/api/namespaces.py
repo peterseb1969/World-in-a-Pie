@@ -272,12 +272,8 @@ async def list_namespaces(
     """List namespaces the caller can read. An archived namespace is listed
     only when ``include_archived`` is set; a namespace locked for deletion
     only for a platform administrator, marked ``locked``."""
-    # For include_archived, the $ne guards against legacy soft-deleted
-    # records (a retired write path — deletion is physical removal today),
-    # not a current lifecycle state. See the status field on the Namespace
-    # model.
     query: dict[str, Any] = (
-        {"status": {"$ne": "deleted"}} if include_archived
+        {"status": {"$in": ["active", "archived", "locked"]}} if include_archived
         else {"status": {"$in": ["active", "locked"]}}
     )
 

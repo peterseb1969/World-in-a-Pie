@@ -32,7 +32,6 @@ reason. Name the terminology by its canonical id or `ns:VALUE`.
 - **A key check the key list keeps changing under** stops after three bcrypt
   sweeps and answers 503 (retry). Before, it swept again without bound.
 - **An administrator's readable namespaces** are the active and archived ones.
-  A legacy `status: "deleted"` record no longer counts.
 - **The reconcile-synonym-lifecycle endpoints** now say that an entity revived
   while the pass ran gets its synonyms back without `revive=true` as well.
 - **The anonymous, rate-limit-exempt, always-fresh `/api/<svc>/health`** is
