@@ -2751,13 +2751,9 @@ Registry.
   (`namespace_config.namespace_id`, wip-archive 0.30.0). A namespace archive
   with no `namespace_config` at all (backed up while the namespace had no
   Registry record) is not refused: it is restored under the id and settings
-  the target gives the namespace, and the job warns. To bring an old
-  archive forward, restore it on a WIP
-  from before this change, start this version, and back up again.
-- **Startup migration**, once: every namespace and reservation without an id
-  gets one; orphaned grants without one are deleted and logged, since nothing
-  says which namespace they were made for. A count on six installs found
-  none.
+  the target gives the namespace, and the job warns.
+- **No migration:** a namespace or reservation stored without an id keeps
+  none, and an orphaned grant without one stays orphaned.
 - `NamespaceResponse.namespace_id`; `@wip/client` 0.88.0 (`Namespace.namespace_id`,
   `warnings`); WIP-Toolkit 0.26.0 (its exporter writes the id).
 
