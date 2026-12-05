@@ -99,8 +99,7 @@ class BackupJob(BeanieDocument):
                     "namespace when the manifest was unreadable), for a fresh "
                     "restore the namespace map's targets, for a redirected "
                     "merge its target_namespace. For a validation: the "
-                    "namespace validated. Never blank on new records; legacy "
-                    "records may be empty.",
+                    "namespace validated.",
     )
     source_namespaces: list[str] = Field(
         default_factory=list,
@@ -108,8 +107,7 @@ class BackupJob(BeanieDocument):
                     "archive's own namespaces, whose data its retained input "
                     "carries. A redirected merge writes to a target other than "
                     "these, so `namespaces` alone does not name them. Empty "
-                    "for backups, fresh restores and records made before the "
-                    "field existed.",
+                    "for backups and fresh restores.",
     )
 
     # Lifecycle
@@ -161,14 +159,15 @@ class BackupJob(BeanieDocument):
     archive_backend: str = Field(
         default="local",
         description="Where the archive lives: 'local' (scratch filesystem, "
-                    "no durability promise) or 'minio' (dedicated object-store bucket; the value is the backend's historical name — Garage serves it). "
-                    "Records predating the field are local by construction, "
-                    "which is exactly what the default yields."
+                    "no durability promise) or 'minio' (dedicated object-store bucket; the value is the backend's historical name — Garage serves it)."
     )
     archive_size: int | None = Field(
         default=None,
         ge=0,
-        description="Archive size in bytes"
+        description="Archive size in bytes. A backup records it once its "
+                    "archive is on disk or in the bucket; a restore records "
+                    "it when the job is created, from the archive it writes "
+                    "from."
     )
 
     # Caller-supplied options (request body) for reproducibility and audit
@@ -543,33 +542,71 @@ class RestoreFromJobRequest(StrictModel):
     )
 
 
-class BackupJobSnapshot(BaseModel):
-    """API response shape for a BackupJob — hides mongo _id and trims internals."""
+# The snapshot serves the stored model's own field texts rather than copies:
+# the descriptions live on BackupJob and the snapshot reads them from there,
+# so the served spec cannot drift from what the job record says.
+_JOB_FIELD_DESCRIPTIONS = {
+    name: field.description for name, field in BackupJob.model_fields.items()
+}
 
-    job_id: str
-    kind: BackupJobKind
-    namespace: str
-    namespaces: list[str] = Field(default_factory=list)
+
+class BackupJobSnapshot(BaseModel):
+    """API response shape for a BackupJob — hides mongo _id and trims internals.
+
+    Every field carries the stored model's own description, so the served
+    spec says what a job field means without restating it.
+    """
+
+    job_id: str = Field(description=_JOB_FIELD_DESCRIPTIONS["job_id"])
+    kind: BackupJobKind = Field(description=_JOB_FIELD_DESCRIPTIONS["kind"])
+    namespace: str = Field(description=_JOB_FIELD_DESCRIPTIONS["namespace"])
+    namespaces: list[str] = Field(
+        default_factory=list,
+        description=_JOB_FIELD_DESCRIPTIONS["namespaces"],
+    )
     source_namespaces: list[str] = Field(
         default_factory=list,
-        description="An uploaded restore or merge: the archive's own namespaces, "
-                    "whose data its retained input carries (see BackupJob)",
+        description=_JOB_FIELD_DESCRIPTIONS["source_namespaces"],
     )
-    status: BackupJobStatus
-    phase: str | None = None
-    percent: float | None = None
-    message: str | None = None
-    error: str | None = None
-    created_at: datetime
-    started_at: datetime | None = None
-    completed_at: datetime | None = None
-    archive_size: int | None = None
-    archive_backend: str = "local"
-    options: dict[str, Any] = Field(default_factory=dict)
-    warnings: list[str] = Field(default_factory=list)
-    result: dict[str, Any] | None = None
-    validation_job_ids: list[str] = Field(default_factory=list)
-    created_by: str
+    status: BackupJobStatus = Field(description=_JOB_FIELD_DESCRIPTIONS["status"])
+    phase: str | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["phase"]
+    )
+    percent: float | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["percent"]
+    )
+    message: str | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["message"]
+    )
+    error: str | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["error"]
+    )
+    created_at: datetime = Field(description=_JOB_FIELD_DESCRIPTIONS["created_at"])
+    started_at: datetime | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["started_at"]
+    )
+    completed_at: datetime | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["completed_at"]
+    )
+    archive_size: int | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["archive_size"]
+    )
+    archive_backend: str = Field(
+        default="local", description=_JOB_FIELD_DESCRIPTIONS["archive_backend"]
+    )
+    options: dict[str, Any] = Field(
+        default_factory=dict, description=_JOB_FIELD_DESCRIPTIONS["options"]
+    )
+    warnings: list[str] = Field(
+        default_factory=list, description=_JOB_FIELD_DESCRIPTIONS["warnings"]
+    )
+    result: dict[str, Any] | None = Field(
+        default=None, description=_JOB_FIELD_DESCRIPTIONS["result"]
+    )
+    validation_job_ids: list[str] = Field(
+        default_factory=list, description=_JOB_FIELD_DESCRIPTIONS["validation_job_ids"]
+    )
+    created_by: str = Field(description=_JOB_FIELD_DESCRIPTIONS["created_by"])
 
     @classmethod
     def from_job(cls, job: BackupJob) -> "BackupJobSnapshot":

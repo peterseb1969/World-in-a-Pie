@@ -232,6 +232,28 @@ class TestBackupJobSnapshot:
         expected_hidden = {"archive_path", "running_restore"}
         assert job_fields - snap_fields == expected_hidden
 
+    def test_snapshot_field_descriptions_are_the_stored_model_s_own(self):
+        """The snapshot serves the job's field texts, not a copy of them.
+
+        The served spec, Swagger and the MCP job tools read these, so a field
+        added to the snapshot without one — or given a description of its own
+        that drifts from the record's — leaves the served contract saying
+        something other than what the job holds.
+        """
+        bare = [
+            name
+            for name, field in BackupJobSnapshot.model_fields.items()
+            if not field.description
+        ]
+        assert not bare, f"snapshot fields without a description: {bare}"
+
+        drifted = [
+            name
+            for name, field in BackupJobSnapshot.model_fields.items()
+            if field.description != BackupJob.model_fields[name].description
+        ]
+        assert not drifted, f"snapshot descriptions differing from BackupJob: {drifted}"
+
 
 class TestBackupJobSettings:
     """Beanie Settings should declare the collection and indexes we expect."""
