@@ -101,7 +101,8 @@ class NamespaceUpdate(StrictModel):
             "namespace holds it (then a new id, and a warning); onto a name "
             "reserved here under another id the create is refused (409). Such a "
             "create takes the body's id_config as the archive stored it, without "
-            "checking it against the current id_config rules. On an existing "
+            "re-validating its fields; its prefixes must still be free on this "
+            "install (409 if another namespace holds one). On an existing "
             "namespace it is not applied: a namespace keeps its id."
         ),
     )
