@@ -298,12 +298,21 @@ STEP_START=$(date +%s)
 MYPY_TOTAL=0
 
 # The gate owns the list of source trees held at zero errors; ask it, so the
-# audit covers what CI covers.
-#
+# audit covers what CI covers. A failed or empty list must fail the audit:
+# looping over nothing would check no tree and report zero errors.
+MYPY_TREES=$("$ROOT_DIR/scripts/check-types.sh" --list) || {
+    fail "mypy: check-types.sh --list failed"
+    exit 1
+}
+[ -n "$MYPY_TREES" ] || {
+    fail "mypy: check-types.sh --list named no trees"
+    exit 1
+}
+
 # The per-tree files are merged by glob further down, so clear the previous
 # run's before writing this one's.
 rm -f "$RAW_DIR"/mypy-*.txt
-for name in $("$ROOT_DIR/scripts/check-types.sh" --list); do
+for name in $MYPY_TREES; do
     rc=0
     "$ROOT_DIR/scripts/check-types.sh" "$name" \
         > "$RAW_DIR/mypy-${name}.txt" 2>&1 || rc=$?
