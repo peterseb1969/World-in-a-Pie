@@ -27,7 +27,7 @@ from typing import Any
 from wip_deploy import runtime as container_runtime
 
 # Each container-runtime call answers within this, or export-ca stops with an error.
-_PODMAN_TIMEOUT_SECONDS = 30
+_RUNTIME_TIMEOUT_SECONDS = 30
 
 # Caddy's PKI directory layout is stable across 2.x. The default CA
 # (when tls.issuer=internal) is named 'local' and its root is here.
@@ -56,7 +56,7 @@ def _runtime() -> str | None:
     return container_runtime.cli()
 
 
-def _podman(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:
+def _container_call(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:
     """One container-runtime call, bounded: a hung socket would hang export-ca."""
     runtime = _runtime()
     if runtime is None:
@@ -64,11 +64,11 @@ def _podman(args: list[str], *, text: bool) -> subprocess.CompletedProcess[Any]:
     try:
         return subprocess.run(
             [runtime, *args], check=False, capture_output=True, text=text,
-            timeout=_PODMAN_TIMEOUT_SECONDS,
+            timeout=_RUNTIME_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as e:
         raise ExportCAError(
-            f"`{runtime} {' '.join(args[:2])}` did not answer within {_PODMAN_TIMEOUT_SECONDS}s"
+            f"`{runtime} {' '.join(args[:2])}` did not answer within {_RUNTIME_TIMEOUT_SECONDS}s"
         ) from e
 
 
@@ -78,7 +78,7 @@ def _check_belongs_to(container_name: str, install_dir: Path) -> None:
     container left over from an earlier install of the same name, or created
     by hand, can carry it too."""
     expected = (install_dir / "config" / "caddy" / "Caddyfile").resolve()
-    inspect = _podman(
+    inspect = _container_call(
         ["inspect", "--format", "{{range .Mounts}}{{.Source}}\n{{end}}", container_name], text=True,
     )
     sources = {Path(line.strip()).resolve() for line in (inspect.stdout or "").splitlines() if line.strip()}
@@ -117,7 +117,7 @@ def export_caddy_internal_ca(
     # falling through to `exec` against a non-existent container.
     # The name filter matches a part of the name on docker and podman alike
     # (their anchored forms differ), so the exact name is compared here.
-    ps = _podman(
+    ps = _container_call(
         [
             "ps",
             "--filter", f"name={container_name}",
@@ -138,7 +138,7 @@ def export_caddy_internal_ca(
     # text but we don't want any Python-side codec re-encoding.
     if install_dir is not None:
         _check_belongs_to(container_name, install_dir)
-    result = _podman(["exec", container_name, "cat", _CADDY_INTERNAL_CA_PATH], text=False)
+    result = _container_call(["exec", container_name, "cat", _CADDY_INTERNAL_CA_PATH], text=False)
     if result.returncode != 0:
         # Most common cause: Caddy hasn't generated the CA yet because
         # no HTTPS request has triggered cert provisioning. Trigger it
