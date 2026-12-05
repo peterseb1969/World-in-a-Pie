@@ -165,4 +165,10 @@ async def cancel_replay(
 
     session = service.get_session(session_id)
     assert session is not None  # cancel() succeeded → session exists
-    return _response(session, "Replay cancelled and stream deleted")
+    message = (
+        "Replay cancelled and stream deleted"
+        if session["stream_released"]
+        else "Replay cancelled; its stream is still in NATS and is retried by "
+        "the next cancel of this session, and by the startup sweep after a restart"
+    )
+    return _response(session, message)
