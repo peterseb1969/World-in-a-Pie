@@ -2407,21 +2407,27 @@ _MERGE_WRITTEN_NOUN = {
 
 
 def _partial_merge_error(exc: Exception, written: dict[str, list[str]]) -> RestoreEngineError:
-    """A merge failure after its first write: the failure, and what each
-    target received before it, which is not undone."""
-    lines = [
-        f"'{target}': " + (" and ".join(_MERGE_WRITTEN_NOUN[s] for s in steps) or "nothing")
-        for target, steps in written.items()
-    ]
+    """A merge failure in its write phase: the merge did not complete, and
+    the state of the namespace being written is undefined — some or all of
+    its writes may have landed. What is known to have landed rides the
+    error, per target: it is information, not the whole picture."""
+    known = "; ".join(
+        f"'{target}': " + " and ".join(_MERGE_WRITTEN_NOUN[s] for s in steps)
+        for target, steps in written.items() if steps
+    )
     details = dict(getattr(exc, "details", None) or {})
     details.update({"result_kind": "merge_partial", "written": {
         target: list(steps) for target, steps in written.items()
     }})
-    return RestoreEngineError(
-        f"{exc} — This merge had already written: {'; '.join(lines)}. What is "
-        "written stays: a failed merge is not undone.",
-        details=details,
+    message = (
+        f"{exc} — This merge did not complete: some or all of its writes "
+        "may have landed, so the state of the namespace being written is "
+        "undefined. A failed merge is not undone."
     )
+    if known:
+        message += f" What is known to have landed: {known}."
+    message += " Run the merge again."
+    return RestoreEngineError(message, details=details)
 
 
 def _refuse_left_out_references(namespace: str, left_out: list[str]) -> NoReturn:
@@ -6101,9 +6107,12 @@ class DirectRestoreEngine:
         skip_documents: bool,
     ) -> None:
         """Write every planned namespace in two steps across all of them:
-        definitions first, then the documents and what is left. What each target
-        has received is kept in ``self.result["written"]``, and a failure after
-        the first write carries it: each step is recorded by the rows that land
+        definitions first, then the documents and what is left. A failure
+        anywhere in these writes is answered by ``_partial_merge_error``:
+        the merge did not complete, and the namespace being written holds an
+        undefined state, because whether rows landed is unknown. What each
+        target is known to have received is kept in ``self.result["written"]``
+        and rides that failure: each step is recorded by the rows that land
         in it (_record_rows_landed), so a later batch or update of the step
         failing still reports it, and a step that changed no row is not
         recorded. The Registry has accounted for the entry ids already
@@ -6126,8 +6135,6 @@ class DirectRestoreEngine:
                     policy=policy, batch_size=batch_size, skip_documents=skip_documents,
                 )
         except Exception as exc:
-            if not any(written.values()):
-                raise
             raise _partial_merge_error(exc, written) from exc
 
     async def _apply_staged_merge(

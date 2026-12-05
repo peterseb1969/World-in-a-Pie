@@ -4,8 +4,11 @@ A merge wrote one namespace completely (definitions, documents, files) before
 it started the next, so namespace B could fail after A had been fully merged,
 and the job reported a plain refusal with nothing saying what A had received.
 Now every namespace's definitions are written, then every namespace's
-documents, files and remaining entries, and any failure after the first write
-carries, per target, what was written (details.written).
+documents, files and remaining entries, and any failure in those writes
+answers the same way: the merge did not complete, and the namespace being
+written holds an undefined state — some or all of its writes may have landed.
+The error carries result_kind merge_partial and, per target in
+details.written, what is known to have landed (possibly nothing).
 
 Reporting is verified at the end of each namespace's documents: it never
 stands between the steps, because a reporting problem is reported, not
@@ -190,17 +193,22 @@ async def test_a_failure_in_a_later_namespace_names_the_earlier_one_complete():
 
 
 @pytest.mark.asyncio
-async def test_a_definitions_step_with_nothing_to_write_is_not_recorded():
+async def test_a_failure_with_nothing_recorded_still_reports_the_merge_incomplete():
     """Nothing had been written when this failure comes: no namespace had
     definitions to write, and the first namespace's documents step fails
-    without a row landing. That is the plain refusal, not a partial merge;
-    where a row did land, the failure names the documents step."""
+    without a row landing. Whether rows landed is unknown, so the merge
+    answers as not completed — the namespace being written holds an undefined
+    state — and no step is recorded, because no row of any step landed."""
     calls: list[tuple] = []
     with pytest.raises(RestoreEngineError) as refused:
         await _write(_engine(calls, fail_at=("documents", "a")), definitions=False)
     assert ("definitions", "a") in calls
-    assert refused.value.details == {"cause": "documents"}
-    assert "already written" not in str(refused.value)
+    err = refused.value
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": [], "b": []}
+    assert err.details["cause"] == "documents"
+    assert "did not complete" in str(err)
+    assert "known to have landed" not in str(err)
 
 
 @pytest.mark.asyncio
@@ -341,12 +349,18 @@ async def test_documents_that_landed_are_recorded_when_a_later_step_fails():
 
 
 @pytest.mark.asyncio
-async def test_a_failure_before_the_first_write_is_raised_as_it_is():
+async def test_a_failure_in_the_first_write_reports_the_merge_incomplete():
+    """The very first write call fails: whether it landed anything is
+    unknown, so the failure is not raised as it is — the merge answers as
+    not completed, with an empty written."""
     calls: list[tuple] = []
     with pytest.raises(RestoreEngineError) as refused:
         await _write(_engine(calls, fail_at=("definitions", "a")))
-    assert refused.value.details == {"cause": "definitions"}
-    assert "already written" not in str(refused.value)
+    err = refused.value
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": [], "b": []}
+    assert err.details["cause"] == "definitions"
+    assert "did not complete" in str(err)
 
 
 @pytest.mark.asyncio
@@ -476,12 +490,15 @@ async def test_a_later_retirement_failing_names_the_definitions():
 
 @pytest.mark.asyncio
 async def test_a_definitions_update_that_changed_nothing_is_not_recorded():
-    """A name extension that matched no row wrote nothing, so a failure after
-    it is the plain refusal, not a partial merge."""
+    """A name extension that matched no row wrote nothing, so no step is
+    recorded — but whether the merge's writes landed is unknown, so the
+    failure reports the merge as not completed, with an empty written."""
     plan = DefinitionsPlan()
     plan.extend_names = [{"term_id": "T1", "names": [{"value": "x"}], "name": "a"}]
     err = await _write_definitions(
         plan, _TermsCollectionFailingOnSecondUpdate(modified=0), fail_at=("documents", "a"),
     )
-    assert err.details == {"cause": "documents"}
-    assert "already written" not in str(err)
+    assert err.details["result_kind"] == "merge_partial"
+    assert err.details["written"] == {"a": [], "b": []}
+    assert err.details["cause"] == "documents"
+    assert "did not complete" in str(err)
