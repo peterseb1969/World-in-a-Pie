@@ -160,8 +160,13 @@ def test_the_apps_own_key_is_not_an_operator_secret(tmp_path: Path, secret: str)
     companion) as an owner's, so the author's check refuses it too."""
     errors = _validate(tmp_path, _operator_secret(_valid_manifest_body("own-app"), secret))
     assert any("the app's own key" in e and "the install refuses it" in e for e in errors), errors
-    # The app owns it: the hint says to read it deployer-supplied, not to rename it.
-    assert any("without supplied_by: operator" in e for e in errors), errors
+    # Only the key itself can be read deployer-supplied: the manifest rule
+    # admits an app's own derived key by name, and not its bcrypt companion,
+    # so the companion gets the rename hint instead.
+    if secret.endswith(".bcrypt"):
+        assert any("give the secret a name of the app's own" in e for e in errors), errors
+    else:
+        assert any("without supplied_by: operator" in e for e in errors), errors
 
 
 def test_a_bcrypt_companion_of_a_deployer_secret_is_refused(tmp_path: Path) -> None:
