@@ -9,11 +9,14 @@ the Registry, def-store, template-store and object store) by their meaning, any 
 exception as ``internal_error`` — so no error item is ever without a code.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
 from wip_auth.registry_client import DependencyUnavailableError
+
+if TYPE_CHECKING:
+    from .reference_validator import ReferenceValidationError
 
 
 class DocumentStoreError(ValueError):
@@ -39,6 +42,16 @@ def _registry_error_fields(exc: BaseException, message: str, unreachable: type) 
     return fields
 
 
+def reference_violation_headline(exc: "ReferenceValidationError") -> str:
+    """The headline of a reference-violation refusal, chosen by its rule: a
+    refusal made only of references the Registry could not place says that,
+    one that also crosses a forbidden namespace keeps the cross-namespace
+    headline."""
+    if exc.rule == "unresolved_reference":
+        return f"The namespace of the referenced entities cannot be established: {exc.violations}"
+    return f"Cross-namespace reference violation: {exc.violations}"
+
+
 def error_fields(exc: BaseException) -> dict[str, Any]:
     """The error, error_code and details of a per-item bulk result for ``exc``."""
     # Imported here: these modules import this one.
@@ -56,7 +69,7 @@ def error_fields(exc: BaseException) -> dict[str, Any]:
         return {"error": message, "error_code": exc.code, "details": exc.details}
     if isinstance(exc, ReferenceValidationError):
         # The code PATCH /documents has always reported for this failure.
-        return {"error": f"Cross-namespace reference violation: {exc.violations}",
+        return {"error": reference_violation_headline(exc),
                 "error_code": "reference_violation",
                 "details": {"rule": exc.rule, "violations": exc.violations}}
     outage = _outage_fields(exc, message)
