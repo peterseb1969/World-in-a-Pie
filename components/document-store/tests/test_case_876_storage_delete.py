@@ -70,9 +70,9 @@ async def _registry_namespace(
 async def _journal(prefix: str, status: str, keys: list[str] | None = None) -> str:
     """The Registry's deletion journal for the namespace, in the given state,
     with one file-storage step recording ``keys`` the way current journals do
-    (in their own batch document). Carries the namespace's own id, as the
-    Registry's journal builder writes it — a freshly minted one when the
-    namespace's record is gone. Returns the journal's id."""
+    (in their own batch document). Carries the namespace's id while its
+    record exists, and a freshly minted one when it does not. Returns the
+    journal's id."""
     ns = await Namespace.find_one({"prefix": prefix})
     journal = DeletionJournal(
         namespace=prefix,
