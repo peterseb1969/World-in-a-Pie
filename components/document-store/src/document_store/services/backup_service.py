@@ -433,8 +433,8 @@ def _terminated_import_error(job: BackupJob) -> str:
         f"{_TERMINATED}; at least {written} of {report.get('total_rows')} row(s) had "
         f"been written and stand as documents, and {report.get('failed', 0)} had "
         "failed, as of its last recorded count (counts are recorded after each "
-        "batch of rows, so some rows after them may have been written too); the "
-        "rest were not attempted. The run cannot be resumed: re-send "
+        "batch of rows, so some rows after them may have been written too, or "
+        "failed). The run cannot be resumed: re-send "
         "the file, noting that a template without identity_fields appends a second "
         "document per row instead of updating the one already written."
     )
