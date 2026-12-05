@@ -21,12 +21,12 @@ packages: [wip-client]
   documents use aborted the whole check with no template rows. The
   namespace's own templates are now still checked, and the result says the
   shared ones were not. A shared template that cannot be read is a row with
-  the reason. Templates whose documents land in the same table (its
-  `reporting.table_name`, else `doc_<value>`) are one row, counted against
-  all their documents, where two rows could never match; when one of them is
-  the namespace's own, the row is the owned template's. One that cannot be
-  read is counted under `doc_<its value>`, the table it writes to unless it
-  names another.
+  the reason. Templates whose documents reach reporting and land in the same
+  table (its `reporting.table_name`, else `doc_<value>`) are one row, counted
+  against all their documents, where two rows could never match; when one of
+  them is the namespace's own, the row is the owned template's. One that
+  cannot be read is counted under `doc_<its value>`, the table it writes to
+  unless it names another.
 - **The parity monitor** repairs a shared template's gap by reading the
   template in its own namespace; it looked it up in the documents' namespace,
   failed, and gave up after its attempts on a gap one batch sync closes.
