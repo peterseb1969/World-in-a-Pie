@@ -35,7 +35,7 @@ Everything runs as `wip-*` containers under podman on the single host. (Want mor
 | Requirement | Notes |
 |---|---|
 | A single host, **amd64 or arm64** | Linux (incl. WSL2 on Windows), or macOS via `podman machine`. ~4 GB free RAM. |
-| **podman** + **podman-compose** | The deployer drives `podman-compose` under the hood. Docker is not a supported runtime. |
+| **podman** + **podman-compose** | The deployer drives `podman-compose` under the hood by default. Docker is a supported alternative runtime — `wip-deploy install --runtime docker` drives `docker compose` (v2) instead; see the [docker guide](../docker/README.md). |
 | **git** and **Python 3.11+** | To fetch the repo and run the `wip-deploy` CLI. |
 
 The images are **public** — no GHCR login or GitHub token is required to pull them.

@@ -10,6 +10,8 @@ Run WIP in **hot-reload development mode** on one machine: the **backend runs fr
 >
 > **Kubernetes:** [k8s guide](../k8s/README.md).
 >
+> **Docker instead of podman:** the dev target drives `docker compose` too — add `--runtime docker` to the install (the runtime is recorded with it; see the [docker guide](../docker/README.md)). The podman-machine tuning below is podman's and is skipped on a docker install.
+>
 > **Several stacks on one host** (one per clone): [multi-install guide](../multi-install.md).
 
 > **Status:** the clone → install → both-apps-up flow below is **validated** end-to-end (macOS, fresh checkouts). The hot-reload loop, `rebuild`, and the in-container env values (§6–§8) are from the deployer docs and not yet re-confirmed on this exact stack — treat those as the parts to verify.
