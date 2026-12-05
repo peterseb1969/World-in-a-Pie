@@ -26,10 +26,11 @@ one rule answers it: a journal owns the namespace lock it took, by name. Taking
 the lock stamps the journal's id on the namespace record (_lock_is_this_deletion
 reads it back), so a namespace created again under the prefix — including by an
 ID-preserving restore, which reproduces the namespace id — is never mistaken for
-the deletion's own. A run unlocks only the lock its journal holds, and only
-while it still holds the journal's claim. Recovery is armed at startup, again
-after any run that leaves a journal open, and again when a step defers; a key
-batch nothing references is reclaimed by the startup sweep.
+the deletion's own. A run unlocks only the lock its journal holds: the unlock
+matches on the journal's stamp on the record, not on the run's claim. Recovery
+is armed at startup, again after any run that leaves a journal open, and again
+when a step defers; a key batch nothing references is reclaimed by the startup
+sweep.
 
 "completed_with_warnings" is terminal and holds the prefix no longer, yet
 resume-delete still takes it: deletes are idempotent, and a degraded file or
@@ -626,11 +627,14 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     """Give a namespace locked by a deletion that did not start its prior
     status back, in one conditional write: only the lock still stamped with
     this journal is given back, so a run never frees a namespace another
-    deletion holds. Returns whether this deletion's lock is gone afterwards —
-    freed by this write, or no longer on the record, since a write that missed
-    is checked against the record again. False means the lock this journal
-    stamped is still in place, so the caller keeps the journal that finishes
-    the deletion.
+    deletion holds. The write matches on the journal's stamp alone — the
+    run's claim is not checked, and a run that lost its claim never gets
+    here, because a lost claim is caught before the undo. Returns whether
+    this deletion's lock is gone afterwards — freed by this write, or no
+    longer on the record, since a write that missed is checked against the
+    record again. False means the lock this journal stamped is still in
+    place, so the caller keeps the journal, and the recovery loop or
+    resume-delete finishes the deletion.
     """
     held: dict[str, Any] = {
         "prefix": ns.prefix, "status": "locked", "deletion_journal_id": str(journal.id),
@@ -1541,8 +1545,9 @@ class NamespaceDeletionService:
     def start_recovery(self) -> None:
         """Run the recovery loop in the background, unless it is running.
 
-        Called at startup and whenever a deletion defers a step, so a step
-        deferred long after startup is still retried.
+        Called at startup, after any run that leaves its journal open, and
+        when a deletion defers a step, so a step deferred long after startup
+        is still retried.
         """
         if self._recovery_task is None or self._recovery_task.done():
             self._recovery_task = asyncio.create_task(self.recover_until_done())
