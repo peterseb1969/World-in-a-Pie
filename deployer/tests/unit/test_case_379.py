@@ -22,6 +22,7 @@ This test file covers:
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -384,7 +385,9 @@ class TestLiveAgainstRealApps:
     def test_real_app_passes_all_checks(self, source_subdir: str) -> None:
         """Skip if the source repo isn't checked out on this machine —
         CI doesn't have these. They're for local-dev validation."""
-        src = Path.home() / "Development" / source_subdir
+        # The real home, read only: the unit conftest points Path.home() at a
+        # temporary directory, and HOME is left alone.
+        src = Path(os.path.expanduser("~")) / "Development" / source_subdir
         if not src.is_dir():
             pytest.skip(f"source repo not present: {src}")
         report = check_app_deployability(src, repo_root=REPO_ROOT)
