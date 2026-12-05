@@ -289,6 +289,10 @@ def infer(view: TreeView, components: list[Component], apps: list[App]) -> Infer
     inf = Inference()
     inf.set("target", view.target, COMPOSE_FILE if view.target != "k8s" else K8S_NAMESPACE_FILE)
     inf.repo_root = source_checkout(view)
+    if inf.repo_root is not None:
+        # Compared like a field: a dev install runs the source it mounts, so a
+        # candidate that mounts another checkout would move the install there.
+        inf.parts["source_checkout"] = str(inf.repo_root)
     _infer_network(view, inf)
     _infer_auth(view, inf)
     _infer_modules(view, components, inf)

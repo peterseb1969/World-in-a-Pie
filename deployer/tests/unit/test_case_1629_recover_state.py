@@ -138,6 +138,21 @@ def test_a_field_the_files_show_differently_is_named(tmp_path: Path) -> None:
     assert ("hostname", "wip.example.org", "other.example.org") in fields
 
 
+def test_a_dev_install_mounting_another_checkout_is_a_field_difference(discovery: Discovery) -> None:
+    def tree(root: str) -> rs.TreeView:
+        return rs.read_tree({"docker-compose.yaml": (
+            "services:\n  registry:\n    image: registry:dev-rs\n    build: {context: x}\n"
+            f"    volumes:\n    - {root}/components/registry/src:/app/src:ro\n"
+        )})
+
+    fields = rs.field_differences(
+        rs.infer(tree("/checkouts/a"), discovery.components, discovery.apps),
+        rs.infer(tree("/checkouts/b"), discovery.components, discovery.apps),
+    )
+
+    assert ("source_checkout", "/checkouts/a", "/checkouts/b") in fields
+
+
 def test_the_comparison_leaves_out_source_copies_and_the_stamp() -> None:
     disk = {"docker-compose.yaml": "a", rs.RENDER_STAMP: "commit x\n"}
     rendered = {

@@ -1761,7 +1761,8 @@ def _print_recover_inference(
         typer.echo(f"  {key}: {flags[key]!r}  ({origin})")
     for key, value in sorted(inferred.parts.items()):
         if key != "apps" and value:
-            typer.echo(f"  {key}: {value!r}  (the rendered config)")
+            origin = "the source mounts" if key == "source_checkout" else "the rendered config"
+            typer.echo(f"  {key}: {value!r}  ({origin})")
     for app_name, extra in sorted(inferred.parts.get("apps", {}).items()):
         if extra["namespaces"] or extra["namespace_access"]:
             typer.echo(f"  apps[{app_name}]: {extra!r}  (reservations and its key)")
