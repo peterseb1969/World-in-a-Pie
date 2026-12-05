@@ -2,10 +2,9 @@
 
 Provenance: CASE-1275 (eecee8d0 R1, R2, and the R5/R6 lows).
 
-- A row stored before restrictions held canonical ids — or restored from an
-  older archive — used to match no template at all, refusing the very template
-  the entry named. Enforcement now resolves what is stored on every use, and
-  writes nothing back: the validation doors are dry runs.
+- A stored entry is an id, and an id may have been merged into another
+  template; resolving follows that merge. Enforcement resolves what is stored
+  on every use, and writes nothing back: the validation doors are dry runs.
 - Re-uploading stored bytes returns that file; if it carries a different
   restriction from the one asked for, the upload says so instead of reporting
   success.
@@ -54,32 +53,18 @@ async def _validate(client, headers, file_id: str, template_id: str | None = Non
 
 
 @pytest.mark.asyncio
-async def test_a_row_that_still_holds_a_template_value_is_enforced_by_its_file(
-    file_client, auth_headers  # noqa: F811
-):
-    legacy = await _insert_file(allowed_templates=["PERSON"])
-
-    result = await _validate(file_client, auth_headers, legacy.file_id)
-
-    assert [e["code"] for e in result["errors"]] == []
-    # A dry run persists nothing: the row keeps the spelling it holds.
-    stored = await File.find_one({"file_id": legacy.file_id})
-    assert stored.allowed_templates == ["PERSON"]
-
-
-@pytest.mark.asyncio
-async def test_a_value_that_names_no_template_matches_nothing(
+async def test_an_id_that_names_no_template_matches_nothing(
     file_client, auth_headers  # noqa: F811
 ):
     """An entry the Registry cannot resolve stays as it is: it then names no
     template, so the file remains restricted instead of opening up."""
-    restricted = await _insert_file(allowed_templates=["NO_SUCH_TEMPLATE"])
+    restricted = await _insert_file(allowed_templates=["NO_SUCH_TEMPLATE_ID"])
 
     result = await _validate(file_client, auth_headers, restricted.file_id)
 
     assert [e["code"] for e in result["errors"]] == ["invalid_file"]
     stored = await File.find_one({"file_id": restricted.file_id})
-    assert stored.allowed_templates == ["NO_SUCH_TEMPLATE"]
+    assert stored.allowed_templates == ["NO_SUCH_TEMPLATE_ID"]
 
 
 @pytest.mark.asyncio
@@ -142,28 +127,30 @@ async def test_an_entry_naming_several_templates_is_reported_as_ambiguous(auth_h
 
 
 @pytest.mark.asyncio
-async def test_a_row_holding_values_is_enforced_by_its_resolved_id_and_left_unchanged(
+async def test_a_row_holding_a_merged_away_id_is_enforced_by_its_survivor(
     file_client  # noqa: F811
 ):
-    """Reading the restriction resolves what the row holds and writes nothing
+    """A stored entry is an id, and the Registry merges two template entries
+    into one: afterwards the merged-away id resolves to the survivor, so the
+    file restricts the survivor and no other template. Reading writes nothing
     back: the validation doors that read it are dry runs."""
     from unittest.mock import AsyncMock
 
     import document_store.services.file_service as mod
 
-    legacy = await _insert_file(allowed_templates=["PERSON"])
+    merged = await _insert_file(allowed_templates=["TPL-MERGED-AWAY"])
 
     async def fake_resolve(wanted, entity_type, namespace, *, bypass_cache=False, strict=True):
-        return {"PERSON": "resolved-id"}
+        return {"TPL-MERGED-AWAY": "TPL-SURVIVOR"}
 
     with patch.object(mod, "resolve_entity_ids", new=AsyncMock(side_effect=fake_resolve)):
-        assert await mod.stored_allowed_templates(legacy) == ["resolved-id"]
-        assert await mod._restriction_refusal(legacy, "resolved-id", True) is None
-        assert await mod._restriction_refusal(legacy, "other-id", True) is not None
+        assert await mod.stored_allowed_templates(merged) == ["TPL-SURVIVOR"]
+        assert await mod._restriction_refusal(merged, "TPL-SURVIVOR", True) is None
+        assert await mod._restriction_refusal(merged, "TPL-MERGED-AWAY", True) is not None
+        assert await mod._restriction_refusal(merged, "some-other-template", True) is not None
 
-    stored = await File.find_one({"file_id": legacy.file_id})
-    assert stored.allowed_templates == ["PERSON"]
-    assert legacy.allowed_templates == ["PERSON"]
+    stored = await File.find_one({"file_id": merged.file_id})
+    assert stored.allowed_templates == ["TPL-MERGED-AWAY"]
 
 
 @pytest.mark.asyncio
