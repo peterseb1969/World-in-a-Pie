@@ -1932,19 +1932,16 @@ describe('Service classes via createWipClient', () => {
     })
 
     it.each([
-      ['addSynonym', 'target_not_found'],
-      ['removeSynonym', 'not_found'],
-      ['mergeEntries', 'forbidden'],
-      ['deactivateEntry', 'not_found'],
-    ] as const)('%s throws a %s refusal with its error_code and details', async (method, status) => {
+      ['addSynonym', 'target_not_found', (c: WipClient) => c.registry.addSynonym({ target_id: 'E-001', synonym_composite_key: { namespace: 'wip-terms', value: 'alias' } })],
+      ['removeSynonym', 'not_found', (c: WipClient) => c.registry.removeSynonym({ target_id: 'E-001', synonym_composite_key: { namespace: 'wip-terms', value: 'alias' } })],
+      ['mergeEntries', 'forbidden', (c: WipClient) => c.registry.mergeEntries({ preferred_id: 'E-001', deprecated_id: 'E-002' })],
+      ['deactivateEntry', 'not_found', (c: WipClient) => c.registry.deactivateEntry('E-001')],
+    ] as [string, string, (c: WipClient) => Promise<unknown>][])('%s throws a %s refusal with its error_code and details', async (method, status, call) => {
       mockJsonResponse({
         results: [{ index: 0, status, error: `refused: ${status}`, error_code: status, details: { why: 'x' } }],
       })
 
-      const call = method === 'deactivateEntry'
-        ? client.registry.deactivateEntry('E-001')
-        : (client.registry[method] as (r: never) => Promise<unknown>)({} as never)
-      const err = (await call.catch((e: unknown) => e)) as WipBulkItemError
+      const err = (await call(client).catch((e: unknown) => e)) as WipBulkItemError
 
       expect(err).toBeInstanceOf(WipBulkItemError)
       expect(err.message).toBe(`refused: ${status}`)
