@@ -36,9 +36,10 @@ accept references from every writer. `wip` and a namespace with
 `inbound_references: open` and not locked for deletion stay visible, so a
 caller still filters its own documents by a shared template it cannot read.
 A reference a document already carries does not count: after a key loses read
-on a closed namespace, filtering by a template its own documents still carry
-answers 404, and a file update that keeps such an `allowed_templates` entry is
-refused.
+on a closed namespace, a filter that resolves the identifier in a namespace
+(an `NS:VALUE`, or an id with `?namespace=` or a single-namespace key) answers
+404 for a template its own documents still carry, and a file update that keeps
+such an `allowed_templates` entry is refused.
 `wip://conventions` lists which doors need read on the entity's namespace
 and which follow the inbound gate.
 

@@ -20,8 +20,8 @@ form of rules the platform already qualifies.
   checked by the read rule. The text now says the lists are the rule, and adds
   `/terms/search`'s `terminology` filter to the read group.
 - **A filter answers 404 only when it resolves the identifier in a namespace.**
-  A bare UUID with no namespace context passes a selecting door unchecked — and
-  matches nothing, as an unknown UUID does — so the served conventions,
+  A bare UUID with no namespace context passes a selecting door unchecked, so
+  the served conventions,
   `wip://ponifs` §9, `docs/WIP_PoNIFs.md` §9 and `docs/api-conventions.md` now
   say a filter that resolves the identifier in a namespace (an `NS:VALUE`, or
   an id with `?namespace=` or a single-namespace key) answers 404, where before
