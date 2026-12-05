@@ -357,18 +357,23 @@ _venv_install_allowed() {
 # radon and ruff are pinned to CI's versions (.gitea/workflows/test.yaml):
 # radon's complexity counts shift across releases, and the pre-commit hook
 # enabled below runs the same ratchet CI does; a new ruff release adds findings
-# to unchanged lines, which CI's lint then fails. The check compares the
-# installed versions, so a venv holding another ruff or radon is updated.
+# to unchanged lines, which CI's lint then fails. mypy is pinned to the
+# version the type gate runs (scripts/check-types.sh, MYPY_VERSION): step 6 of
+# scripts/quality-audit.sh refuses a tree checked by another mypy, so the two
+# pins have to move together. The check compares the installed versions, so a
+# venv holding another ruff, radon or mypy is updated.
 RUFF_PIN="0.17.6"
 RADON_PIN="6.0.1"
+MYPY_PIN="2.4.0"
 if ! "$VENV_PYTHON" -c "
 import pytest, mypy, build
 from importlib.metadata import version
-assert version('ruff') == '$RUFF_PIN' and version('radon') == '$RADON_PIN'
+if version('ruff') != '$RUFF_PIN' or version('radon') != '$RADON_PIN' or version('mypy') != '$MYPY_PIN':
+    raise SystemExit(1)
 " 2>/dev/null \
     && _venv_install_allowed "test tools"; then
-    echo "   Installing test tools (pytest, ruff $RUFF_PIN, mypy, build, radon $RADON_PIN)..."
-    if "$VENV_PYTHON" -m pip install pytest "ruff==$RUFF_PIN" mypy build "radon==$RADON_PIN" -q 2>&1; then
+    echo "   Installing test tools (pytest, ruff $RUFF_PIN, mypy $MYPY_PIN, build, radon $RADON_PIN)..."
+    if "$VENV_PYTHON" -m pip install pytest "ruff==$RUFF_PIN" "mypy==$MYPY_PIN" build "radon==$RADON_PIN" -q 2>&1; then
         echo "   Test tools installed"
     else
         echo ""
@@ -377,7 +382,7 @@ assert version('ruff') == '$RUFF_PIN' and version('radon') == '$RADON_PIN'
         echo "   needs radon; enabling it without radon would refuse every commit). If an"
         echo "   earlier run switched it on, every commit is refused until radon is"
         echo "   installed; step 4b says which of the two it found."
-        echo "   Fix manually: .venv/bin/pip install pytest ruff==$RUFF_PIN mypy build radon==$RADON_PIN"
+        echo "   Fix manually: .venv/bin/pip install pytest ruff==$RUFF_PIN mypy==$MYPY_PIN build radon==$RADON_PIN"
         echo ""
     fi
 fi

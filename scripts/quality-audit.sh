@@ -124,6 +124,11 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
                     # ruff pinned to CI's lint version, for the same reason:
                     # a new release moves the ruff count.
                     ruff)       PIP_PKGS+=("ruff==0.17.6") ;;
+                    # mypy pinned to the version the type gate runs
+                    # (scripts/check-types.sh, MYPY_VERSION): step 6 refuses a
+                    # tree checked by another mypy, so the two pins have to
+                    # move together.
+                    mypy)       PIP_PKGS+=("mypy==2.4.0") ;;
                     *)          PIP_PKGS+=("$tool") ;;
                 esac
             done
@@ -151,7 +156,7 @@ if [ ${#MISSING[@]} -gt 0 ] || { [ "$INSTALL_DEPS" = true ] && [ "$PYTEST_COV_MI
         fail "Missing tools: ${MISSING[*]}"
         echo ""
         echo "Install with:"
-        echo "  pip install ruff==0.17.6 mypy vulture radon==6.0.1 pytest-cov"
+        echo "  pip install ruff==0.17.6 mypy==2.4.0 vulture radon==6.0.1 pytest-cov"
         echo "  brew install shellcheck  # or: pip install shellcheck-py"
         echo ""
         echo "Or re-run with --install-deps to install them into the active venv."
@@ -293,12 +298,21 @@ STEP_START=$(date +%s)
 MYPY_TOTAL=0
 
 # The gate owns the list of source trees held at zero errors; ask it, so the
-# audit covers what CI covers.
-#
+# audit covers what CI covers. A failed or empty list must fail the audit:
+# looping over nothing would check no tree and report zero errors.
+MYPY_TREES=$("$ROOT_DIR/scripts/check-types.sh" --list) || {
+    fail "mypy: check-types.sh --list failed"
+    exit 1
+}
+[ -n "$MYPY_TREES" ] || {
+    fail "mypy: check-types.sh --list named no trees"
+    exit 1
+}
+
 # The per-tree files are merged by glob further down, so clear the previous
 # run's before writing this one's.
 rm -f "$RAW_DIR"/mypy-*.txt
-for name in $("$ROOT_DIR/scripts/check-types.sh" --list); do
+for name in $MYPY_TREES; do
     rc=0
     "$ROOT_DIR/scripts/check-types.sh" "$name" \
         > "$RAW_DIR/mypy-${name}.txt" 2>&1 || rc=$?
