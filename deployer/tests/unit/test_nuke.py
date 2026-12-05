@@ -1027,20 +1027,6 @@ class TestRemoveDataRemovesSavedState:
         assert (d / "deployment.deployer-state").exists()
         assert report.state_files_removed == []
 
-    def test_scoped_remove_data_removes_legacy_state_name(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._stub_compose(monkeypatch)
-        d = tmp_path / "old"
-        d.mkdir()
-        (d / "docker-compose.yaml").write_text("services: {}\n")
-        (d / "deployment.json").write_text("{}")
-
-        report = nuke_install_dir(d, remove_data=True)
-
-        assert not (d / "deployment.json").exists()
-        assert report.state_files_removed == [d / "deployment.json"]
-
     def test_k8s_remove_data_removes_state(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1121,8 +1107,7 @@ class TestRemoveDataRemovesSavedState:
 
 
 # ────────────────────────────────────────────────────────────────────
-# CASE-1227: scoped dry run, per-item results, upstream images,
-# legacy state name
+# CASE-1227: scoped dry run, per-item results, upstream images
 # ────────────────────────────────────────────────────────────────────
 
 
@@ -1211,14 +1196,3 @@ class TestUpstreamImagesAreNotWip:
     )
     def test_wip_registry_images_still_match(self, image: str) -> None:
         assert _looks_like_wip_image(image) is True
-
-
-def test_has_k8s_install_reads_the_legacy_state_name(tmp_path: Path) -> None:
-    import json
-
-    d = tmp_path / "old-k8s"
-    d.mkdir()
-    (d / "deployment.json").write_text(json.dumps(
-        {"deployment": {"metadata": {"name": "old-k8s"}, "spec": {"target": "k8s"}}}
-    ))
-    assert has_k8s_install(tmp_path) is True

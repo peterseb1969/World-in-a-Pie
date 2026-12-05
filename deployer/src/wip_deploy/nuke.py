@@ -40,8 +40,8 @@ from wip_deploy.kube import DELETE_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS, kubec
 from wip_deploy.naming import NETWORK_KEY
 from wip_deploy.spec.deployment import Runtime
 
-# The persisted install spec, plus its pre-rename name.
-STATE_FILENAMES = ("deployment.deployer-state", "deployment.json")
+# The persisted install spec.
+STATE_FILENAMES = ("deployment.deployer-state",)
 
 
 class NukeError(Exception):
@@ -438,8 +438,8 @@ def _delete_pvs(pv_names: list[str]) -> list[str]:
 
 
 def has_k8s_install(install_root: Path) -> bool:
-    """Return True if any `~/.wip-deploy/<name>/` saved state (either
-    name in STATE_FILENAMES) under `install_root` declares target=k8s. Used by --purge-all to
+    """Return True if any `~/.wip-deploy/<name>/` saved state under
+    `install_root` declares target=k8s. Used by --purge-all to
     refuse on hosts with k8s installs (CASE-362)."""
     if not install_root.exists():
         return False
