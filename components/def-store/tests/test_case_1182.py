@@ -9,8 +9,6 @@
   that vanished mid-run as an error, not as updated/deprecated.
 - A typed name cannot be validated without _NAME_TYPES: that is reported as
   the vocabulary missing, not as an unknown type.
-- The startup name migration runs once; a stored terminology's retired
-  `extensible` field is removed once.
 """
 
 from unittest.mock import patch
@@ -19,12 +17,7 @@ import pytest
 from httpx import AsyncClient
 
 from def_store.models.terminology import Terminology
-from def_store.services.term_names import (
-    _MIGRATIONS_COLLECTION,
-    NameTypeService,
-    drop_retired_terminology_fields,
-    migrate_legacy_term_names,
-)
+from def_store.services.term_names import NameTypeService
 from def_store.services.terminology_service import TerminologyService
 
 API = "/api/def-store"
@@ -152,21 +145,3 @@ async def test_typed_name_without_name_types_is_a_missing_vocabulary(client: Asy
     assert item["error_code"] == "internal_error"
     assert item["details"]["rule"] == "name_types_unavailable"
     NameTypeService.invalidate_name_type_cache()
-
-
-@pytest.mark.asyncio
-async def test_startup_passes_run_once(client: AsyncClient, auth_headers: dict):
-    coll = Terminology.get_motor_collection()
-    await coll.database[_MIGRATIONS_COLLECTION].delete_many({})
-    tid = await _terminology(client, auth_headers, "LEGACY_EXT_1182")
-    await coll.update_one({"terminology_id": tid}, {"$set": {"extensible": True}})
-
-    assert await drop_retired_terminology_fields() == 1
-    assert "extensible" not in await coll.find_one({"terminology_id": tid})
-    await migrate_legacy_term_names()
-
-    # Second boot: both passes are skipped by their markers
-    await coll.update_one({"terminology_id": tid}, {"$set": {"extensible": True}})
-    assert await drop_retired_terminology_fields() == 0
-    markers = {m["_id"] async for m in coll.database[_MIGRATIONS_COLLECTION].find()}
-    assert markers == {"term_names_v1", "terminology_extensible_removed_v1"}

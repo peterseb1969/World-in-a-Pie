@@ -196,7 +196,6 @@ class Term(Document):
             # A terminology's terms in listing order. The listing's default
             # sort is sort_order then value, so value belongs in the key:
             # without it every page sorts the whole terminology in memory.
-            # Replaces ns_terminology_sort_idx (no value), which startup drops.
             IndexModel(
                 [("namespace", 1), ("terminology_id", 1), ("sort_order", 1), ("value", 1)],
                 name="ns_terminology_sort_value_idx",

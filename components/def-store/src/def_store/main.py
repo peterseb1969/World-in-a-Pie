@@ -50,7 +50,6 @@ from .models.terminology import Terminology
 from .services.nats_client import close_nats_client, configure_nats_client, nats_stats
 from .services.registry_client import configure_registry_client, get_registry_client
 from .services.system_terminologies import ensure_system_terminologies
-from .services.term_names import drop_retired_terminology_fields, migrate_legacy_term_names
 
 # Before anything logs: uvicorn configures only its own loggers.
 configure_logging()
@@ -113,21 +112,12 @@ async def _bootstrap_system_terminologies() -> None:
 _bootstrap_sleep = asyncio.sleep  # replaced in tests
 
 
-SUPERSEDED_TERM_INDEXES = (
-    # {namespace, terminology_id, sort_order}: replaced by
-    # ns_terminology_sort_value_idx, which adds value (the listing's
-    # tiebreaker) and so serves every query the old index did.
-    "ns_terminology_sort_idx",
-)
-
-
 async def reconcile_term_indexes(db) -> list[dict]:
     """Bring the terms collection's indexes to what the model needs.
 
     Runs after init_beanie. It builds the indexes Beanie cannot (see
-    TERM_INDEXES_BUILT_AT_STARTUP), then drops the indexes a newer one has
-    replaced — in that order, so a term query never loses its index.
-    Idempotent: an index that already exists is left alone.
+    TERM_INDEXES_BUILT_AT_STARTUP). Idempotent: an index that already exists
+    is left alone.
 
     The unique value index cannot be built while the collection holds two
     terms with the same value in one terminology. Startup then carries on
@@ -160,10 +150,6 @@ async def reconcile_term_indexes(db) -> list[dict]:
                 "the duplicates (deprecate or merge) and restart. First %d groups: %s",
                 index.document["name"], len(duplicates), duplicates,
             )
-
-    for name in SUPERSEDED_TERM_INDEXES:
-        with contextlib.suppress(Exception):
-            await coll.drop_index(name)
     return duplicates
 
 
@@ -188,24 +174,6 @@ async def lifespan(app: FastAPI):
         description=f"MongoDB init ({settings.DATABASE_NAME})",
     )
     logger.info("MongoDB connection and Beanie initialization successful.")
-
-    # Convert legacy term aliases/translations to the unified names shape
-    # BEFORE serving traffic — a term whose aliases live only in the legacy
-    # field would be unresolvable by alias until converted. Runs once: a
-    # completion marker skips it on every later boot. Each step retries
-    # while MongoDB does not answer, as the connection above does, and is
-    # safe to run again from the start.
-    await retry_mongo_step(
-        drop_retired_terminology_fields, description="Drop retired terminology fields",
-    )
-    migration = await retry_mongo_step(
-        migrate_legacy_term_names, description="Term-name migration",
-    )
-    if migration["converted"] or migration["initialized"]:
-        logger.info(
-            "Term-name migration: %s converted, %s initialized.",
-            migration["converted"], migration["initialized"],
-        )
 
     await retry_mongo_step(
         lambda: reconcile_term_indexes(client[settings.DATABASE_NAME]),

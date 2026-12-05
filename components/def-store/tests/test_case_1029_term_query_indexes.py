@@ -160,21 +160,6 @@ async def test_all_relations_pages_cover_every_relation_once(
     assert all(s not in ("COLLSCAN", "SORT") for s, _ in _stages(explain))
 
 
-@pytest.mark.asyncio
-async def test_superseded_sort_index_is_dropped(client: AsyncClient):
-    coll = Term.get_motor_collection()
-    await coll.create_index(
-        [("namespace", 1), ("terminology_id", 1), ("sort_order", 1)],
-        name="ns_terminology_sort_idx",
-    )
-    await reconcile_term_indexes(Term.get_motor_collection().database)
-    names = set(await coll.index_information())
-    assert "ns_terminology_sort_idx" not in names
-    assert "ns_terminology_sort_value_idx" in names
-    # A second run on a database without it is a no-op.
-    await reconcile_term_indexes(Term.get_motor_collection().database)
-
-
 def _raw_term(term_id: str, value: str) -> dict:
     return {"namespace": "wip", "term_id": term_id, "terminology_id": "c1029-dup-voc",
             "value": value, "label": value, "names": [], "status": "active", "sort_order": 0}

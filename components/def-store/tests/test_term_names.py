@@ -11,12 +11,11 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 
-from def_store.models.term import Term, TermName
+from def_store.models.term import TermName
 from def_store.services.term_names import (
     TermNameError,
     derived_aliases,
     derived_translations,
-    migrate_legacy_term_names,
     normalize_names,
     replace_translations,
     replace_untyped,
@@ -325,54 +324,3 @@ async def test_search_matches_typed_names(client: AsyncClient, auth_headers: dic
     items = response.json()["items"]
     assert len(items) == 1
     assert items[0]["value"] == "RO4876646"
-
-
-# =============================================================================
-# MIGRATION: legacy stored documents convert on startup
-# =============================================================================
-
-@pytest.mark.asyncio
-async def test_migrate_legacy_term_names(client: AsyncClient, auth_headers: dict, molecule_terminology):
-    # Create a term through the API, then rewrite it to the LEGACY stored
-    # shape (aliases/translations fields, no names) via the raw collection
-    create = await client.post(
-        f"/api/def-store/terminologies/{molecule_terminology}/terms",
-        headers=auth_headers,
-        json=[{"value": "LEGACY1"}]
-    )
-    term_id = create.json()["results"][0]["id"]
-
-    coll = Term.get_motor_collection()
-    await coll.update_one(
-        {"term_id": term_id},
-        {
-            "$set": {
-                # Exact duplicate and own-value echoes must dedupe; case
-                # variants must survive
-                "aliases": ["L1", "L1", "l1", "LEGACY1"],
-                "translations": [
-                    {"language": "de", "label": "Legacy-DE", "description": "d"},
-                    {"language": "fr", "label": "L1"},
-                ],
-            },
-            "$unset": {"names": ""},
-        },
-    )
-
-    result = await migrate_legacy_term_names()
-    assert result["converted"] >= 1
-
-    doc = await coll.find_one({"term_id": term_id})
-    assert "aliases" not in doc and "translations" not in doc
-    names = doc["names"]
-    # L1 deduped (exact), l1 kept (case variant), own value dropped,
-    # translations converted with language — and (L1, fr) is distinct
-    # from the plain (L1, None) so it survives
-    assert [(n["value"], n["language"]) for n in names] == [
-        ("L1", None), ("l1", None), ("Legacy-DE", "de"), ("L1", "fr"),
-    ]
-    assert names[2]["description"] == "d"
-
-    # Idempotent: a second run touches nothing
-    rerun = await migrate_legacy_term_names()
-    assert rerun["converted"] == 0
