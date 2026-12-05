@@ -11,11 +11,6 @@ metadata:
 spec:
   image:
     name: mcp-server
-    # Fallback release tag (CASE-438): applies only when the operator
-    # passes no --tag / --image-tag — an explicit CLI tag overrides this
-    # pin. Originally pinned because the /health-exempt-from-auth fix
-    # landed after v1.1.0.
-    tag: 20260610a
     build_context: .
 
   ports:

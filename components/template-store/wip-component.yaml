@@ -11,11 +11,6 @@ metadata:
 spec:
   image:
     name: template-store
-    # Fallback release tag (CASE-438): applies only when the operator
-    # passes no --tag / --image-tag — an explicit CLI tag overrides this
-    # pin. Originally pinned so installs without a CLI tag wouldn't pull
-    # an image predating CASE-406 (semantic field equality).
-    tag: 20260610a
     build_context: .
 
   ports:
