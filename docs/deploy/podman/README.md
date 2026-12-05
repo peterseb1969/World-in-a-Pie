@@ -79,7 +79,7 @@ wip-deploy --help
 
 ## 2. Choose an image tag
 
-WIP images use **immutable date tags** (`YYYYMMDD<letter>`, e.g. `20260628a`). **There is no `latest`** — a floating tag is deliberately avoided (a restart could silently pull different code). You pin one coherent tag for the whole set.
+WIP images use **immutable date tags** (`YYYYMMDD<letter>`, e.g. `20260628a`). Each published multi-arch set is also tagged `latest`, which is what an install without `--tag` pulls. `latest` moves with every published set, so a re-apply can pull different code: pin one coherent tag for the whole set with `--tag`.
 
 Not every build is multi-arch: routine builds are **amd64-only**, while periodic sets are built for **amd64 + arm64**. Pick a tag whose arch matches your host. The easiest way to see the available tags and their architectures is the **GitHub Packages page**: <https://github.com/peterseb1969?tab=packages> (open a package, e.g. `registry`, to see each version's `OS/Arch`).
 

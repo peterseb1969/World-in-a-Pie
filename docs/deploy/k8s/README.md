@@ -72,7 +72,7 @@ kubectl get nodes                  # sanity: reachable, and note the node arch
 
 ## 3. Choose an image tag
 
-Same rules as the [podman quickstart, step 2](../podman/README.md#2-choose-an-image-tag): immutable `YYYYMMDD<letter>` tags, **no `latest`**, and **multi-arch matters** — arm64 nodes need a tag built for `arm64`. Check on the [GitHub Packages page](https://github.com/peterseb1969?tab=packages). **Recommended multi-arch default: `20260628a`.**
+Same rules as the [podman quickstart, step 2](../podman/README.md#2-choose-an-image-tag): immutable `YYYYMMDD<letter>` tags (each published multi-arch set is also `latest`, which an install without `--tag` pulls; pin a tag), and **multi-arch matters** — arm64 nodes need a tag built for `arm64`. Check on the [GitHub Packages page](https://github.com/peterseb1969?tab=packages). **Recommended multi-arch default: `20260628a`.**
 
 ## 4. Render and inspect first
 
