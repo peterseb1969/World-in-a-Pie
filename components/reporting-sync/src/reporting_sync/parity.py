@@ -277,9 +277,9 @@ def _base_table(template: dict[str, Any]) -> str:
 def _syncs(template: dict[str, Any]) -> bool:
     """Whether the template's documents reach reporting at all.
 
-    A template that does not sync writes no rows, so its documents belong in
-    no expected count and its table holds nothing another template's documents
-    would go unchecked behind."""
+    A template that does not sync writes no rows: its documents belong in no
+    expected count, and it must not hold a table behind which a syncing
+    template's documents go unchecked."""
     return ReportingConfig(**(template.get("reporting") or {})).syncs
 
 
