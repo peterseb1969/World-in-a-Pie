@@ -22,7 +22,8 @@ a synonym never resolved, and a value two namespaces carry answered
 - Every resolution refusal stays in the response body with HTTP 200:
   `not_found`, `ambiguous_terminology` (now the Registry's ambiguity, with
   its message), `invalid_request`. An item without `terminology_id` is a
-  malformed request (422).
+  malformed request (422). A Registry that does not answer is not a refusal:
+  it is a 503 `registry_unavailable`.
 - `@wip/client`: `ValidateValueRequest` has a required `terminology_id` and
   no `terminology_value`; `validateValue` and `bulkValidate` take
   `{ namespace }` as a second argument.
