@@ -4210,9 +4210,9 @@ supported anywhere.
 - **Restore refuses it.** Every restore mode (restore, merge, fresh) refuses an
   archive whose document entries carry a bare identity synonym, before
   anything is written, dry runs included. The message names the count per
-  namespace. To bring such an archive forward, restore it with an earlier WIP
-  release, which re-qualifies identity synonyms on restore, then take a new
-  backup there.
+  namespace. To bring such an archive forward, convert it with
+  `python -m wip_toolkit.convert_archive OLD.zip NEW.zip`, which qualifies
+  them, and restore the converted archive.
 - **The re-qualification pass is removed.** A fresh restore no longer runs
   it. `POST /api/document-store/maintenance/requalify-identity-synonyms`,
   `@wip/client`'s `documents.requalifyIdentitySynonyms()` with its
