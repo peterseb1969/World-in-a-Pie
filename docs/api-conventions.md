@@ -154,7 +154,7 @@ Codes defined by `PATCH /documents`:
 | `append_only` | Template has empty `identity_fields` (append-only) — the document has no logical identity, only a surrogate `document_id`, so it cannot be PATCHed. The error carries remediation: create a new document, or declare `identity_fields` on the template (CASE-478) |
 | `concurrency_conflict` | `if_match` mismatch, or internal version race lost after retries |
 | `validation_failed` | Merged document fails template validation |
-| `reference_violation` | Cross-namespace reference validation failed |
+| `reference_violation` | Reference validation failed: a reference crosses into a namespace the document's namespace may not reference, or, in an `isolation_mode: strict` namespace, one whose namespace the Registry cannot place. `details.rule` names which (`cross_namespace`, `unresolved_reference`), as on create |
 | `registry_error` | The Registry could not be reached to check namespace isolation — the patch is refused rather than applied unchecked |
 | `dependency_unavailable` | def-store or the template store could not answer while the merged document was validated (`details.dependency` names it) — the patch is refused, never applied with the check skipped |
 | `internal_error` | Unexpected exception (logged with stack trace) |
@@ -191,7 +191,7 @@ Codes defined by document-store's create, delete and file writes (`PATCH` above 
 | `error_code` | When | `details.rule` (examples) |
 |--------------|------|---------------------------|
 | `validation_failed` | The document fails template validation; `details.errors` lists each field error with its own code (e.g. `identity_resolution_failed`, `ambiguous_term`) | — |
-| `reference_violation` | A reference crosses into a namespace the document's namespace may not reference, or, in an `isolation_mode: strict` namespace, a reference whose namespace the Registry cannot place (the code `PATCH` reports for the same check) | `cross_namespace`; `unresolved_reference` when every refused reference is one the Registry could not place (each entry of `details.violations` names its own) |
+| `reference_violation` | A reference crosses into a namespace the document's namespace may not reference, or, in an `isolation_mode: strict` namespace, a reference whose namespace the Registry cannot place (the code `PATCH` reports for the same check) | `cross_namespace`; `unresolved_reference` when every refused reference is one the Registry could not place (each entry of `details.violations` carries its own kind: an unplaceable one names `rule: unresolved_reference`, a cross-namespace one carries `namespace` and no rule) |
 | `not_found` | The document or file named by the request does not exist | — |
 | `invalid_state` | The entity's state forbids the operation (`referenced`: a file, or a document hard delete, still referenced by documents; a document refusal lists them in `details.referrers` per namespace and template, and `force=true` deletes anyway, reporting them as `details.broken_references`) | `deletion_mode_retain`, `file_deleted`, `referenced`, `not_inactive`, `storage_disabled` |
 | `synonym_conflict` | An inline synonym is registered to another entry (`on_synonym_conflict="fail"`) | — |
