@@ -96,6 +96,17 @@ class TestNukeInstallDirErrors:
         with pytest.raises(NukeError, match="no docker-compose"):
             nuke_install_dir(tmp_path / "empty")
 
+    def test_without_podman_compose_raises(self, tmp_path: Path,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+        """wip-deploy requires podman-compose: the refusal surfaces as a
+        NukeError, before any compose down."""
+        install = tmp_path / "install"
+        install.mkdir()
+        (install / "docker-compose.yaml").write_text("services: {}\n")
+        monkeypatch.setattr("wip_deploy.apply.shutil.which", lambda cmd: None)
+        with pytest.raises(NukeError, match="podman-compose is required"):
+            nuke_install_dir(install)
+
 
 # ────────────────────────────────────────────────────────────────────
 # nuke_install_dir — success path with stubbed subprocess
