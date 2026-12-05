@@ -611,7 +611,7 @@ A reference into another namespace passes two gates, one set by each side:
   `allowed_external_refs` (`wip` is not added automatically).
 - **Inbound**: the referenced namespace's `inbound_references`. `closed` (the
   default) accepts a reference only from a writer whose key can read it; `open`
-  accepts any writer. `wip` is always open.
+  accepts any writer, unless the namespace is locked for deletion. `wip` is always open.
 
 A refused reference reads exactly like one whose target does not exist
 (`validation_failed` with `reference_not_found` on documents,
@@ -624,9 +624,10 @@ updatable after its writer loses read on the target's namespace. That exemption
 is a write's alone: a door that only selects (a filter such as `template_id` or
 `extends`, a file's `allowed_templates` on upload or update) judges each
 identifier by the inbound gate at the time of the call. After a key loses read
-on a closed namespace, filtering by a template its own documents still carry
-answers 404, and a file update that keeps such an `allowed_templates` entry is
-refused.
+on a closed namespace, a filter that resolves the identifier in a namespace —
+an `NS:VALUE`, or an id with `?namespace=` or a single-namespace key — answers
+404 for a template its own documents still carry, and a file update that keeps
+such an `allowed_templates` entry is refused.
 
 Which doors follow the inbound gate and which need read on the entity's own
 namespace is listed in the MCP resource `wip://conventions` ("A hidden entity

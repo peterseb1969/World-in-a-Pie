@@ -402,8 +402,9 @@ A reference into another namespace passes two gates, one set by each side:
   allowed_external_refs ("wip" is NOT automatic).
 - **Inbound — the referenced namespace's inbound_references.** **closed**
   (default): it accepts a reference only from a writer whose key can READ it.
-  **open**: it accepts any writer. "wip" is always open — shared vocabularies
-  are the common language every namespace references.
+  **open**: it accepts any writer, unless the namespace is locked for deletion.
+  "wip" is always open — shared vocabularies are the common language every
+  namespace references.
 
 Only references a write ADDS are checked. A reference the document's (or
 template's) previous version already held carries over unchecked, so a
@@ -419,15 +420,17 @@ inbound_references.
 **A hidden entity reads as unknown, by what the door shows.** Wherever an
 identifier names an entity the caller may not see, the answer is exactly what
 an identifier naming nothing gets. Which entities count depends on the door, and
-the two groups split by what the identifier is for — not by the word in its
-route name:
+the lists below are the rule — the groups are not split by what the identifier
+is for, and not by the word in its route name (def-store /terms/search's
+`terminology` filter only selects, yet follows the read rule):
 - **Read on the entity's namespace**, where the identifier names the entity the
   door works on: any read of that entity (template, term, terminology, document
   or file), plus template-store /templates/{id}/validate, /dependencies,
   /children and /descendants; document-store /documents/{id}/relationships,
   /traverse and the two /table doors for a template; def-store
-  /terminologies/{id}/terms, /import-export/export/{id}, and the two POST
-  /validate doors (where the entity is the terminology).
+  /terminologies/{id}/terms, /terms/search's `terminology` filter,
+  /import-export/export/{id}, and the two POST /validate doors (where the
+  entity is the terminology).
 - **The inbound gate**, where the identifier only selects or references other
   data: a filter such as template_id, extends or term_id; the def-store
   /ontology term traversals and term-relation listings; document-store's three
@@ -442,9 +445,10 @@ So a key that cannot read "wip" still filters its own documents by
 "wip:PERSON", while GET /templates/wip:PERSON answers 404 to it.
 A carried reference does not open a selecting door: the carry-over exemption
 is a write's alone. After a key loses read on a closed namespace, its
-documents keep their references to a template there, but filtering by that
-template answers 404, and a file update that keeps it in allowed_templates
-is refused.
+documents keep their references to a template there, but a filter that
+resolves the identifier in a namespace — an `NS:VALUE`, or an id with
+`?namespace=` or a single-namespace key — answers 404 for that template, and a
+file update that keeps it in allowed_templates is refused.
 
 **Being permitted is not the same as being addressable.** The two gates
 decide WHETHER a namespace may be referenced; the identifier decides WHICH
@@ -1227,9 +1231,10 @@ Rule: A cross-namespace reference needs read on the target (or the target
       namespace's contents to a writer who cannot read it. Only references a
       write ADDS are checked; references the previous version already held
       carry over, so losing read never breaks updating an existing document.
-      The carry-over is a write's alone: filtering by such a target, or
-      keeping it in a file's allowed_templates on update, answers as if it
-      did not exist.
+      The carry-over is a write's alone: a filter that resolves such a target
+      in a namespace (an NS:VALUE, or an id with ?namespace= or a
+      single-namespace key), or a file update keeping it in allowed_templates,
+      answers as if it did not exist.
 
 ## The Compactheimer's Warning
 If you are an AI assistant and your context has been compacted, you may have
@@ -1587,7 +1592,8 @@ async def create_namespace(
             'strict' only itself and allowed_external_refs.
         deletion_mode: 'retain' (default, soft-delete only) or 'full' (allows hard-delete and namespace deletion).
         inbound_references: 'closed' (default) accepts references from other namespaces only
-            when the writing key can read this one; 'open' accepts any writer.
+            when the writing key can read this one; 'open' accepts any writer, unless the
+            namespace is locked for deletion.
     """
     try:
         data = await get_client().create_namespace(
@@ -1644,7 +1650,8 @@ async def upsert_namespace(
         deletion_mode: 'retain' (soft-delete only) or 'full' (allows hard-delete and namespace deletion).
         allowed_external_refs: For strict isolation, allowlist of external namespace prefixes.
         inbound_references: 'closed' accepts references from other namespaces only when the
-            writing key can read this one; 'open' accepts any writer. 'wip' cannot be closed.
+            writing key can read this one; 'open' accepts any writer, unless the namespace is
+            locked for deletion. 'wip' cannot be closed.
         confirm_enable_deletion: Required (set True) when flipping an existing namespace's
             deletion_mode from 'retain' to 'full'. Default False.
     """
