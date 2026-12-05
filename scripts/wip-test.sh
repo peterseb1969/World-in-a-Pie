@@ -65,7 +65,9 @@
 #
 # Exits with pytest's exit code (or combined exit code for "all"), 75 when
 # superseded. A whole-suite run of a gated component exits 1 as well when the
-# type gate scripts/check-types.sh reports a mypy error.
+# type gate scripts/check-types.sh fails: it reports a mypy error, or it could
+# not run (the pinned mypy could not be installed or is not the one in this
+# venv).
 #
 # Path override: if any positional pytest target is supplied (a file
 # path, a tests/... reference, or a nodeid like tests/x.py::test_y),
