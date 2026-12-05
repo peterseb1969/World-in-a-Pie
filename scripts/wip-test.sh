@@ -118,9 +118,6 @@ fi
 # managing. The clone path is also stored as a label
 # (wip.test.clone=<path>), so the sets of deleted clones can be found:
 #   podman ps -a --filter label=wip.test.clone --format '{{.Names}} {{.Labels}}'
-# The un-suffixed test-mongo / test-postgres / test-nats containers of
-# earlier versions of this script are left alone; clones still on those
-# versions keep using them.
 #
 # Container CLI: WIP_TEST_CONTAINER_CLI overrides; defaults to podman
 # (matches the rest of the WIP toolchain) with docker as fallback.
