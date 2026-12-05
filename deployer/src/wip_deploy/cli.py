@@ -1223,8 +1223,8 @@ def install(
             "--kube-context",
             help="K8s: record the cluster this install lives on as this kubectl "
             "context (and its cluster's identity), then install there. Required "
-            "when re-specifying an install whose saved state cannot be read: "
-            "its cluster cannot be recovered from that state, so the run refuses "
+            "to re-specify an install whose saved state cannot be read: its "
+            "cluster cannot be recovered from that state, so the run refuses "
             "rather than take the shell's. Without the flag a new install "
             "records the shell's current context.",
         ),
@@ -1389,10 +1389,10 @@ def install(
         # the flag would be dropped on the floor; `redeploy` is the verb that
         # re-pins one.
         typer.echo(
-            f"error: install '{name}' reads its saved spec, so its cluster is the "
-            "one that spec records — --kube-context would be ignored. Re-pin it "
-            f"with `wip-deploy redeploy --name {name} --kube-context <context> "
-            "[--kubeconfig <path>]`.",
+            f"error: install '{name}' reads its saved spec, so --kube-context "
+            "would be ignored — `install` over one keeps the cluster that spec "
+            f"records. Re-pin it with `wip-deploy redeploy --name {name} "
+            "--kube-context <context> [--kubeconfig <path>]`.",
             err=True,
         )
         raise typer.Exit(2)
