@@ -787,6 +787,10 @@ _MISSING_VERSION_MSG_FIELDS_ONLY = (
     "Template version 1 not found; the document's mandatory fields cannot be "
     "verified"
 )
+_MISSING_VERSION_MSG_IDENTITY_ONLY = (
+    "Template version 1 not found; the document's identity cannot be verified"
+)
+_MISSING_VERSION_MSG_VERSION_ONLY = "Template version 1 not found"
 
 
 class TestMissingPinnedVersionMessage:
@@ -813,3 +817,46 @@ class TestMissingPinnedVersionMessage:
         assert _types(with_identity) == _types(without) == ["template_version_not_found"]
         assert (with_identity.summary.identity_unverified,
                 without.summary.identity_unverified) == (1, 0)
+
+    @pytest.mark.asyncio
+    async def test_a_superseded_row_names_only_identity_when_identity_was_asked(self, db):
+        # The head row's version is present, so only the superseded row reports
+        # the missing version. It is not the head, so the mandatory check never
+        # runs on it and must not be named.
+        db["template_store"].get_template = AsyncMock(
+            side_effect=lambda template_id=None, version=None, **_: (
+                None if version == 1
+                else {"status": "active", "identity_fields": IDENTITY_FIELDS}
+            )
+        )
+        await _document("D1", version=1)
+        await _document("D1", version=2, template_version=2)
+
+        with_identity = await check_all_documents(namespace=NAMESPACE)
+        without = await check_all_documents(namespace=NAMESPACE, check_identity=False)
+
+        assert [i.message for i in with_identity.issues] == [
+            _MISSING_VERSION_MSG_IDENTITY_ONLY,
+        ]
+        assert [i.message for i in without.issues] == [_MISSING_VERSION_MSG_VERSION_ONLY]
+        assert _types(with_identity) == _types(without) == ["template_version_not_found"]
+
+    @pytest.mark.asyncio
+    async def test_an_inactive_row_names_only_identity_when_identity_was_asked(self, db):
+        # The row is the head, but inactive: a deleted document has no next
+        # write to fail, so the mandatory check never runs on it.
+        db["template_store"].get_template = AsyncMock(
+            side_effect=lambda template_id=None, version=None, **_: (
+                None if version is not None else {"status": "active"}
+            )
+        )
+        await _document("D1", status="inactive")
+
+        with_identity = await check_all_documents(namespace=NAMESPACE)
+        without = await check_all_documents(namespace=NAMESPACE, check_identity=False)
+
+        assert [i.message for i in with_identity.issues] == [
+            _MISSING_VERSION_MSG_IDENTITY_ONLY,
+        ]
+        assert [i.message for i in without.issues] == [_MISSING_VERSION_MSG_VERSION_ONLY]
+        assert _types(with_identity) == _types(without) == ["template_version_not_found"]
