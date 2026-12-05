@@ -77,10 +77,11 @@ add_val_file() {
 # cannot be stat'd, so `[ -f ]` fails on each. ~/.wip-deploy and each secrets
 # folder are listed by a `*` glob, so both read and execute are tested. An
 # install folder is only traversed on the way to the fixed name `secrets`, so
-# only execute is tested: a folder at 0711 left by a deploy run under another
-# uid still lets `secrets` be stat'd inside it. wip-deploy chmods both 0700,
-# so the trigger is a hand-made mode. An unexpanded pattern fails `-d`, so a
-# closed folder counts once, at the level where it was found.
+# only execute is tested: wip-deploy chmods it 0700, so a folder left by a
+# deploy run under another uid is not searchable here and still counts. What
+# this stops counting is a mode wip-deploy does not write, such as 0711.
+# An unexpanded pattern fails `-d`, so a closed folder counts once, at the
+# level where it was found.
 for d in "$HOME"/.wip-deploy "$HOME"/.wip-deploy/*/secrets; do
   if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then
     unread=$((unread + 1))
