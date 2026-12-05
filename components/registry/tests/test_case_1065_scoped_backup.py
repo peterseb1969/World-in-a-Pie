@@ -245,7 +245,7 @@ def test_an_archive_source_refuses_fields_it_does_not_know():
     """Why the format stays version 1: a Registry whose ArchiveSource lacks
     `scope` refuses a scoped archive instead of reading it as a whole-stack
     one. The same strictness holds today for any field it does not know."""
-    base = {"salt_fingerprint": salt_fingerprint("x")}
+    base = {"salt": "x", "salt_fingerprint": salt_fingerprint("x")}
     assert ArchiveSource(**base, scope={"namespaces": ["a"]}).scope.namespaces == ["a"]
     with pytest.raises(ValidationError):
         ArchiveSource(**base, scope_v2={"namespaces": ["a"]})

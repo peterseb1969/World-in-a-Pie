@@ -12,7 +12,7 @@ from wip_toolkit.client import WIPClientError
 
 ARCHIVE = {
     "format": "wip-system-backup", "version": 1, "created_at": "2026-11-03T00:00:00Z",
-    "source": {"oidc_issuer": None, "salt_fingerprint": "sha256:abc"},
+    "source": {"oidc_issuer": None, "salt_fingerprint": "sha256:abc", "salt": "abc"},
     "api_keys": [{"name": "rc-key", "key_hash": "$2b$12$x"}], "grants": [], "reservations": [],
 }
 

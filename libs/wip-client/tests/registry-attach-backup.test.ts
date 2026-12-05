@@ -37,7 +37,7 @@ describe('RegistryService: attachments, system backup, orphaned grants', () => {
     format: 'wip-system-backup',
     version: 1,
     created_at: '2026-11-04T00:00:00Z',
-    source: { oidc_issuer: null, salt_fingerprint: 'sha256:x', salt: null },
+    source: { oidc_issuer: null, salt_fingerprint: 'sha256:x', salt: 'x' },
     api_keys: [],
     grants: [],
     reservations: [],

@@ -757,7 +757,7 @@ export interface SystemArchive {
   source: {
     oidc_issuer: string | null
     salt_fingerprint: string
-    salt?: string | null
+    salt: string
     /** Set by a scoped backup; absent means the whole stack. */
     scope?: SystemArchiveScope | null
   }
@@ -949,7 +949,7 @@ export interface SystemRestoreOptions {
 /**
  * The 409 `error_code` of a system restore whose archive was made under a
  * runtime-key salt this stack cannot take. Today that is a stack holding
- * API keys of its own, or an archive carrying only the salt's fingerprint;
+ * API keys of its own, or an archive carrying an empty salt;
  * a stack without keys of its own adopts the archive's salt instead. The
  * rule may widen; branch on the code, not on the message.
  */

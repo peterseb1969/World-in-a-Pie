@@ -1,5 +1,4 @@
-"""System restore: a legacy `apikey:<name>` grant subject is read as the
-bare key name; the caller's key is protected only from a replacement the
+"""System restore: the caller's key is protected only from a replacement the
 restore would make; a salt is adopted only while the stack is still fresh;
 a record another request writes during the restore is skipped and listed,
 and the restore goes on.
@@ -30,57 +29,6 @@ async def fresh(client, tmp_path, monkeypatch):
     monkeypatch.setenv(attach_service.ATTACH_POLICY_FILE_ENV, str(path))
     yield client
     key_shadowing.reset_for_tests()
-
-
-def _archive_grant(subject, permission="read", **extra):
-    return {"namespace": "default", "subject": subject, "subject_type": "api_key",
-            "permission": permission, "namespace_id": None, **extra}
-
-
-def _archive(grants):
-    return SystemArchive.model_validate({
-        "created_at": "2026-11-01T00:00:00Z",
-        "source": {"salt_fingerprint": "sha256:x"},
-        "grants": grants,
-    })
-
-
-def test_a_legacy_key_subject_is_read_as_the_bare_name():
-    (g,) = _archive([_archive_grant("apikey:ci")]).grants
-    assert g.subject == "ci"
-
-
-def test_two_spellings_of_one_grant_collapse_to_the_higher_permission():
-    archive = _archive([_archive_grant("apikey:ci", "write"), _archive_grant("ci", "read")])
-    assert [(g.subject, g.permission) for g in archive.grants] == [("ci", "write")]
-
-
-@pytest.mark.parametrize("dead", [
-    {"orphaned": True, "namespace_id": "ns-gone"},
-    {"expires_at": "2020-01-01T00:00:00Z"},
-], ids=["orphaned", "expired"])
-@pytest.mark.parametrize("order", ["dead_first", "dead_last"])
-def test_the_spelling_that_gives_access_wins_over_a_higher_dead_one(dead, order):
-    # An orphaned or expired admin spelling must not replace the read grant
-    # the key actually held: the restored key would lose its access.
-    dead_admin = _archive_grant("apikey:ci", "admin", **dead)
-    live_read = _archive_grant("ci", "read")
-    grants = [dead_admin, live_read] if order == "dead_first" else [live_read, dead_admin]
-    (g,) = _archive(grants).grants
-    assert (g.permission, g.orphaned, g.expires_at) == ("read", False, None)
-
-
-def test_between_two_dead_spellings_the_higher_permission_wins():
-    (g,) = _archive([
-        _archive_grant("ci", "read", expires_at="2020-01-01T00:00:00Z"),
-        _archive_grant("apikey:ci", "write", orphaned=True, namespace_id="ns-gone"),
-    ]).grants
-    assert g.permission == "write"
-
-
-def test_a_user_subject_keeps_its_spelling():
-    archive = _archive([{**_archive_grant("apikey:someone"), "subject_type": "user"}])
-    assert archive.grants[0].subject == "apikey:someone"
 
 
 @pytest.mark.asyncio

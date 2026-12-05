@@ -237,14 +237,11 @@ async def test_a_stack_with_keys_of_its_own_refuses_another_salt(client, auth_he
 
 
 @pytest.mark.asyncio
-async def test_an_archive_without_the_salt_cannot_be_adopted(client, auth_headers, provider):
-    await StoredAPIKey.delete_all()
+async def test_an_archive_without_the_salt_is_refused(client, auth_headers):
     archive = (await client.post(BACKUP, headers=auth_headers)).json()
     archive["source"].pop("salt")
-    archive["source"]["salt_fingerprint"] = salt_fingerprint("other-stack")
     resp = await client.post(RESTORE, json=archive, headers=auth_headers)
-    assert resp.status_code == 409
-    assert "does not carry the salt" in resp.json()["detail"]
+    assert resp.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -253,35 +250,6 @@ async def test_a_salt_that_does_not_match_its_fingerprint_is_invalid(client, aut
     archive["source"]["salt"] = "tampered"
     resp = await client.post(RESTORE, json=archive, headers=auth_headers)
     assert resp.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_a_fresh_stack_adopts_a_pre_salt_archive_made_under_the_default(
-    client, auth_headers, provider,
-):
-    """An archive from before archives carried the salt names it only by
-    fingerprint; under the configured salt, a fresh stack can still take it."""
-    # The old stack: the configured salt (it had keys before the Registry
-    # kept one), a Console key, and an archive without the salt.
-    _, plaintext = await _new_key(client, auth_headers)
-    assert await key_salt.ensure() == CONFIGURED
-    archive = (await client.post(BACKUP, headers=auth_headers)).json()
-    archive["source"].pop("salt")
-
-    # A new stack with a generated salt.
-    await _wipe(provider)
-    await _drop_salt()
-    new_salt = await key_salt.ensure()
-    assert new_salt != CONFIGURED
-    provider.set_runtime_salt(new_salt)
-    assert not await _authenticates(client, plaintext)
-
-    resp = await client.post(RESTORE, json=archive, params={"dry_run": "false"}, headers=auth_headers)
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["salt_adopted"] is True
-    assert key_salt.current_salt() == CONFIGURED
-    assert provider.runtime_salt == CONFIGURED
-    assert await _authenticates(client, plaintext)
 
 
 @pytest.mark.asyncio
@@ -322,8 +290,7 @@ async def test_an_empty_archive_salt_is_no_salt_and_cannot_be_adopted(
     """An empty salt with a fingerprint that matches it passes the model
     check, but it is not a salt anyone holds: it used to be reported as
     adopted while nothing was adopted, and the restore went on with key
-    hashes that could never authenticate. It is refused like an archive
-    that carries none."""
+    hashes that could never authenticate. It is refused."""
     await StoredAPIKey.delete_all()
     archive = (await client.post(BACKUP, headers=auth_headers)).json()
     archive["source"]["salt"] = ""
@@ -332,4 +299,4 @@ async def test_an_empty_archive_salt_is_no_salt_and_cannot_be_adopted(
     resp = await client.post(RESTORE, json=archive, headers=auth_headers)
 
     assert resp.status_code == 409, resp.text
-    assert "does not carry the salt" in resp.json()["detail"]
+    assert resp.json()["error_code"] == "salt_mismatch"

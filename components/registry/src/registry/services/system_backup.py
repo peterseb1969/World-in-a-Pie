@@ -28,9 +28,7 @@ Restore rules:
   the file gives by its hash alone, or any managed key while the key file is
   not imported, keeps its hash and makes the stack not fresh. A stack that is not
   fresh refuses another salt (409): its own keys would die. An archive
-  without the salt itself (only its fingerprint, as archives made before the
-  salt travelled) is adopted only when the fingerprint is the configured
-  salt's, which is the one salt it can name; otherwise it is refused.
+  without the salt is refused (422).
 - **Upsert by identity.** A key is identified by its name, a grant by
   (namespace, subject, subject_type), a reservation by its prefix, an
   attachment by its name. A missing record is created; an identical one is
@@ -170,7 +168,7 @@ from wip_auth import PRIVILEGED_GROUPS, get_auth_config, privileged_scope_error
 from ..models.api_key import StoredAPIKey, key_name_error
 from ..models.attachment import REMOVED_FIELDS as REMOVED_ATTACHMENT_FIELDS
 from ..models.attachment import AppAttachment, AttachmentFields, AttachmentRequest
-from ..models.grant import NamespaceGrant, expiry_passed
+from ..models.grant import NamespaceGrant
 from ..models.namespace import Namespace
 from ..models.reservation import RuntimeReservation
 from .key_salt import adopt as adopt_salt
@@ -259,8 +257,8 @@ class ArchiveSource(BaseModel):
     salt_fingerprint: str = Field(
         ..., description="sha256 of the runtime-key salt the hashes were made under"
     )
-    salt: str | None = Field(
-        default=None,
+    salt: str = Field(
+        ...,
         description=(
             "The runtime-key salt itself, so a restore onto a fresh stack can adopt "
             "it. Not secret against the archive's holder; the archive is sensitive "
@@ -276,7 +274,7 @@ class ArchiveSource(BaseModel):
 
     @model_validator(mode="after")
     def _salt_matches_fingerprint(self) -> "ArchiveSource":
-        if self.salt is not None and salt_fingerprint(self.salt) != self.salt_fingerprint:
+        if salt_fingerprint(self.salt) != self.salt_fingerprint:
             raise ValueError("source.salt does not match source.salt_fingerprint")
         return self
 
@@ -325,39 +323,6 @@ class ArchiveGrant(BaseModel):
             "without namespace ids is refused."
         ),
     )
-
-    @model_validator(mode="after")
-    def _canonical_key_subject(self) -> "ArchiveGrant":
-        # A key's grant subject is its bare name: the grant API normalises
-        # the "apikey:<name>" spelling on every write, and permission checks
-        # match the bare name. An archive from a stack that still stored the
-        # old spelling is read the same way, so it matches what is here.
-        if self.subject_type == "api_key":
-            self.subject = self.subject.removeprefix("apikey:")
-        return self
-
-
-_PERMISSION_RANK: Final = {"read": 1, "write": 2, "admin": 3}
-
-
-def _one_grant_per_identity(grants: list[ArchiveGrant]) -> list[ArchiveGrant]:
-    """One grant per (namespace, subject_type, subject), in archive order.
-    Two archived spellings of one key's grant collapse into one: the one
-    that gives access (neither orphaned nor expired), and between two that
-    both do or both do not, the higher permission. Preferring permission
-    first would let an orphaned or expired admin spelling replace the
-    effective read grant the key actually held."""
-    def rank(g: ArchiveGrant) -> tuple[bool, int]:
-        effective = not g.orphaned and not expiry_passed(g.expires_at)
-        return effective, _PERMISSION_RANK[g.permission]
-
-    kept: dict[tuple[str, str, str], ArchiveGrant] = {}
-    for g in grants:
-        identity = (g.namespace, g.subject_type, g.subject)
-        held = kept.get(identity)
-        if held is None or rank(g) > rank(held):
-            kept[identity] = g
-    return list(kept.values())
 
 
 def _scope_read_grants(archive: "SystemArchive") -> list[ArchiveGrant]:
@@ -492,11 +457,6 @@ class SystemArchive(BaseModel):
     attachments: list[ArchiveAttachment] = Field(default_factory=list)
 
     _scope_read_grants: set[str] = PrivateAttr(default_factory=set)
-
-    @model_validator(mode="after")
-    def _one_grant_each(self) -> "SystemArchive":
-        self.grants = _one_grant_per_identity(self.grants)
-        return self
 
     @model_validator(mode="after")
     def _scope_read_as_grants(self) -> "SystemArchive":
@@ -1209,32 +1169,23 @@ async def _salt_to_adopt(
     """(the archive's salt to adopt, a note for the report) for an archive
     made under another runtime-key salt.
 
-    The salt can be adopted only when it is known (carried by the archive,
-    or the configured one it names by fingerprint) and no key left after the
-    restore depends on this stack's salt: none of its own (for a mirror,
-    each is removed or rewritten from the archive's record,
-    _own_keys_kept_hashed), and every managed key re-hashable from the key
-    file's plaintext (_managed_keys_kept_hashed). Otherwise the restore
-    cannot go on (SaltMismatch). An unknown salt is refused at once; with
+    The salt can be adopted only when the archive carries one (not empty)
+    and no key left after the restore depends on this stack's salt: none of
+    its own (for a mirror, each is removed or rewritten from the archive's
+    record, _own_keys_kept_hashed), and every managed key re-hashable from
+    the key file's plaintext (_managed_keys_kept_hashed). Otherwise the
+    restore cannot go on (SaltMismatch). An empty salt is refused at once; with
     refusals pending (a dry run only), the freshness decision waits for them
     and the note says so.
     """
     # An empty salt is no salt: adopting "" would leave every restored key
-    # hashed under a salt nobody holds, so it is judged by fingerprint like
-    # an archive that carries none.
-    archive_salt = archive.source.salt or None
-    if archive_salt is None:
-        # An archive made before archives carried the salt names it only by
-        # fingerprint. Under the configured salt (every stack's default
-        # before the Registry kept its own) the salt is known all the same.
-        configured = get_auth_config().api_key_hash_salt
-        if archive.source.salt_fingerprint == salt_fingerprint(configured):
-            archive_salt = configured
+    # hashed under a salt nobody holds.
+    archive_salt = archive.source.salt
     if not archive_salt:
         raise SaltMismatch(
             "The archive's key hashes were made under a different runtime-key salt, "
-            "and the archive does not carry the salt itself, so it cannot be "
-            "adopted; restored keys could never authenticate here."
+            "and the archive carries an empty salt, so it cannot be adopted; "
+            "restored keys could never authenticate here."
         )
     causes = await _non_fresh_causes(plan, archive, config_key_names)
     if refused:

@@ -1614,9 +1614,8 @@ def system_restore_cmd(
     the name is here already (unrelated_namespace_here). An archive made under
     another API key hash salt is
     adopted by a stack that holds no keys of its own (each key its key file
-    manages given there by its plaintext), and refused by one that does; an
-    archive carrying only the salt's fingerprint is adopted only when it is
-    the configured salt's. Needs a platform admin key.
+    manages given there by its plaintext), and refused by one that does, or
+    when the archive's salt is empty. Needs a platform admin key.
 
     --mode mirror also removes every record the archive does not hold (keys
     with their grants, grants, reservations; attachments are deactivated),
