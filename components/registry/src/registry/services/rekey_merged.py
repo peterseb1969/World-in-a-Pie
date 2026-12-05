@@ -4,16 +4,18 @@ A merge leaves the merged-away entry D inactive with ``merged_into`` set and
 an empty key hash: it claims nothing. Its key lives on as a synonym of the
 survivor P, marked ``merged_from = D``, so a write of D's identity resolves to
 P. When an identity re-key (the identity migration's Registry leg) changes
-how D's ``identity_hash`` is computed, both copies move together:
+how D's ``identity_hash`` is computed:
 
 - D's recorded key follows (a merge plan matches D on it), and its hash stays
   empty, so D still claims nothing;
-- P's ``merged_from`` synonym moves to the new key, with its claim, in the
-  two-phase order every key move uses (claim the new key pending, write the
-  entry, confirm, release the old key), so the identity P absorbed stays
-  claimed by P. Left on the old key, the next write of D's identity would
-  hash to a key nothing claims and create a new document instead of
-  resolving to P.
+- when P holds a copy of that identity, the copy moves to the new key, with
+  its claim, in the two-phase order every key move uses (claim the new key
+  pending, write the entry, confirm, release the old key), so the identity P
+  absorbed stays claimed by P. Left on the old key, the next write of D's
+  identity would hash to a key nothing claims and create a new document
+  instead of resolving to P.
+- when no survivor is found (a broken chain) or P holds no copy, only D's
+  recorded key moves.
 """
 
 from __future__ import annotations
@@ -56,10 +58,11 @@ def _absorbed_copy(
 async def rekey_merged_away(
     entry: RegistryEntry, new_key: dict[str, Any], actor: EntryActor, now: datetime,
 ) -> tuple[RekeyOutcome, str | None]:
-    """Move a merged-away entry's identity to ``new_key``: the survivor's
-    copy (with its claim) first, then the entry's recorded key, its hash kept
-    empty. Returns the outcome and, for a conflict, the entry holding the new
-    key. Idempotent: a re-run after a partial failure finishes the move."""
+    """Move a merged-away entry's identity to ``new_key``: when the survivor
+    holds a copy of it, the copy moves first with its claim, then the entry's
+    recorded key, its hash kept empty. Returns the outcome and, for a
+    conflict, the entry holding the new key. Idempotent: a re-run after a
+    partial failure finishes the move."""
     survivor = await follow_merges(entry)
     copy = _absorbed_copy(
         survivor, entry.entry_id, (dict(entry.primary_composite_key or {}), new_key),

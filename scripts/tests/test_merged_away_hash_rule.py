@@ -25,6 +25,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 FIELD = "primary_composite_key_hash"
 RULE_CALLS = {"entry_key_hash", "_rehashed"}  # _rehashed delegates to the rule
@@ -118,6 +120,24 @@ def _enclosing_functions(tree: ast.AST) -> dict[int, str]:
             for node in ast.walk(fn):
                 names[id(node)] = fn.name  # innermost wins: walk order is outer first
     return names
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        'coll.update_one(query, {"$set": {"primary_composite_key_hash": h}})',
+        "record.update(primary_composite_key_hash=h)",
+        'setattr(entry, "primary_composite_key_hash", h)',
+    ],
+)
+def test_the_scan_sees_the_staged_update_and_setattr_forms(snippet):
+    """The repo scan reads only components/*/src and libs/*/src, and no file
+    there writes the field in these three forms, so the branches that see them
+    would never run: parse each snippet and assert the scan sees exactly one
+    rewrite, and that its value breaks the rule."""
+    hits = list(_rewrites(ast.parse(snippet)))
+    assert len(hits) == 1, f"{snippet!r}: expected one rewrite, got {len(hits)}"
+    assert not _follows_the_rule(hits[0][1]), f"{snippet!r}: value should break the rule"
 
 
 def test_every_rewrite_of_the_primary_key_hash_goes_through_the_rule():

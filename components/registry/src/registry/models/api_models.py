@@ -259,9 +259,10 @@ class RekeyIdentityItem(StrictModel):
     referent feed), the entity did not. The entry keeps its ID and synonyms;
     only the primary composite key's identity_hash member (and therefore the
     key hash) is rewritten. An entry that was merged into another claims
-    nothing: its recorded key moves and its own hash stays empty, while the
-    survivor's synonym holding that identity moves to the new key along with
-    the claim on it.
+    nothing: its recorded key moves and its own hash stays empty. When its
+    survivor holds a copy of that identity, the copy moves to the new key
+    along with the claim on it; when no survivor is found or the survivor
+    holds no copy, only the recorded key moves.
     """
 
     entry_id: str = Field(..., description="The document entry to re-key")
