@@ -1,7 +1,7 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 docs/Vision.md § Philosophy sha256:400ffd7af6920a38 reviewed:ad15744b
 docs/Vision.md § Design Principles sha256:d61bdb6b08ed1b4a reviewed:ad15744b
-wip://ponifs sha256:ef9d388c9d7e38e9 reviewed:ad15744b
+wip://ponifs sha256:e9b5bfd711b32c7e reviewed:846c745e
 wip://development-guide § The Golden Rule sha256:b4a6e8a6e88c11da reviewed:ad15744b
 wip://development-guide § Phase 2: Data Model Design sha256:be7bcfd0c15e9d97 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § The Golden Rule sha256:aaab2afffa59afbe reviewed:ad15744b

@@ -6,11 +6,11 @@ wip://conventions § Partial Updates: update_document (PATCH) sha256:7eca0220b79
 wip://conventions § Idempotent Bootstrap (apps installing themselves) sha256:fbbc08c98a19c090 reviewed:ad15744b
 wip://conventions § Soft Delete — Inactive Means Retired, Not Deleted sha256:be0be993b30c4ac4 reviewed:ad15744b
 wip://conventions § Identity & Versioning sha256:fd5c96e342cd8e33 reviewed:ad15744b
-wip://conventions § Namespaces & Authorization sha256:5f8e705b0c472c87 reviewed:ad15744b
+wip://conventions § Namespaces & Authorization sha256:64f82a04606234e7 reviewed:846c745e
 wip://conventions § Ontology Relations sha256:e0895717e79cd785 reviewed:ad15744b
 wip://conventions § Template Cache sha256:f436476d4a4669f7 reviewed:ad15744b
 wip://conventions § Deleting, Re-creating and Merging sha256:db228566fe9977b3 reviewed:ad15744b
-docs/WIP_PoNIFs.md sha256:df52473fc4f8d074 reviewed:ad15744b
+docs/WIP_PoNIFs.md sha256:ceab9dd9f4cc6501 reviewed:846c745e
 docs/design/ontology-support.md § What WIP Covers sha256:162d9dd66ec23c2d reviewed:ad15744b
 docs/design/ontology-support.md § Model: TermRelation sha256:7bfb2187525e5f5a reviewed:ad15744b
 docs/design/ontology-support.md § Relation Types sha256:bb495dedf5c7a143 reviewed:ad15744b

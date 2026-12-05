@@ -33,13 +33,14 @@ These doors now answer such an entity exactly as an unknown one:
 **Which entities count as hidden** is the inbound gate's rule. An entity is
 hidden when the caller cannot read its namespace and that namespace does not
 accept references from every writer. `wip` and a namespace with
-`inbound_references: open` stay visible, so a caller still filters its own
-documents by a shared template it cannot read. A reference a document already
-carries does not count: after a key loses read on a closed namespace, filtering
-by a template its own documents still carry answers 404, and a file update that
-keeps such an `allowed_templates` entry is refused. A door that fetches an entity
-by its id keeps the stricter rule (read on its namespace), because it shows the
-entity's contents; `wip://conventions` states both.
+`inbound_references: open` and not locked for deletion stay visible, so a
+caller still filters its own documents by a shared template it cannot read.
+A reference a document already carries does not count: after a key loses read
+on a closed namespace, filtering by a template its own documents still carry
+answers 404, and a file update that keeps such an `allowed_templates` entry is
+refused.
+`wip://conventions` lists which doors need read on the entity's namespace
+and which follow the inbound gate.
 
 `resolve_or_404` and `resolve_term_by_fields_or_404` gain `readable=True` for
 doors like these, and `wip_auth.fastapi_helpers.entity_visible` answers the

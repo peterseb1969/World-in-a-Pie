@@ -97,12 +97,12 @@ def _hidden_bearers_phrase(truncated: bool) -> str:
     """Why a hidden ambiguity leaves a miss, sized to what the Registry listed.
 
     The caller may read none of the candidates. With a complete list that means
-    every bearer of the value is hidden; with one the cap cut short it means
-    only the listed bearers are, since a readable one may sit past the cap.
+    every bearer the Registry listed is hidden; with one the cap cut short it
+    means only the listed bearers are, since a readable one may sit past the cap.
     """
     if truncated:
         return "every bearer the Registry listed is hidden from the caller and the list stops at its cap"
-    return "every entity bearing it is hidden from the caller"
+    return "every bearer the Registry listed is hidden from the caller"
 
 
 def _ambiguous_409(e: AmbiguousEntityError) -> HTTPException:
