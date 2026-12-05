@@ -261,7 +261,7 @@ class TestApplyComposeMutationStamping:
 
     @patch(
         "wip_deploy.apply._detect_compose_cmd",
-        side_effect=ApplyError("neither podman-compose nor docker is available on PATH"),
+        side_effect=ApplyError("podman-compose is required — install podman and podman-compose"),
     )
     def test_pre_mutation_failure_keeps_flag_false(self, *_mocks: MagicMock) -> None:
         """No compose binary → nothing ran → old state is still the

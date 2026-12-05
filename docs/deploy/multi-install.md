@@ -118,8 +118,6 @@ instead), and `nuke --purge-all` removes it once unused.
   2.1) only the network behaviour was checked, with throwaway containers:
   per-project networks, the `wip-<svc>` alias, `isolate: strict`, a
   published port. No two-install deployment has run on a Mac yet.
-- Docker (the `docker compose` fallback) is not checked; its cross-network
-  isolation works differently and may ignore `isolate`.
 - App projects (APP-YACs) bind to an install through their own `.env`
   (`create-app-project.sh`); a per-app choice of install among several is not
   part of this.

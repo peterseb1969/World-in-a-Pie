@@ -62,7 +62,7 @@ wip-toolkit status --integrity   # adds the heavy referential-integrity scan
 
 | Target | Use it for |
 |---|---|
-| `compose` | production-style local install, podman-compose / docker-compose under the hood (the default) |
+| `compose` | production-style local install, podman-compose under the hood (the default) |
 | `dev` | hot-reload local development, with optional `--app-source NAME=PATH` to bind-mount one app from a checkout |
 | `k8s` | Kubernetes manifests via the same deployer spec |
 

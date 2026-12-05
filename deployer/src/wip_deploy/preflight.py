@@ -5,8 +5,9 @@ Port bindings and stale containers are the two most common sources of
 surfaces them with clear messages before any work happens.
 
 Kept intentionally narrow — this is a safety net, not a linter. A missing
-runtime dependency (podman/docker) surfaces from `_detect_compose_cmd`
-at apply time; duplicating that check here would only add noise.
+runtime dependency (podman, podman-compose) surfaces from
+`_detect_compose_cmd` at apply time; duplicating that check here would
+only add noise.
 """
 
 from __future__ import annotations
@@ -154,9 +155,8 @@ def check_no_stale_containers(install_dir: Path) -> list[PreflightWarning]:
 
 
 def _container_runtime() -> str | None:
-    """Prefer podman; fall back to docker. None if neither is installed."""
+    """podman, the only runtime wip-deploy supports; None if it is not
+    installed."""
     if shutil.which("podman"):
         return "podman"
-    if shutil.which("docker"):
-        return "docker"
     return None

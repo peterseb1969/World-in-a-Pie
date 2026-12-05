@@ -143,12 +143,17 @@ class TestCommands:
         ):
             assert _detect_compose_cmd() == PODMAN
 
-    def test_docker_compose_is_not_capped(self) -> None:
-        with patch(
-            "wip_deploy.apply.shutil.which",
-            side_effect=lambda b: "/usr/bin/docker" if b == "docker" else None,
+    def test_docker_alone_is_refused(self) -> None:
+        """wip-deploy requires podman + podman-compose: a host with only
+        docker is refused before any container work, naming the requirement."""
+        with (
+            patch(
+                "wip_deploy.apply.shutil.which",
+                side_effect=lambda b: "/usr/bin/docker" if b == "docker" else None,
+            ),
+            pytest.raises(ApplyError, match="podman-compose is required"),
         ):
-            assert _detect_compose_cmd() == ["docker", "compose"]
+            _detect_compose_cmd()
 
     def test_build_command(self, tmp_path: Path) -> None:
         with patch("wip_deploy.apply.subprocess.run") as run:

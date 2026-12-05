@@ -3,7 +3,7 @@
 Compose target (`apply_compose`):
 
   1. Write the FileTree under the install directory.
-  2. Run `podman-compose up -d` (or docker compose fallback).
+  2. Run `podman-compose up -d`.
   3. Optionally wait for every service with a healthcheck to report
      `healthy` via `podman-compose ps`.
   4. Run post-install hooks via `compose exec`.
@@ -455,13 +455,13 @@ PODMAN_COMPOSE_PARALLEL = 4
 
 
 def _detect_compose_cmd() -> list[str]:
-    """Prefer podman-compose; fall back to `docker compose`."""
+    """The compose command every deployer path that drives compose runs:
+    podman-compose. wip-deploy requires podman + podman-compose; docker is
+    not supported."""
     if shutil.which("podman-compose"):
         return ["podman-compose", "--parallel", str(PODMAN_COMPOSE_PARALLEL)]
-    if shutil.which("docker"):
-        return ["docker", "compose"]
     raise ApplyError(
-        "neither podman-compose nor docker is available on PATH"
+        "podman-compose is required — install podman and podman-compose"
     )
 
 
@@ -471,16 +471,16 @@ def _detect_compose_cmd() -> list[str]:
 
 
 def _container_cli() -> str | None:
-    """The container runtime CLI on PATH: podman, else docker, else None."""
+    """The container runtime CLI on PATH: podman, the only runtime
+    wip-deploy supports. None when it is absent."""
     if shutil.which("podman"):
         return "podman"
-    return "docker" if shutil.which("docker") else None
+    return None
 
 
 def _project_containers(cli: str, install: str) -> list[str] | None:
     """The containers of ``install``'s compose project, by the project label
-    podman-compose and docker compose both set; None when the runtime could
-    not list them."""
+    podman-compose sets; None when the runtime could not list them."""
     listing = subprocess.run(
         [cli, "ps", "-a", "--filter", f"label=com.docker.compose.project={install}",
          "--format", "{{.Names}}"],
@@ -578,9 +578,8 @@ def _remove_install_containers(install: str, *, keep: set[str] | None) -> None:
     The project label is the install's name, so containers of another
     install on the host are never matched, whatever their names.
 
-    Best-effort: without ``podman`` or ``docker`` on PATH, or when the
-    listing fails, nothing is removed and ``compose up`` surfaces the
-    real error.
+    Best-effort: without ``podman`` on PATH, or when the listing fails,
+    nothing is removed and ``compose up`` surfaces the real error.
     """
     cli = _container_cli()
     if cli is None:
@@ -954,12 +953,12 @@ def _deliver_proxy_configs(
             cli = runtime_cli()
             why = (
                 f"`{cli} logs {container}` says why." if cli
-                else "No podman or docker is on PATH."
+                else "No podman is on PATH."
             )
             print(
                 f"  warning: {container} did not take its new Caddyfile: "
                 "`caddy reload` failed (a config Caddy refuses, a stopped "
-                "container, or no podman/docker on PATH). It was not restarted: "
+                "container, or no podman on PATH). It was not restarted: "
                 "if it is running, it still serves its previous config. The next "
                 f"apply tries again. {why}",
                 file=sys.stderr,
@@ -1009,12 +1008,12 @@ def stop_and_remove_container(install: str, name: str) -> None:
 
     Not a `compose` operation: when the rendered docker-compose.yaml
     no longer contains the service, compose can't address it. We go
-    directly to `podman rm -f <container>` (or `docker rm`).
+    directly to `podman rm -f <container>`.
     """
     container = container_name(install, name)
-    runtime = "podman" if shutil.which("podman") else "docker"
-    if not shutil.which(runtime):
-        return  # No container runtime — caller likely not running locally.
+    runtime = _container_cli()
+    if runtime is None:
+        return  # No podman — caller likely not running locally.
     subprocess.run(
         [runtime, "rm", "-f", container],
         check=False,
@@ -1297,12 +1296,12 @@ def _compose_ps(install_dir: Path, compose_cmd: list[str]) -> dict[str, str] | N
         return None
 
     statuses = _parse_ps_output(result.stdout)
-    _supplement_health_from_inspect(statuses, compose_cmd)
+    _supplement_health_from_inspect(statuses)
     return statuses
 
 
 def _supplement_health_from_inspect(
-    statuses: dict[str, str], compose_cmd: list[str]
+    statuses: dict[str, str]
 ) -> None:
     """Fill in missing health info from `<runtime> inspect`.
 
@@ -1318,7 +1317,7 @@ def _supplement_health_from_inspect(
     if not needs_fill:
         return
 
-    runtime = _inspect_runtime(compose_cmd)
+    runtime = _container_cli()
     if runtime is None:
         return
 
@@ -1351,30 +1350,10 @@ def _supplement_health_from_inspect(
             statuses[name] = health
 
 
-def _inspect_runtime(compose_cmd: list[str]) -> str | None:
-    """Pick the runtime binary matching the compose command.
-
-    podman-compose → podman inspect.
-    docker compose → docker inspect.
-    Returns None if neither is available on PATH.
-    """
-    if compose_cmd and compose_cmd[0] == "podman-compose" and shutil.which("podman"):
-        return "podman"
-    if compose_cmd and compose_cmd[0] == "docker" and shutil.which("docker"):
-        return "docker"
-    # Last-ditch fallback.
-    return shutil.which("podman") or shutil.which("docker")
-
-
 def runtime_cli() -> str | None:
-    """The container runtime CLI the apply path drives: the one matching its
-    compose command (podman-compose → podman, docker compose → docker), so a
-    host with both CLIs reaches the containers the apply started. None when
-    there is no compose command or no matching CLI."""
-    try:
-        return _inspect_runtime(_detect_compose_cmd())
-    except ApplyError:
-        return None
+    """The container runtime CLI the apply path drives: podman, the only
+    runtime wip-deploy supports. None when podman is not on PATH."""
+    return _container_cli()
 
 
 def _parse_ps_output(stdout: str) -> dict[str, str]:
