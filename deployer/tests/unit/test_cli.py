@@ -675,7 +675,7 @@ class TestExamplesAndDiscoverability:
 
 
 # ────────────────────────────────────────────────────────────────────
-# CASE-294: deployment.json persistence + status --diff
+# CASE-294: deployment state persistence + status --diff
 # ────────────────────────────────────────────────────────────────────
 
 
@@ -764,37 +764,6 @@ class TestStatusDiff:
         r = _invoke("status", "--install-dir", str(tmp_path), "--diff")
         assert r.exit_code == 2
         assert "version" in r.output.lower()
-
-    def test_legacy_deployment_json_loads_and_migrates(
-        self, tmp_path: Path
-    ) -> None:
-        """Backwards compat: a deployment.json from the earlier CASE-294
-        build still loads via --diff (read-fall-back), and the next
-        install rewrites to the new filename + removes the legacy."""
-        import json
-
-        from wip_deploy.cli import _load_deployment, _persist_deployment
-
-        # Simulate a stale install: legacy filename, no new filename.
-        d = self._make_k8s_deployment()
-        legacy = tmp_path / "deployment.json"
-        legacy.write_text(
-            json.dumps(
-                {
-                    "wip_deploy_format_version": 6,
-                    "deployment": d.model_dump(mode="json"),
-                }
-            )
-        )
-
-        # Read path falls back to legacy.
-        d2 = _load_deployment(tmp_path)
-        assert d2.metadata.name == d.metadata.name
-
-        # Next persist migrates: new file present, legacy removed.
-        _persist_deployment(d, tmp_path)
-        assert (tmp_path / "deployment.deployer-state").exists()
-        assert not (tmp_path / "deployment.json").exists()
 
     def test_diff_help_advertises_kubectl(self) -> None:
         """The --diff flag's help text should make the kubectl shell-out

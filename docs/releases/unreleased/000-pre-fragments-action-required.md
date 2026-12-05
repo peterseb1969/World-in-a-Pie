@@ -125,8 +125,7 @@ section: action-required
   carried — while the abort message it replaces tells you a backup copy is all
   that is needed. The file is now set aside as
   `deployment.deployer-state.retired` (an extension `kubectl apply -R` ignores)
-  and the warning names it, matching what already happened to an unusable legacy
-  `deployment.json`.
+  and the warning names it.
 - **`app-deploy` also refuses an app that is opted into the registry but pointed
   at a local checkout.** The dev renderer tests `--app-source` before
   `--app-from-registry`, so such an app is still built as
@@ -158,8 +157,7 @@ section: action-required
 - `nuke --purge-all` also removes each install's pod (`pod_<install>`), which
   it left behind. `nuke` and `status` bound their kubectl calls (30 s for
   reads, 600 s for deletes that wait on finalizers).
-- `render`'s live-install guard reads the pre-rename `deployment.json` too;
-  `discover()` collects a non-UTF-8 manifest as an error instead of raising.
+- `discover()` collects a non-UTF-8 manifest as an error instead of raising.
 - Help and docs say what the code does: `--secrets-backend` (only `file` is
   implemented), `--namespace` (derives `--name` on k8s only), `status`
   (no image tags), `images` (the public edge is not listed), dev image tags
@@ -226,8 +224,7 @@ section: action-required
   what the runtime actually removed; a refusal is listed as "NOT removed"
   and the result line turns yellow. It no longer matches official upstream
   images (`docker.io/library/registry:2` was force-removed as if it were
-  WIP's `registry`). Its k8s guard, and `nuke`'s target detection, read the
-  pre-rename `deployment.json` too.
+  WIP's `registry`).
 - The preflight remedies name the install: a busy port points at
   `stop`/`nuke --name <install>`, and stray containers are removed with the
   `podman rm -f` of their own names; `--purge-all` is labelled host-wide.

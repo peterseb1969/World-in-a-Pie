@@ -20,8 +20,8 @@ from pathlib import Path
 
 from wip_deploy.spec.deployment import Runtime
 
-# The persisted install spec, plus its pre-rename name (nuke.STATE_FILENAMES).
-_STATE_FILENAMES = ("deployment.deployer-state", "deployment.json")
+# The persisted install spec (nuke.STATE_FILENAMES).
+_STATE_FILENAMES = ("deployment.deployer-state",)
 
 # podman-compose otherwise runs every podman call of a step at once — a dev
 # install's dozen image builds open a dozen connections together. On macOS
