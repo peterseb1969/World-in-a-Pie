@@ -7314,11 +7314,12 @@ def _record_cluster_for_install(
     kube_context: str | None = None,
     kubeconfig: str | None = None,
 ) -> None:
-    """The cluster a k8s `install` acts on. Over an existing install it is
-    the one that install records (none recorded: the selection refuses, as
-    for every verb that changes the cluster). Otherwise it is the context
-    `--kube-context` names, or the shell's current context when the flag is
-    not given, and the run says which it took."""
+    """The cluster a k8s `install` acts on. When `previous` is a k8s spec
+    that was read, it is the cluster that spec records (none recorded: the
+    selection refuses, as for every verb that changes the cluster).
+    Otherwise it is the context `--kube-context` names, or the shell's
+    current context when the flag is not given, and the run prints which it
+    took."""
     k8s = deployment.spec.platform.k8s
     if deployment.spec.target != "k8s" or k8s is None:
         return

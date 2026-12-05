@@ -29,7 +29,7 @@ journal stored without the namespace's id no longer loads.
 - After upgrading the deployer, re-specify each install once: `wip-deploy
   install --name <install> --reconcile` with the flags it was installed with.
   The old `~/.wip-deploy/<install>/deployment.deployer-state` holds the spec
-  it was last applied with. On k8s a state this deployer cannot read is also
-  the only place the install's cluster was recorded, so the run refuses until
+  it was last applied with. On k8s the deployer cannot take the install's
+  cluster from a state it cannot read, so the run refuses until
   `--kube-context <context> [--kubeconfig <path>]` names the cluster it lives
   on.
