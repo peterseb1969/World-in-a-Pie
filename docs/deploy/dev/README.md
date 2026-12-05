@@ -19,7 +19,7 @@ Run WIP in **hot-reload development mode** on one machine: the **backend runs fr
 ## What you'll end up with
 
 - The WIP backend running from **this repo's `components/*/src`** (bind-mounted; the uvicorn services hot-reload on edit, mcp-server, and app-edge if you added it, need a restart)
-- Any apps you pass via `--app-source`, each built from its **local checkout** and hot-reloading on edit (e.g. React Console at `https://rc.wip.localhost:8443/`, WIP-KB at `https://kb.wip.localhost:8443/`)
+- Any apps you pass via `--app-source`, each built from its **local checkout**: an app with a `Dockerfile.dev` hot-reloads on edit, one without it is built from its production Dockerfile with a render note (e.g. React Console at `https://rc.wip.localhost:8443/`, WIP-KB at `https://kb.wip.localhost:8443/`)
 - HTTPS via Caddy on `https://wip.localhost:8443` (self-signed)
 - A starter API key + Dex users, on disk under `~/.wip-deploy/wip/`
 
@@ -113,7 +113,7 @@ Then open the app UIs: **`https://rc.wip.localhost:8443/`** (React Console) and 
 
 - **Backend source** — edit `components/<svc>/src/...` in this repo → `uvicorn --reload` picks it up. Dev stacks inject `WATCHFILES_FORCE_POLLING=1` so reload works across the podman bind mount. If a change doesn't take (model/route edits sometimes don't), fall back to `podman restart <install>_wip-<svc>` (~3 s).
 - **Mounted but not reloading: mcp-server, and app-edge if you added it (`--add app-edge`; no preset includes it).** Their source is bind-mounted too, but neither runs under uvicorn, so nothing watches it: after an edit, `podman restart <install>_wip-mcp-server` or `<install>_wip-app-edge`. The render says so in a `note:` line for each one running.
-- **App source** — edit files in your checkout → the app's own dev server (vite / tsx watch) reloads. No deployer involvement.
+- **App source** — edit files in your checkout → an app with a `Dockerfile.dev` has its own dev server (vite / tsx watch) reload; no deployer involvement. An app without one is built from its production Dockerfile and has no dev server to reload — the render prints a `note:`.
 - **The boundary — when a reload is *not* enough:**
   - Dependency / `Dockerfile.dev` changes: the app's `node_modules` lives in a named volume and does **not** see a host `npm install` → `wip-deploy rebuild <name> --name wip`.
   - Manifest changes (ports, routes, env): re-render — re-run `install`, or `wip-deploy add-app <name> --app-source <path> --name wip`.
@@ -137,7 +137,7 @@ podman exec wip_wip-<app> sh -c 'wget -qO- --header="X-API-Key: $WIP_API_KEY" $W
 podman restart <install>_wip-<svc>   # backend source-only edit that --reload missed (~3 s)
 wip-deploy rebuild <name> --name wip   # dependency / Dockerfile.dev change
 wip-deploy status  --name wip
-wip-deploy images  --name wip     # which image each service runs: source-built ones show <name>:dev
+wip-deploy images  --name wip     # which image each service runs: source-built ones show <name>:dev-<install>
 wip-deploy stop    --name wip     # halt, keep data + secrets
 wip-deploy start   --name wip
 wip-deploy nuke    --name wip     # tear down (keeps data volumes + secrets by default)

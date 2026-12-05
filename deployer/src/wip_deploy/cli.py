@@ -3787,7 +3787,8 @@ def redeploy(
     hand-edit-then-redeploy workaround. `--image-tag NAME=TAG` upserts the
     named overrides and keeps the others; removing an override remains a
     deliberate state edit. An override naming no enabled component/app
-    warns (the service would silently render at the base tag).
+    warns; the override is ignored, and the service it was meant for keeps
+    the tag it would have without it.
 
     A `--tag` change does not move apps. Each enabled app that the new
     base tag alone would move is pinned to the image it runs now, and the
@@ -7332,10 +7333,11 @@ def _warn_unmatched_tag_overrides(
 ) -> None:
     """CASE-556: image_ref() looks overrides up per rendered owner
     (`tag_overrides.get(owner.metadata.name)`), so an `--image-tag` key that
-    matches no enabled component/app is never consulted — the service it was
-    meant for silently renders at the tag it would have without it (see
-    config_gen.images.resolve_tag), deploying a different version than intended.
-    Warn (stderr, CASE-366) with the enabled names so the drop is visible."""
+    matches no enabled component/app is never consulted — its override has no
+    effect. Warn (stderr, CASE-366) with the enabled names so the drop is
+    visible: a key that is declared but not enabled names the app or component
+    that is not deployed in this install; an unknown key says the service it was
+    meant for renders at the tag it would have without the override."""
     overrides = deployment.spec.images.tag_overrides
     if not overrides:
         return
@@ -7350,16 +7352,20 @@ def _warn_unmatched_tag_overrides(
         a.metadata.name for a in apps_list
     }
     for key in unmatched:
-        hint = (
-            " (declared but not enabled in this install — forgot --app/--add?)"
-            if key in declared
-            else ""
-        )
+        if key in declared:
+            detail = (
+                "the app or component is declared but not enabled in this "
+                "install, so it is not deployed (forgot --app/--add?)"
+            )
+        else:
+            detail = (
+                "the service it was meant for renders at the tag it would "
+                "have without one"
+            )
         typer.echo(
             typer.style(
-                f"⚠ --image-tag {key!r} matches no enabled component/app{hint}; "
-                f"override ignored — the service it was meant for renders at the "
-                f"tag it would have without one.",
+                f"⚠ --image-tag {key!r} matches no enabled component/app; "
+                f"override ignored — {detail}.",
                 fg=typer.colors.YELLOW,
             ),
             err=True,
