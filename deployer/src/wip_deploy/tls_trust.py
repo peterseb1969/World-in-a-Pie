@@ -55,6 +55,14 @@ def trust_anchor(deployment: Deployment) -> bool | str | Untrusted:
     return _tls_secret_cert(deployment)
 
 
+def anchor_from_cluster(deployment: Deployment) -> bool:
+    """Whether `trust_anchor` reads the install's certificate from the cluster
+    it records, with kubectl. Only `self-signed` reaches that branch:
+    `letsencrypt` and `external` verify against the system trust store, and
+    `internal` against the Caddy CA."""
+    return deployment.spec.network.tls == "self-signed"
+
+
 def _write_anchor(pem: bytes) -> str:
     handle = tempfile.NamedTemporaryFile(prefix="wip-trust-", suffix=".crt", delete=False)  # noqa: SIM115
     with handle:
