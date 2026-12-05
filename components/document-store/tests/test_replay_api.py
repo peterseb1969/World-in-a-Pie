@@ -253,6 +253,9 @@ async def test_cancel_replay(client: AsyncClient, auth_headers: dict):
             "published": 50,
             "throttle_ms": 10,
             "filter": {"namespace": "wip"},
+            # get_session dumps the whole session; a successful cancel leaves
+            # the stream released.
+            "stream_released": True,
         }
     }
     mock_service = _mock_replay_service(sessions)
