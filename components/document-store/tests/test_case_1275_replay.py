@@ -1,7 +1,8 @@
 """Replay streams: one owner per delete, and a sweep that reports what it missed.
 
-Provenance: CASE-1275 (8632edde R1, and the R4 low), and CASE-1559 over the
-forward review of CASE-1520's fix (f7a89341 R1, R2, R3).
+Provenance: CASE-1275 (8632edde R1, and the R4 low), CASE-1559 over the
+forward review of CASE-1520's fix (f7a89341 R1, R2, R3), and CASE-1586 (the
+sweep reruns a delete NATS did not answer in time).
 
 Cancel was once the only path that deleted a replay stream, and a restart lost
 the session state, so the streams of an earlier run belonged to nothing anyone
@@ -11,7 +12,8 @@ cancel releases one whose task never started, and the flag on the session makes
 those two asks one delete. Eviction forgets session state and touches no stream.
 Every replay stream no live session owns is deleted by the startup sweep, which
 reports the deletes NATS refused or did not reach instead of leaving a low count
-standing alone, and runs again after a reconnect that cut a pass short.
+standing alone, and runs again after a reconnect that cut a pass short, or a
+delete NATS did not answer in time.
 
 A NATS that cannot create the stream is reported as an outage (503 at the route),
 not a bare 500.
@@ -433,6 +435,42 @@ async def test_a_sweep_interrupted_by_nats_runs_again_once_it_is_back():
 
     assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD{i}" for i in (1, 2, 3)]
     assert outcome.deleted == 3 and outcome.clean
+
+
+@pytest.mark.asyncio
+async def test_a_delete_that_times_out_is_swept_again(caplog):
+    """CASE-1586: a delete NATS did not answer in time was counted as a
+    refusal, and a refusal is not an interruption, so the startup sweep ended
+    without rerunning the pass and the stream stayed."""
+    import nats.errors
+
+    class TimesOutOnce(_FakeJetStream):
+        def __init__(self, stream_names):
+            super().__init__(stream_names=stream_names)
+            self.answered = False
+
+        async def delete_stream(self, name):
+            if not self.answered:
+                self.answered = True
+                raise nats.errors.TimeoutError()
+            await super().delete_stream(name)
+
+    js = TimesOutOnce([f"{REPLAY_STREAM_PREFIX}OLD1"])
+
+    async def connected_at_once(timeout=None):
+        return True
+
+    with patch.object(nats_client, "wait_nats_connected", connected_at_once), \
+            patch.object(nats_client, "get_jetstream", lambda: js):
+        outcome = await ReplayService().sweep_once_connected()
+
+    assert js.deleted == [f"{REPLAY_STREAM_PREFIX}OLD1"]
+    assert outcome.deleted == 1 and outcome.clean
+    # The timed-out delete is logged, with the stream named.
+    assert any(
+        r.levelno >= logging.WARNING and REPLAY_STREAM_PREFIX in r.getMessage()
+        for r in caplog.records
+    )
 
 
 @pytest.mark.asyncio

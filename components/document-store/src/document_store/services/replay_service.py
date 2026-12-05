@@ -14,8 +14,8 @@ delete, and the owners do not overlap:
 * the startup sweep frees every replay stream that no session in this process's
   memory owns — what an earlier run left, including a release that failed there.
 
-The service's own shutdown deletes no stream. A delete NATS refused or could not
-attempt while this process ran waits for the next run's sweep, and the failed
+The service's own shutdown deletes no stream. A delete NATS refused or did not
+answer while this process ran waits for the next run's sweep, and the failed
 release says so."""
 
 import asyncio
@@ -61,7 +61,8 @@ class StreamDeletion(StrEnum):
     REFUSED = "refused"
     """NATS answered and would not remove it."""
     UNREACHABLE = "unreachable"
-    """There was no connection to ask, or the request could not reach NATS."""
+    """There was no connection to ask, the request could not reach NATS, or
+    NATS did not answer in time."""
 
     @property
     def gone(self) -> bool:
@@ -91,10 +92,10 @@ class SweepOutcome:
 
     @property
     def interrupted(self) -> bool:
-        """NATS did not answer the whole pass — it went away before a delete,
-        or the listing stopped early — so a rerun once it is back can still
-        reach what is left. A delete NATS refused is not an interruption:
-        asking again gets the same answer."""
+        """NATS did not answer the whole pass — it went away or did not answer
+        in time before a delete, or the listing stopped early — so a rerun once
+        it is back can still reach what is left. A delete NATS refused is not
+        an interruption: asking again gets the same answer."""
         return self.not_tried > 0 or not self.listing_complete
 
     @property
@@ -105,7 +106,10 @@ class SweepOutcome:
         if self.refused:
             parts.append(f"{self.refused} delete(s) NATS refused")
         if self.not_tried:
-            parts.append(f"{self.not_tried} stream(s) NATS did not reach before it went away")
+            parts.append(
+                f"{self.not_tried} stream(s) NATS did not delete before it went "
+                f"away or did not answer in time"
+            )
         if not self.listing_complete:
             parts.append("the stream listing did not finish, so NATS may hold more")
         return ", ".join(parts)
@@ -325,7 +329,7 @@ class ReplayService:
         The replay task calls this when its run ends, and ``cancel`` calls it
         for a run whose task never started; whichever reaches NATS first makes
         the delete, and ``session.stream_released`` keeps the other from asking
-        again. A delete NATS refused or could not attempt leaves the flag unset,
+        again. A delete NATS refused or did not answer leaves the flag unset,
         so a later cancel tries again and, failing that, the next run's startup
         sweep finds the stream."""
         if session.stream_released:
@@ -335,9 +339,9 @@ class ReplayService:
             session.stream_released = True
         elif result is StreamDeletion.UNREACHABLE:
             logger.warning(
-                f"Replay stream {session.stream_name} is still in NATS: no connection to delete "
-                f"it. It is retried by the next cancel of this session, and by the startup sweep "
-                f"after a restart."
+                f"Replay stream {session.stream_name} is still in NATS: the delete "
+                f"never got an answer. It is retried by the next cancel of this "
+                f"session, and by the startup sweep after a restart."
             )
         # A refusal is logged by _delete_stream, with NATS's reason.
 
@@ -380,7 +384,7 @@ class ReplayService:
 
     async def _delete_orphans(self, orphans: list[str]) -> SweepOutcome:
         """Delete the orphaned names in order and count how NATS answered each.
-        A name it could not reach ends the pass: every name after it is
+        A name NATS does not answer ends the pass: every name after it is
         untouched too, and that is what ``not_tried`` says."""
         deleted = refused = not_tried = 0
         for index, name in enumerate(orphans):
@@ -390,7 +394,7 @@ class ReplayService:
             elif result is StreamDeletion.REFUSED:
                 refused += 1
             elif result is StreamDeletion.UNREACHABLE:
-                # NATS went away: every name after this one is untouched.
+                # NATS did not answer: every name after this one is untouched.
                 not_tried = len(orphans) - index
                 break
             # ABSENT: NATS holds it no longer — nothing deleted, nothing left.
@@ -430,7 +434,7 @@ class ReplayService:
 
     async def sweep_once_connected(self) -> SweepOutcome | None:
         """The startup sweep: wait until NATS is connected, then sweep, and run
-        the sweep again if NATS went away before it was through.
+        the sweep again if NATS did not answer the whole pass.
 
         On a whole-stack start NATS connects in the background after startup
         has begun, so a sweep run at once would find no connection and do
@@ -535,9 +539,10 @@ class ReplayService:
         return True
 
     async def _delete_stream(self, stream_name: str) -> StreamDeletion:
-        """Ask NATS to delete a replay stream, and report how it answered. Only
-        a refusal is logged here, with NATS's reason: whether an unanswered
-        name matters is the caller's, which knows if it can try again."""
+        """Ask NATS to delete a replay stream, and report how it answered. A
+        refusal and a delete NATS did not answer in time are logged here, each
+        with its reason: whether an unanswered name matters is the caller's,
+        which knows if it can try again."""
         from nats.errors import ConnectionClosedError
         from nats.js.errors import NotFoundError, ServiceUnavailableError
 
@@ -553,6 +558,15 @@ class ReplayService:
         except (ConnectionClosedError, ServiceUnavailableError):
             # The request never reached the server: nothing was refused, so the
             # name counts as not tried rather than failed.
+            return StreamDeletion.UNREACHABLE
+        except TimeoutError:
+            # The builtin also catches nats-py's TimeoutError. NATS may or may
+            # not have taken the delete: no answer in time is not a refusal,
+            # so the name counts as not tried and a rerun can confirm it.
+            logger.warning(
+                f"Delete of stream {stream_name} timed out: NATS did not answer "
+                f"in time"
+            )
             return StreamDeletion.UNREACHABLE
         except Exception as e:
             logger.warning(f"Failed to delete stream {stream_name}: {e}")
