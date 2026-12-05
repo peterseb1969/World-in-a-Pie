@@ -5367,8 +5367,11 @@ async def start_restore(
     written, so the report is what a real run would do, and it still fails on
     what a real run would refuse. A real merge writes in two steps across all
     namespaces — every namespace's definitions first, then every namespace's
-    documents, files and remaining entries. Anything that fails after the
-    first write lists what each target received (details.written).
+    documents, files and remaining entries. A failure anywhere in those
+    writes fails the job with result_kind merge_partial: the merge did not
+    complete, and the state of the namespace being written is undefined —
+    some or all of its writes may have landed. Run the merge again;
+    details.written lists, per target, what is known to have landed.
 
     Reporting never stops a restore: the documents are what a restore protects,
     and the reporting tables are rebuilt from them. Two reporting moments are
