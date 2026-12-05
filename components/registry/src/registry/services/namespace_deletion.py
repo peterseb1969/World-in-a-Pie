@@ -628,8 +628,7 @@ async def _unlock(ns: Namespace, status: str, journal: DeletionJournal) -> bool:
     status back, in one conditional write: only the lock still stamped with
     this journal is given back, so a run never frees a namespace another
     deletion holds. The write matches on the journal's stamp alone — the
-    run's claim is not checked, and a run that lost its claim never gets
-    here, because a lost claim is caught before the undo. Returns whether
+    run's claim is not checked. Returns whether
     this deletion's lock is gone afterwards — freed by this write, or no
     longer on the record, since a write that missed is checked against the
     record again. False means the lock this journal stamped is still in
