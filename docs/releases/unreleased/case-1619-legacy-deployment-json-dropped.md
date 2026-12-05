@@ -10,7 +10,7 @@ packages: [wip-deploy]
 2026-05-06, when the deployer moved it to `deployment.deployer-state` so
 `kubectl apply -R -f <install_dir>` would not read it as a manifest. Every
 file written under the old name carries state format 1; the deployer reads
-only format 6 and refuses the rest, so no verb ever loaded it. What still
+only format 6 and refuses the rest, so its loaders refuse that file. What still
 read the old name were the paths that check no format: `install` migrated
 or parked the file ahead of the apply, and `render`'s live-install guard,
 `nuke --purge-all`'s k8s detection, `nuke --remove-data` and the saved
