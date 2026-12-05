@@ -663,23 +663,30 @@ async def _identity_shape_for(
 
 def _report_missing_version(
     document: Document, issues: list[IntegrityIssue], check_identity: bool = True,
+    check_mandatory: bool = True,
 ) -> None:
     """The template store has no such version of the document's template.
 
     A template missing whole is the orphaned-template check's to report; a
     missing VERSION of an existing template is reported by nothing else, and
     no check that reads the version's schema can run.
+
+    The clause names the checks this row would actually run and the caller
+    asked for: naming a check that was switched off, or one this row never runs
+    (a superseded or inactive version), would report a check it skipped as one
+    that failed. With neither to name, the message stops at the version itself.
     """
     known = _template_check_cache.get((document.template_id, document.template_version))
     if known is not None and not known[0]:
         return
-    # Naming identity here when the caller switched it off would report a
-    # skipped check as one that failed.
-    unverifiable = (
-        "the document's identity and mandatory fields"
-        if check_identity
-        else "the document's mandatory fields"
-    )
+    subjects = []
+    if check_identity:
+        subjects.append("identity")
+    if check_mandatory:
+        subjects.append("mandatory fields")
+    message = f"Template version {document.template_version} not found"
+    if subjects:
+        message += f"; the document's {' and '.join(subjects)} cannot be verified"
     issues.append(IntegrityIssue(
         type="template_version_not_found",
         severity="error",
@@ -688,10 +695,7 @@ def _report_missing_version(
         version=document.version,
         field_path=None,
         reference=f"{document.template_id}@v{document.template_version}",
-        message=(
-            f"Template version {document.template_version} not found; "
-            f"{unverifiable} cannot be verified"
-        ),
+        message=message,
     ))
 
 
@@ -708,9 +712,10 @@ async def check_pinned_schema(
     about the write that follows, and only the head row is what that write
     starts from. A caller with one document in hand has no other row to
     compare against, hence the default."""
+    check_mandatory = is_head and document.status == DocumentStatus.ACTIVE
     shape = await _identity_shape_for(document.template_id, document.template_version)
     if shape is _MISSING:
-        _report_missing_version(document, issues, check_identity)
+        _report_missing_version(document, issues, check_identity, check_mandatory)
         return
     if shape is None:
         # The template store could not answer: not a finding, and not cached,
@@ -721,7 +726,7 @@ async def check_pinned_schema(
         return
     if check_identity:
         check_identity_hash(document, shape, issues)
-    if is_head and document.status == DocumentStatus.ACTIVE:
+    if check_mandatory:
         await check_mandatory_fields(document, shape[1], issues)
 
 
