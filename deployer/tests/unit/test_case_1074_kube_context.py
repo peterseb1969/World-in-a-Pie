@@ -11,6 +11,9 @@ to another cluster. Now:
 - An install made before the record refuses verbs that change the cluster
   until `redeploy --kube-context` pins it; read-only verbs warn and use the
   shell's context.
+- An install whose saved state cannot be read has no record to fall back on:
+  over k8s, `install --reconcile` refuses until `--kube-context` names the
+  cluster instead of taking the shell's.
 
 These tests put a fake kubectl on PATH, so the real selection code runs.
 """
@@ -30,6 +33,7 @@ from typer.testing import CliRunner
 
 from wip_deploy import kube
 from wip_deploy.cli import (
+    _DEPLOYMENT_STATE_FILENAME,
     _load_deployment,
     _persist_deployment,
     _record_cluster_for_install,
@@ -194,6 +198,14 @@ def test_a_new_install_records_the_shells_cluster(fake) -> None:  # type: ignore
     )
 
 
+def test_a_new_install_records_the_context_it_is_given(fake) -> None:  # type: ignore[no-untyped-def]
+    d = _k8s_deployment()
+    _record_cluster_for_install(d, None, kube_context="b", kubeconfig=str(fake.b))
+    assert d.spec.platform.k8s.kube == K8sCluster(
+        kubeconfig=str(fake.b), context="b", cluster_uid="uid-b",
+    )
+
+
 def test_an_install_over_an_existing_one_keeps_its_cluster(fake) -> None:  # type: ignore[no-untyped-def]
     previous = _k8s_deployment()
     previous.spec.platform.k8s.kube = kube.record("b", str(fake.b))
@@ -305,3 +317,95 @@ def test_nuke_of_an_unpinned_install_refuses_before_asking(fake, tmp_path: Path)
     assert result.exit_code == 2, result.output
     assert "records no cluster" in result.output
     assert not nuke.called
+
+
+
+# ── install over an install whose saved state cannot be read ──────────
+#
+# Such an install recorded its cluster only in the state that cannot be read,
+# so `--reconcile` alone must not let the run take the shell's: that is the
+# wrong-cluster path cluster recording was built to close, and since CASE-1566
+# it is the documented upgrade step for every install an earlier deployer made.
+
+INSTALL_NAME = "k8s-test"
+
+
+def _install_run(tmp_path: Path, *extra: str):  # type: ignore[no-untyped-def]
+    seen: dict = {}
+
+    def fake_apply(**kwargs):  # type: ignore[no-untyped-def]
+        seen["argv"] = kube.kubectl("apply")
+        seen["kubeconfig"] = os.environ.get("KUBECONFIG")
+        return MagicMock(healthy=True, post_install_skipped=[])
+
+    with (
+        patch("wip_deploy.cli._validate_or_exit"),
+        patch("wip_deploy.cli._ensure_secrets_via_spec", return_value=MagicMock()),
+        patch("wip_deploy.cli._refuse_runtime_reservation_collisions"),
+        patch("wip_deploy.cli._refuse_attachment_collisions"),
+        patch("wip_deploy.cli._render_tree", return_value=FileTree()),
+        patch("wip_deploy.cli._persist_deployment") as persist,
+        patch("wip_deploy.cli.apply_k8s", side_effect=fake_apply) as apply,
+    ):
+        result = runner.invoke(
+            app,
+            [
+                "install", "--name", INSTALL_NAME, "--install-dir", str(tmp_path),
+                "--target", "k8s", "--namespace", "wip-test",
+                "--hostname", "wip-kubi.local", *extra,
+            ],
+        )
+    return result, apply, persist, seen
+
+
+def test_an_unreadable_state_refuses_a_k8s_reconcile_without_a_context(
+    fake, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    (tmp_path / _DEPLOYMENT_STATE_FILENAME).write_text("{ this is not json")
+    result, apply, _, _ = _install_run(tmp_path, "--reconcile")
+    assert result.exit_code == 2, result.output
+    assert "--kube-context" in result.output
+    # The refusal names the cluster the shell would have taken the install to.
+    assert "context 'a'" in result.output
+    assert not apply.called
+
+
+def test_an_unreadable_state_records_the_context_install_is_given(
+    fake, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    (tmp_path / _DEPLOYMENT_STATE_FILENAME).write_text("{ this is not json")
+    result, apply, persist, seen = _install_run(
+        tmp_path, "--reconcile", "--kube-context", "b", "--kubeconfig", str(fake.b),
+    )
+    assert result.exit_code == 0, result.output
+    assert seen == {
+        "argv": ["kubectl", "--context", "b", "apply"], "kubeconfig": str(fake.b),
+    }
+    assert persist.call_args.args[0].spec.platform.k8s.kube == K8sCluster(
+        kubeconfig=str(fake.b), context="b", cluster_uid="uid-b",
+    )
+
+
+def test_install_kubeconfig_needs_kube_context_and_is_k8s_only(
+    fake, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    alone = runner.invoke(
+        app, ["install", "--install-dir", str(tmp_path), "--kubeconfig", str(fake.b)]
+    )
+    assert alone.exit_code == 2 and "--kubeconfig goes with --kube-context" in alone.output
+    off = runner.invoke(
+        app, ["install", "--install-dir", str(tmp_path), "--kube-context", "a"]
+    )
+    assert off.exit_code == 2 and "k8s installs only" in off.output
+
+
+def test_kube_context_is_refused_over_an_install_whose_state_reads(
+    fake, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    """A state that reads leaves the install's own cluster as the record, so the
+    flag would be dropped on the floor instead of re-pinning anything."""
+    _saved(tmp_path, kube.record("b", str(fake.b)))
+    result, apply, _, _ = _install_run(tmp_path / "inst", "--kube-context", "a")
+    assert result.exit_code == 2, result.output
+    assert f"redeploy --name {INSTALL_NAME}" in result.output
+    assert not apply.called

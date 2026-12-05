@@ -1217,6 +1217,26 @@ def install(
             ),
         ),
     ] = False,
+    kube_context: Annotated[
+        str | None,
+        typer.Option(
+            "--kube-context",
+            help="K8s: record the cluster this install lives on as this kubectl "
+            "context (and its cluster's identity), then install there. Required "
+            "to re-specify an install whose saved state cannot be read: its "
+            "cluster cannot be recovered from that state, so the run refuses "
+            "rather than take the shell's. Without the flag a new install "
+            "records the shell's current context.",
+        ),
+    ] = None,
+    kubeconfig: Annotated[
+        str | None,
+        typer.Option(
+            "--kubeconfig",
+            help="With --kube-context: the kubeconfig the context lives in "
+            "(default: $KUBECONFIG, else ~/.kube/config).",
+        ),
+    ] = None,
 ) -> None:
     """Build → validate → render → apply. The end-to-end install verb.
 
@@ -1253,11 +1273,25 @@ def install(
       # Render against K8s instead of compose
       wip-deploy install --target k8s --namespace wip --hostname wip.example.com --tls external
 
+      # Re-specify a k8s install whose saved state this deployer cannot read
+      wip-deploy install --target k8s --name wip --reconcile --kube-context k3s
+
     Run 'wip-deploy examples' for more workflows.
     """
     if target not in ("compose", "k8s", "dev"):
         typer.echo(
             f"error: install supports target=compose|k8s|dev (got {target!r})",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+    if kubeconfig and not kube_context:
+        typer.echo("error: --kubeconfig goes with --kube-context", err=True)
+        raise typer.Exit(2)
+    if kube_context and target != "k8s":
+        typer.echo(
+            f"error: --kube-context is for k8s installs only (this one is "
+            f"{target!r})",
             err=True,
         )
         raise typer.Exit(2)
@@ -1332,6 +1366,10 @@ def install(
         # repair it recommends.
         if not reconcile:
             _print_unreadable_state_and_exit(name=name, reason=previous_unreadable)
+        if target == "k8s" and kube_context is None:
+            _print_unreadable_state_needs_a_cluster_and_exit(
+                name=name, reason=previous_unreadable, namespace=namespace,
+            )
         typer.echo(
             f"warning: {previous_unreadable} — continuing under --reconcile; "
             "the drop and identity guards cannot run against this install's "
@@ -1346,6 +1384,18 @@ def install(
             "the secret digests it carried — survive to be compared against.",
             err=True,
         )
+    if kube_context is not None and previous is not None and previous.spec.target == "k8s":
+        # A state that reads leaves the install's own cluster as the record, so
+        # the flag would be dropped on the floor; `redeploy` is the verb that
+        # re-pins one.
+        typer.echo(
+            f"error: install '{name}' reads its saved spec, so --kube-context "
+            "would be ignored — `install` over one keeps the cluster that spec "
+            f"records. Re-pin it with `wip-deploy redeploy --name {name} "
+            "--kube-context <context> [--kubeconfig <path>]`.",
+            err=True,
+        )
+        raise typer.Exit(2)
     if previous is not None:
         dropped_apps, dropped_modules = _diff_spec_for_drops(previous, deployment)
         drifted = _diff_spec_for_identity_drift(previous, deployment)
@@ -1393,7 +1443,9 @@ def install(
     # the next re-run then found no previous spec and skipped both guards.
     _retire_legacy_state(target_dir)
 
-    _record_cluster_for_install(deployment, previous)
+    _record_cluster_for_install(
+        deployment, previous, kube_context=kube_context, kubeconfig=kubeconfig,
+    )
     _select_cluster_or_exit(deployment, mutating=True)
     # Resolved in memory; written once the render below has succeeded, so an
     # install that was refused never extends the secret store.
@@ -7255,11 +7307,18 @@ def _select_cluster_for_namespace_verb(
     typer.secho(f"warning: {select_shell(namespace)}", fg=typer.colors.YELLOW, err=True)
 
 
-def _record_cluster_for_install(deployment: Deployment, previous: Deployment | None) -> None:
+def _record_cluster_for_install(
+    deployment: Deployment,
+    previous: Deployment | None,
+    *,
+    kube_context: str | None = None,
+    kubeconfig: str | None = None,
+) -> None:
     """The cluster a k8s `install` acts on. Over an existing install it is
     the one that install records (none recorded: the selection refuses, as
-    for every verb that changes the cluster); a new install records the
-    shell's current context and says so."""
+    for every verb that changes the cluster). Otherwise it is the context
+    `--kube-context` names, or the shell's current context when the flag is
+    not given, and the run says which it took."""
     k8s = deployment.spec.platform.k8s
     if deployment.spec.target != "k8s" or k8s is None:
         return
@@ -7270,7 +7329,7 @@ def _record_cluster_for_install(deployment: Deployment, previous: Deployment | N
     from wip_deploy.kube import KubeError, record
 
     try:
-        k8s.kube = record()
+        k8s.kube = record(kube_context, kubeconfig)
     except KubeError as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2) from e
@@ -8137,6 +8196,41 @@ def _print_unreadable_state_and_exit(*, name: str, reason: str) -> None:
         f"  Repair or remove the file (a backup copy of it is all that is needed to "
         f"compare again), then re-run. If you mean to re-specify install '{name}' "
         "from these flags as it stands, re-run with --reconcile.",
+        err=True,
+    )
+    raise typer.Exit(2)
+
+
+def _print_unreadable_state_needs_a_cluster_and_exit(
+    *, name: str, reason: str, namespace: str
+) -> None:
+    """Abort message for `install --reconcile` over a k8s install whose saved
+    spec cannot be read and with no `--kube-context`. The unreadable state is
+    the only place the install's cluster was recorded, so the run would take
+    the shell's kubectl context instead — the wrong-cluster path cluster
+    recording exists to close."""
+    from wip_deploy.kube import ambient_hint
+
+    typer.echo(
+        typer.style(
+            f"✗ install aborted: install '{name}' has a saved spec this deployer "
+            f"cannot read — {reason}. The cluster it lives on cannot be recovered "
+            "from it.",
+            fg=typer.colors.RED,
+            bold=True,
+        ),
+        err=True,
+    )
+    typer.echo(
+        f"  Without --kube-context this run would record whichever cluster the "
+        f"shell's kubectl points at — {ambient_hint(namespace)} — and apply the "
+        "whole install there.",
+        err=True,
+    )
+    typer.echo(
+        f"  Name the cluster it lives on and re-run: `wip-deploy install --name "
+        f"{name} --reconcile --kube-context <context> [--kubeconfig <path>]`. "
+        "`kubectl config get-contexts` lists them.",
         err=True,
     )
     raise typer.Exit(2)
