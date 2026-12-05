@@ -10,6 +10,7 @@ packages: [wip-deploy]
 
 - when every rendered file matches;
 - when files differ but every spec field the files show matches, only with `--accept-diff` as well: a deployer other than the one that wrote the files renders some lines differently;
-- never when a spec field differs: it names the field and the value the files show.
+- never when a spec field differs: it names the field and the value the files show. On k8s the cluster ranges the files' app-edge policy excludes count as a field, so a candidate that leaves one out is refused even with `--accept-diff` (pass `--cluster-cidr` for a range the cluster cannot place);
+- never on k8s while the TLS mode could not be read from the cluster and `--tls` was not passed.
 
 Every render now also writes a `render-stamp` file into the install folder naming the deployer version and the checkout commit. `recover-state` names that commit when it differs from the one it runs from, since a render from the same checkout compares exactly.

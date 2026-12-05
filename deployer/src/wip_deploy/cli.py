@@ -1723,7 +1723,10 @@ def recover_state_cmd(
     _print_recover_comparison(comparison, fields, disk, rendered)
     if diff_dir is not None and not comparison.matches:
         _write_recover_diffs(diff_dir, comparison, disk, rendered)
-    if not _recover_may_write(comparison, fields, write=write, accept_diff=accept_diff):
+    # On k8s the TLS mode is read from the cluster; unread, the default would
+    # be recorded as if it were known.
+    unread = ["--tls"] if deployment.spec.target == "k8s" and "tls" not in flags else []
+    if not _recover_may_write(comparison, fields, write=write, accept_diff=accept_diff, unread=unread):
         raise typer.Exit(0 if comparison.matches and not write else 1)
     # Record only what the store holds. A secret this render generated in
     # memory (one today's renderer needs and the install never had) is in
@@ -1883,7 +1886,10 @@ def _print_recover_inference(
         typer.echo(f"  {key}: {flags[key]!r}  ({origin})")
     for key, value in sorted(inferred.parts.items()):
         if key != "apps" and value:
-            origin = "the source mounts" if key == "source_checkout" else "the rendered config"
+            origin = {
+                "source_checkout": "the source mounts",
+                "cluster_ranges": "the app-edge egress policy",
+            }.get(key, "the rendered config")
             typer.echo(f"  {key}: {value!r}  ({origin})")
     for app_name, extra in sorted(inferred.parts.get("apps", {}).items()):
         if extra["namespaces"] or extra["namespace_access"]:
@@ -1985,12 +1991,22 @@ def _recover_may_write(
     *,
     write: bool,
     accept_diff: bool,
+    unread: list[str] | None = None,
 ) -> bool:
-    """Whether the verb writes, saying why not when it does not."""
+    """Whether the verb writes, saying why not when it does not. `unread`
+    names the flags for values neither the files nor the cluster showed: a
+    write needs them passed."""
     if fields:
         typer.echo(
             "error: the spec does not render what the files show (✗ above). Pass "
             "the flag that sets each field; nothing was written.",
+            err=True,
+        )
+        return False
+    if write and unread:
+        typer.echo(
+            "error: neither the files nor the cluster show what these record; pass "
+            f"them to write the state: {', '.join(unread)}. Nothing was written.",
             err=True,
         )
         return False

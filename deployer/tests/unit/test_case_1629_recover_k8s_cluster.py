@@ -22,7 +22,6 @@ from typer.testing import CliRunner
 import wip_deploy.cli as cli
 from wip_deploy import kube
 from wip_deploy import recover_state as rs
-from wip_deploy.discovery import discover
 from wip_deploy.secrets import ensure_secrets
 from wip_deploy.secrets_backend import FileSecretBackend
 from wip_deploy.spec.deployment import K8sCluster
@@ -244,41 +243,53 @@ def test_an_unreadable_tls_secret_leaves_the_mode_named(tmp_path: Path) -> None:
 # ── the verb ──────────────────────────────────────────────────────────
 
 
-def test_a_k8s_install_is_recovered_with_no_flags(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    discovery = discover(REPO_ROOT)
+RANGES = ["pods=10.42.0.0/16", "services=10.43.0.0/16", "nodes=192.168.1.61/32"]
+
+
+def _k8s_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, facts: rs.ClusterFacts,
+) -> tuple[Path, Any, list[tuple[str, set[str]]]]:
+    """A rendered k8s install (external TLS, three cluster ranges) whose
+    cluster is found as context 'k3s' and shows `facts`."""
     folder = tmp_path / "install"
     original, components, apps = cli._recover_assemble(
         {"target": "k8s", "namespace": "rs-k8s", "hostname": "wip.example.org",
          "registry": "ghcr.io/example", "tag": "20261205a", "tls": "external",
-         "add": ["app-edge"], "apps": ["wip-kb"],
-         "cluster_cidrs": ["pods=10.42.0.0/16", "services=10.43.0.0/16", "nodes=192.168.1.61/32"]},
+         "add": ["app-edge"], "apps": ["wip-kb"], "cluster_cidrs": RANGES},
         name="rs", root=REPO_ROOT, folder=folder, secrets_location=str(folder / "secrets"),
     )
     secrets = ensure_secrets(original, components, apps, FileSecretBackend(folder / "secrets"))
     cli._render_tree(original, components, apps, secrets, repo_root=REPO_ROOT).write(folder)
-    cluster = _cluster("k3s")
     searched: list[tuple[str, set[str]]] = []
 
     def find(ns: str, workloads: set[str]) -> kube.ClusterSearch:
         searched.append((ns, workloads))
-        return kube.ClusterSearch(found=[cluster], searched=1)
+        return kube.ClusterSearch(found=[_cluster("k3s")], searched=1)
 
-    facts = rs.ClusterFacts(
-        node_ips=["192.168.1.61"], pod_cidrs=["10.42.0.0/24"], service_ips=["10.43.0.10"],
-        tls_cert=_cert(tmp_path, "/CN=wip.example.org", issuer_subject="/CN=Corp CA"),
-    )
     monkeypatch.setattr(kube, "find_install_cluster", find)
     monkeypatch.setattr(kube, "select", lambda c, namespace, mutating: None)
     monkeypatch.setattr(rs, "read_cluster", lambda ns, secret: facts)
     monkeypatch.setattr(cli, "read_live_secrets", lambda ns: None)
-    assert discovery.components
+    return folder, original, searched
 
-    result = runner.invoke(cli.app, [
+
+def _recover_k8s(folder: Path, *extra: str) -> Any:
+    return runner.invoke(cli.app, [
         "recover-state", "--name", "rs", "--install-dir", str(folder),
-        "--repo-root", str(REPO_ROOT), "--write",
+        "--repo-root", str(REPO_ROOT), *extra,
     ])
+
+
+def test_a_k8s_install_is_recovered_with_no_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts = rs.ClusterFacts(
+        node_ips=["192.168.1.61"], pod_cidrs=["10.42.0.0/24"], service_ips=["10.43.0.10"],
+        tls_cert=_cert(tmp_path, "/CN=wip.example.org", issuer_subject="/CN=Corp CA"),
+    )
+    folder, original, searched = _k8s_install(tmp_path, monkeypatch, facts)
+
+    result = _recover_k8s(folder, "--write")
 
     assert result.exit_code == 0, result.output
     assert searched and searched[0][0] == "rs-k8s"
@@ -288,6 +299,43 @@ def test_a_k8s_install_is_recovered_with_no_flags(
     assert k8s["kube"]["context"] == "k3s"
     assert state["deployment"]["spec"]["network"]["tls"] == "external"  # not the default
     assert k8s["cluster_ranges"] == original.spec.platform.k8s.model_dump(mode="json")["cluster_ranges"]
+
+
+def test_ranges_the_cluster_cannot_place_block_the_write_even_with_accept_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A cluster that shows nothing (no node access, no pods or Services seen):
+    # written, the state would drop the egress exceptions the files carry.
+    folder, _, _ = _k8s_install(tmp_path, monkeypatch, rs.ClusterFacts())
+
+    refused = _recover_k8s(folder, "--tls", "external", "--write", "--accept-diff")
+    passed = _recover_k8s(
+        folder, "--tls", "external", *[f"--cluster-cidr={r}" for r in RANGES], "--write",
+    )
+
+    assert refused.exit_code == 1, refused.output
+    assert "cluster_ranges" in refused.output
+    assert passed.exit_code == 0, passed.output
+
+
+def test_an_unread_tls_mode_blocks_the_write_until_tls_is_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts = rs.ClusterFacts(
+        node_ips=["192.168.1.61"], pod_cidrs=["10.42.0.0/24"], service_ips=["10.43.0.10"],
+    )
+    folder, _, _ = _k8s_install(tmp_path, monkeypatch, facts)
+
+    dry = _recover_k8s(folder)
+    refused = _recover_k8s(folder, "--write", "--accept-diff")
+    written_when_refused = (folder / "deployment.deployer-state").exists()
+    passed = _recover_k8s(folder, "--tls", "external", "--write")
+
+    assert dry.exit_code == 0, dry.output
+    assert refused.exit_code == 1
+    assert "--tls" in refused.output
+    assert not written_when_refused
+    assert passed.exit_code == 0, passed.output
 
 
 def test_diff_dir_holds_the_whole_diff_readable_by_the_owner_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

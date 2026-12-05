@@ -460,6 +460,11 @@ def _infer_k8s(view: TreeView, inf: Inference) -> None:
     inf.set("ingress_controller", controller, "the ingress annotations")
     if view.controller_namespace and view.controller_namespace != _CONTROLLER_DEFAULT_NAMESPACE[controller]:
         inf.set("ingress_namespace", view.controller_namespace, "the allow-ingress-controller policy")
+    if view.cluster_ranges:
+        # Compared like a field (apply_parts does not apply it): a candidate
+        # that renders the app-edge policy without one of these ranges would
+        # open the app edge's egress to it at the next apply.
+        inf.parts["cluster_ranges"] = sorted(set(view.cluster_ranges))
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -535,7 +540,7 @@ def _infer_cluster_tls(inf: Inference, facts: ClusterFacts, hostname: str | None
     if names is None:
         inf.undetermined.append(
             f"network.tls: the {secret} Secret could not be read from the cluster "
-            "(recorded as self-signed unless --tls is passed)"
+            "(a write needs --tls)"
         )
         return
     subject, issuer = names
