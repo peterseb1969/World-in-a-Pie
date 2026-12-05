@@ -2065,6 +2065,11 @@ class _StagedMerge:
     # Documents align_templates left out as unplaceable: a reference to one
     # is refused for that reason, not as one the archive does not carry.
     left_out: set[str] = dataclass_field(default_factory=set)
+    # Edge documents drop_unresolved_edges left out because an endpoint is
+    # not on this install. Carried so the reference refusal adds its
+    # dropped-edge advice only when edges were in fact dropped: the advice
+    # names the job's warnings, which exist only then.
+    dropped: set[str] = dataclass_field(default_factory=set)
 
 
 class _AligningRemapper(IDRemapper):
@@ -2396,7 +2401,7 @@ _MERGE_DEFINITION_TYPES = frozenset({"terminologies", "terms", "term_relations",
 
 
 _MERGE_WRITTEN_NOUN = {
-    "definitions": "definitions and their Registry entries",
+    "definitions": "definitions (with their Registry entries if that step finished)",
     "documents": "documents, files and the remaining entries",
 }
 
@@ -2444,8 +2449,9 @@ def _refuse_unresolved_references(
     ``dropped_edges`` adds the one kind of missing entity the merge itself can
     be answerable for: an edge document ``drop_unresolved_edges`` left out
     because its endpoint is not on this install. Such an edge is a document, so
-    this rides a refusal only when a document is missing. It sends the operator
-    to the job's warnings, which say how many edges were left out that way: this
+    this rides a refusal only when a document is missing and edges were in fact
+    dropped. It sends the operator to the job's warnings, which say how many
+    edges were left out that way and are emitted only when some were: this
     refusal carries no structured account, so that count is all the record holds
     of them.
     """
@@ -5347,7 +5353,7 @@ class DirectRestoreEngine:
             src=src, tgt=tgt, definitions=definitions, remapper=remapper,
             built=built, doc_groups=doc_groups, streamed=streamed,
             arriving=_merge_arriving(definitions, built), wanted=wanted,
-            left_out=left_out,
+            left_out=left_out, dropped=dropped,
         )
 
     async def _rescope_merge_inputs(
@@ -6002,10 +6008,12 @@ class DirectRestoreEngine:
             for entity_type, ids in stage.arriving.items():
                 arriving_anywhere.setdefault(entity_type, set()).update(ids)
         left_out = {doc_id for stage in staged for doc_id in stage.left_out}
+        dropped = {doc_id for stage in staged for doc_id in stage.dropped}
         for stage in staged:
             if stage.wanted:
                 await self._check_merge_wanted(
-                    stage.tgt, stage.wanted, arriving_anywhere, left_out=left_out,
+                    stage.tgt, stage.wanted, arriving_anywhere,
+                    left_out=left_out, dropped=dropped,
                 )
 
     async def _upload_merge_blobs(
@@ -6969,6 +6977,7 @@ class DirectRestoreEngine:
         arriving: dict[str, set[str]],
         *,
         left_out: set[str] | None = None,
+        dropped: set[str] | None = None,
     ) -> None:
         """Refuse a merge whose documents reference entities that neither the
         target holds nor the merge supplies, from the referenced ids by kind
@@ -6981,7 +6990,9 @@ class DirectRestoreEngine:
         (``arriving``). The post-merge validation job remains the
         authoritative check. A reference to a document ``align_templates``
         left out as unplaceable is refused for that reason: the document is in
-        the archive, and including it again would not help."""
+        the archive, and including it again would not help. ``dropped`` (the
+        merge's dropped edges) gates the refusal's dropped-edge advice, so it
+        names the job's warnings only when edges were in fact dropped."""
         problems: list[str] = []
         total = 0
         missing_documents = False
@@ -6990,17 +7001,19 @@ class DirectRestoreEngine:
             if not unresolved:
                 continue
             unresolved -= await self._resolvable_ids(entity_type, unresolved)
-            if entity_type == "documents" and left_out and unresolved & left_out:
-                _refuse_left_out_references(namespace, sorted(unresolved & left_out))
-            if entity_type == "documents" and unresolved:
-                missing_documents = True
+            if entity_type == "documents":
+                if left_out and unresolved & left_out:
+                    _refuse_left_out_references(namespace, sorted(unresolved & left_out))
+                if unresolved:
+                    missing_documents = True
             total += len(unresolved)
             for missing in sorted(unresolved)[:5]:
                 problems.append(f"{_MERGE_REFERENCE_NOUN[entity_type]} '{missing}'")
 
         if problems:
             _refuse_unresolved_references(
-                namespace, total, problems, dropped_edges=missing_documents
+                namespace, total, problems,
+                dropped_edges=missing_documents and bool(dropped),
             )
 
     def _enforce_merge_gates(

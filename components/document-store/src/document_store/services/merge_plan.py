@@ -282,7 +282,8 @@ def diff_entities(
     Audit and bookkeeping fields are excluded: two faithful copies of one
     terminology differ in ``updated_at`` and that is not a schema difference.
     What is left is compared as stored, except a registry entry's synonyms,
-    which the caller reduces to their content first (:func:`comparable`).
+    reduced to their content, and a file's ``orphan`` status, compared as
+    ``active`` — which the caller applies first (:func:`comparable`).
     References to other entities need no rewriting here: the merge rewrites the
     archive's rows through its id mappings before they are planned. ``ignore``
     names the type's own id and the fields derived from it (_COPY_FIELDS), so
