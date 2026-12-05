@@ -323,11 +323,16 @@ MISS_ANSWER_FUNCTIONS = {
 # Accepted gate positions:
 #   - in the expression of a statement the path reaches: an assignment, a bare
 #     call, a raise, or a return;
-#   - in the *test* of an `if` or `while`, which runs whenever the statement
-#     does — the shape of `if not is_superadmin(identity): raise ...`. Only
-#     where the test's own evaluation cannot skip it counts: in
+#   - in the *test* of an `if`, which runs whenever the statement does — the
+#     shape of `if not is_superadmin(identity): raise ...`. Only where the
+#     test's own evaluation cannot skip it counts: in
 #     `if existing and not await can_read(...)`, a falsy `existing` never asks
 #     the auth layer, so that gate is conditional like one under `if existing:`;
+#   - in the *test* of a `while`, only a gate that passes whichever way the test
+#     came out — one that refuses by raising. An answering gate there does not
+#     count: `while is_superadmin(identity): raise ...` answers false for a
+#     reader, the loop is left and the statements after it run on with no gate
+#     passed;
 #   - in the body of an `if`, when the test coming out true means a gate
 #     passed, and in the `else`, when coming out false does. An answering gate
 #     (can_read, is_superadmin, _audited_namespace) passes only when it answers
