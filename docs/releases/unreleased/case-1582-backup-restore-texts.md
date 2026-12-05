@@ -5,9 +5,9 @@ cases: [1582]
 
 ### The archive-gone 410 names where the job's archive lives
 
-The 410 for a job whose archive is no longer retained picked its retention
-clause from the install's storage mode: with file storage it sent the caller
-to the bucket. But an archive whose bucket upload failed is kept in scratch,
+The 410 for a job whose archive is no longer retained keyed its retention
+clause on the install's storage mode: with file storage enabled, it said
+archives stay in the bucket. But an archive whose bucket upload failed is kept in scratch,
 and its job keeps the local backend — on a file-storage install the caller
 was sent to the bucket for an archive the platform holds in scratch. The
 answer now keys on the job itself: a minio-backend job names
