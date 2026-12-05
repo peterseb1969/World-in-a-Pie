@@ -4947,11 +4947,8 @@ Every namespace write (`POST /api/registry/namespaces`, `PUT …/{prefix}`,
   `DOC-000010`) → `422`.
 
 Re-sending a namespace's stored `id_config` unchanged is never refused, so a
-bootstrap resume or a same-name restore keeps working. At startup the
-Registry records each namespace's prefixes and logs a warning for any two
-namespaces that already share one.
-**Action:** look for `id_config prefix conflict` in the Registry log after
-the upgrade; give one side of each reported pair another prefix. An import
+bootstrap resume or a same-name restore keeps working.
+**Action:** an import
 under a new name onto the install that still holds the source now needs its
 own prefix (it would have minted the source's IDs). Apps whose seed
 `namespaces.json` carries a prefixed `id_config` and runs on a dev and a
