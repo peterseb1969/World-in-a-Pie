@@ -391,7 +391,8 @@ class EntityCollector:
                 "with it. If the archive still carries identity rows for that "
                 "namespace, it restores without these, and they will not "
                 "resolve by their canonical ids or synonyms. If none came back "
-                "for a namespace at all, a restore refuses the archive instead: "
+                "for a namespace at all, a restore refuses the archive instead "
+                "unless run with --allow-missing-identity (mode restore only): "
                 "it would restore that namespace with entities but nothing "
                 "that resolves by id.[/yellow]"
             )
