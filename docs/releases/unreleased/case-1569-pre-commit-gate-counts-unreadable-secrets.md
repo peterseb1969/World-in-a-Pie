@@ -17,9 +17,11 @@ inside it from the listing too. Where nothing readable was left, the value check
 had nothing to compare against, and the commit passed. CASE-1512 covers the
 narrower shape: a file that was listed and then failed to open.
 
-Paths that exist but cannot be read or searched are now counted — secret files,
-secrets folders and install folders. The commit is refused when this host has
-such paths and none of its secret files could be read, with the count named;
+Paths that exist but cannot be read or searched are now counted — secret files
+and secrets folders; an install folder is counted only when it cannot be
+searched, since the gate traverses it to the fixed name `secrets`, not lists
+it. The commit is refused when this host has such paths and none of its secret
+files could be read, with the count named;
 when some could be read, those are still checked and the count is printed as a
 note. A host with no secret files at all passes, as it did.
 

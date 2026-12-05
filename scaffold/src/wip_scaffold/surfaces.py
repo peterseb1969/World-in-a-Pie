@@ -162,6 +162,14 @@ SUPERSEDED_PRE_COMMIT_GATES = {
         "and passed the commit having compared nothing on a host whose secrets "
         "were closed to the committing user"
     ),
+    # The seventh counted an install folder as unreadable when it only needed to
+    # be searched: the install folder is traversed to the fixed name `secrets`,
+    # not listed, so execute alone is enough. With an execute-only install
+    # folder and no secret files to read, the commit was refused.
+    "4cf42bef8b9f2ba6791ee478bd5bbca26137f0bd3d14458067caa7dab3e1f926": (
+        "it counted an install folder that could be searched but not read, so a "
+        "host with an execute-only install folder and no secret files was refused"
+    ),
 }
 
 
@@ -192,10 +200,10 @@ def _pre_commit_gate(ctx: Context) -> dict[str, bytes]:
         "inside a secret's value on gawk and mawk, so a binary secret never matched "
         "(cut each line at its NUL); stopped at a secret file they could not open "
         "(skip it with a note); passed a commit when none could be opened (refuse it); "
-        "took no note of a secret file, secrets folder or install folder this "
-        "user could not read (count them, and refuse the commit when none of "
-        "this host's secret files could be read); and skipped check 3 for "
-        ".githooks/pre-commit (check it too)."
+        "took no note of a secret file or secrets folder this user could not "
+        "read, or of an install folder this user could not search (count them, "
+        "and refuse the commit when none of this host's secret files could be "
+        "read); and skipped check 3 for .githooks/pre-commit (check it too)."
     )
     return {}
 
