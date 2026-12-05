@@ -104,6 +104,7 @@ This is configured in `podman-compose.yml` via the `API_KEY` environment variabl
 | GET | `/api/def-store/import-export/export` | Export all terminologies |
 | POST | `/api/def-store/import-export/import` | Import terminology |
 | POST | `/api/def-store/import-export/import/url` | Import from URL |
+| POST | `/api/def-store/import-export/import-ontology` | Import OBO Graph JSON ontology |
 
 ### Ontology
 
@@ -111,6 +112,7 @@ This is configured in `podman-compose.yml` via the `API_KEY` environment variabl
 |--------|----------|-------------|
 | POST | `/api/def-store/ontology/term-relations` | Create term relations (bulk) |
 | GET | `/api/def-store/ontology/term-relations` | List relations for a term |
+| GET | `/api/def-store/ontology/term-relations/all` | List all relations (for batch sync) |
 | DELETE | `/api/def-store/ontology/term-relations` | Delete term relations (bulk) |
 | GET | `/api/def-store/ontology/terms/{term_id}/ancestors` | Get ancestors of a term |
 | GET | `/api/def-store/ontology/terms/{term_id}/descendants` | Get descendants of a term |
@@ -127,6 +129,13 @@ The `{term_id}` of these routes and of `GET /terms/{term_id}` and
 | GET | `/api/def-store/audit` | Get recent audit log entries |
 | GET | `/api/def-store/audit/terminologies/{terminology_id}` | Get audit log for a terminology |
 | GET | `/api/def-store/audit/terms/{term_id}` | Get audit log for a term |
+
+### Maintenance
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/def-store/maintenance/reconcile-synonym-lifecycle` | Release the Registry synonyms of retired terminologies and terms (namespace admin) |
+| POST | `/api/def-store/maintenance/registry-ghosts` | Find (and remove) Registry entries left behind by hard deletes (namespace admin) |
 
 ## Example Usage
 
@@ -160,10 +169,11 @@ curl -X POST http://localhost:8002/api/def-store/terminologies/<terminology_id>/
 ### Validate a value
 
 ```bash
-curl -X POST http://localhost:8002/api/def-store/terms/DOC_STATUS/validate \
+curl -X POST "http://localhost:8002/api/def-store/validate?namespace=wip" \
   -H "X-API-Key: dev_master_key_for_testing" \
   -H "Content-Type: application/json" \
   -d '{
+    "terminology_id": "DOC_STATUS",
     "value": "draft"
   }'
 ```
