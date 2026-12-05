@@ -949,11 +949,16 @@ async def _non_fresh_causes(
     for it (_key_skip gives why a record is not written); with no plan every
     own key counts.
     """
+    from . import key_import
+
     causes: list[str] = []
     if await _own_keys_kept_hashed(plan, archive, config_key_names):
         causes.append(_OWN_KEYS_CAUSE)
-    if await _managed_keys_kept_hashed(config_key_names):
-        causes.append(_kept_hashed_cause())
+    # One read of the state: the cause must match the keys the check found, and a
+    # pass landing between two reads could make them belong to different passes.
+    key_file_state = key_import.key_file_state()
+    if await _managed_keys_kept_hashed(config_key_names, key_file_state):
+        causes.append(_kept_hashed_cause(key_file_state))
     return causes
 
 
@@ -977,7 +982,9 @@ async def _own_keys_kept_hashed(
     return False
 
 
-async def _managed_keys_kept_hashed(config_key_names: frozenset[str]) -> list[str]:
+async def _managed_keys_kept_hashed(
+    config_key_names: frozenset[str], key_file_state: str,
+) -> list[str]:
     """Managed keys the key import cannot re-hash under an adopted salt.
 
     It re-hashes a managed key only from a plaintext, and only from a pass
@@ -989,29 +996,23 @@ async def _managed_keys_kept_hashed(config_key_names: frozenset[str]) -> list[st
     dormant key (one a config key of its name stands for) is never used, so it
     does not count.
 
-    _kept_hashed_cause names which of the two kinds these keys are.
+    The caller reads key_file_state once, so the cause _kept_hashed_cause
+    names — which of the two kinds these keys are — matches the keys listed.
     """
     from . import key_import
 
-    prehashes = (
-        key_import.file_prehashes() if key_import.key_file_state() == "imported" else {}
-    )
+    prehashes = key_import.file_prehashes() if key_file_state == "imported" else {}
     return [
         doc.name for doc in await StoredAPIKey.find({"managed_by": {"$ne": None}}).to_list()
         if doc.name not in prehashes and not key_import.is_dormant(doc, config_key_names)
     ]
 
 
-def _kept_hashed_cause() -> str:
+def _kept_hashed_cause(key_file_state: str) -> str:
     """Which kind of non-fresh _managed_keys_kept_hashed found among the
     managed keys: the key file was imported and gives those keys by hash
     only, or this pass imported no file, so none of them can be re-hashed."""
-    from . import key_import
-
-    return (
-        _HASH_ONLY_CAUSE if key_import.key_file_state() == "imported"
-        else _NO_KEY_FILE_CAUSE
-    )
+    return _HASH_ONLY_CAUSE if key_file_state == "imported" else _NO_KEY_FILE_CAUSE
 
 
 async def _holds_own_state() -> bool:
