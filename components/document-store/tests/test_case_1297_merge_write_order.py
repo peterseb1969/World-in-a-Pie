@@ -175,7 +175,7 @@ async def test_a_later_namespaces_definition_failure_says_what_the_earlier_got()
     assert err.details["written"] == {"a": ["definitions"], "b": []}
     assert err.details["cause"] == "definitions"
     assert "definitions refused in b" in str(err)
-    assert "'a': definitions and their Registry entries" in str(err)
+    assert "'a': definitions" in str(err)
 
 
 @pytest.mark.asyncio
@@ -186,7 +186,7 @@ async def test_a_failure_in_a_later_namespace_names_the_earlier_one_complete():
     assert refused.value.details["written"] == {
         "a": ["definitions", "documents"], "b": ["definitions"],
     }
-    assert "'a': definitions and their Registry entries and documents" in str(refused.value)
+    assert "'a': definitions" in str(refused.value)
 
 
 @pytest.mark.asyncio

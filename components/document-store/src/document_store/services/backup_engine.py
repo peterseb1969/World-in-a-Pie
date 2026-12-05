@@ -2396,7 +2396,7 @@ _MERGE_DEFINITION_TYPES = frozenset({"terminologies", "terms", "term_relations",
 
 
 _MERGE_WRITTEN_NOUN = {
-    "definitions": "definitions and their Registry entries",
+    "definitions": "definitions (with their Registry entries if that step finished)",
     "documents": "documents, files and the remaining entries",
 }
 
