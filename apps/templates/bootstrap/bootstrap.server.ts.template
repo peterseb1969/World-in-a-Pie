@@ -477,15 +477,15 @@ function loadSeeds(): SeedSet[] {
  * Check whether WIP is reachable and the app's namespaces are bootstrapped.
  *
  * - none of the app's namespaces exists                 → 'needs_bootstrap'
- * - all exist and the BOOTSTRAP_RECORD exists            → 'ready'
- * - no record, but a namespace already holds documents   → 'resume_blocked'
+ * - all exist and an active BOOTSTRAP_RECORD exists      → 'ready'
+ * - no record, but a namespace holds active documents    → 'resume_blocked'
  * - anything else in between                             → 'incomplete'
  *
  * The BOOTSTRAP_RECORD is written last, so its presence means the bootstrap
- * finished. A namespace that exists without it (a bootstrap that died
- * partway, or a namespace created empty by hand or by tooling) is
- * 'incomplete', not 'ready' — treating it as ready would leave the app on a
- * half-built namespace for good. We still do NOT check "has the expected
+ * finished; a soft-deleted record does not count. A namespace that exists
+ * without it (a bootstrap that died partway, or a namespace created empty by
+ * hand or by tooling) is 'incomplete', not 'ready' — treating it as ready
+ * would leave the app on a half-built namespace for good. We still do NOT check "has the expected
  * templates": that's schema reconciliation, a YAC or migration-tool concern.
  *
  * A resume is only safe on a namespace nobody uses yet. The bootstrap writes
@@ -548,11 +548,15 @@ export async function checkStatusDetail(): Promise<BootstrapStatusDetail> {
   return { status: 'incomplete' }
 }
 
-/** Number of documents in a namespace, or null when the listing fails. */
+/**
+ * Number of active documents in a namespace, or null when the listing fails.
+ * Without status=active the listing also returns soft-deleted documents and
+ * every superseded version.
+ */
 async function countDocuments(namespace: string): Promise<number | null> {
   try {
     const docs = (await wipGet(
-      `/api/document-store/documents?namespace=${namespace}&page_size=1`,
+      `/api/document-store/documents?namespace=${namespace}&status=active&page_size=1`,
     )) as { total?: number; items?: unknown[] }
     return docs.total ?? docs.items?.length ?? 0
   } catch {
@@ -580,7 +584,7 @@ async function hasRecordDocument(value: string): Promise<boolean> {
       `/api/template-store/templates/by-value/${value}?namespace=${NAMESPACE}`,
     )) as { template_id: string }
     const docs = (await wipGet(
-      `/api/document-store/documents?namespace=${NAMESPACE}&template_id=${tmpl.template_id}&page_size=1`,
+      `/api/document-store/documents?namespace=${NAMESPACE}&template_id=${tmpl.template_id}&status=active&page_size=1`,
     )) as { total?: number; items?: unknown[] }
     return (docs.total ?? docs.items?.length ?? 0) > 0
   } catch {
