@@ -5,12 +5,12 @@ cases: [1608]
 
 ### The served job model describes its own fields
 
-Every document-store endpoint that hands back a job serves `BackupJobSnapshot`,
-and its field descriptions lived on the stored `BackupJob` model, which the
-OpenAPI document never carries. Nineteen of the snapshot's twenty fields were
-served bare, so Swagger said nothing about them and the surfaces built around
-the job — the MCP tools, the TypeScript client, the design docs — each
-described them in their own words and drifted.
+Seven document-store endpoints hand back a job record, and all of them serve
+`BackupJobSnapshot`, whose field descriptions lived on the stored `BackupJob`
+model — a model the OpenAPI document never carries. Nineteen of the snapshot's
+twenty fields were served bare, so Swagger said nothing about them, and the
+surfaces built around the job each described them in their own words: the MCP
+`get_backup_job` text and the `@wip/client` types.
 
 The snapshot now takes each field's description from the stored model, so the
 spec and Swagger describe a job the way the record does, and a field added to
