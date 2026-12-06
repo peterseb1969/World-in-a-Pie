@@ -140,6 +140,12 @@ if ! $DRY_RUN; then
 fi
 
 echo
-echo "✅ Deployed $IMAGE:$TAG"
-echo "   served-page check is OIDC-gated (302) — hard-refresh https://kb.prod.internal/ to confirm in-browser."
-echo "   rollback:  $0 --rollback ${ROLLBACK_REF##*:}"
+echo "✅ Deployed $IMAGE:$TAG to namespace $KB_NAMESPACE (context $KUBE_CONTEXT)"
+if [ "$KB_NAMESPACE" = prod ]; then
+    echo "   served-page check is OIDC-gated (302) — hard-refresh https://kb.prod.internal/ to confirm in-browser."
+else
+    echo "   served-page check is OIDC-gated (302) — hard-refresh the $KB_NAMESPACE install's KB to confirm in-browser."
+fi
+# The rollback line names the namespace and context it was deployed to: a bare
+# command would fall back to the defaults and roll the canonical KB instead.
+echo "   rollback:  KB_NAMESPACE=$KB_NAMESPACE KUBE_CONTEXT=$KUBE_CONTEXT $0 --rollback ${ROLLBACK_REF##*:}"
