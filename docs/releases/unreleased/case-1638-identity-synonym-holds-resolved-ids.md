@@ -24,7 +24,10 @@ by the name of what its identity references.
 `POST /api/document-store/maintenance/rehash-identities` now also replaces
 each document's spelled synonym on apply, through the new privileged Registry
 route `POST /api/registry/entries/replace-identity-synonym`. A retired
-document's synonym stays inactive until the document is revived. The report
+document's synonym stays inactive until the document is revived. A synonym a
+merge copied onto a document from another one stays the other document's: it is
+replaced when the pass reaches that merged-away document, so its name keeps
+resolving to the survivor. The report
 counts `synonyms_replaced` and `synonyms_failed`, and each item carries
 `synonym_status`; `@wip/client` types both.
 

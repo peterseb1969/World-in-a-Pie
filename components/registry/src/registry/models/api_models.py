@@ -306,6 +306,14 @@ class ReplaceIdentitySynonymItem(StrictModel):
                     "that feeds the identity hash (a term or reference field's "
                     "resolved canonical id)",
     )
+    resolved_keys: list[str] = Field(
+        ...,
+        description="The keys of synonym_values that hold a resolved referent "
+                    "id (the term and reference identity fields). The synonym "
+                    "replaced is the entry's own: same key set, and the same "
+                    "value at every other key. A merged-in copy carrying "
+                    "another document's values stays.",
+    )
 
 
 class ReplaceIdentitySynonymResponse(BaseModel):

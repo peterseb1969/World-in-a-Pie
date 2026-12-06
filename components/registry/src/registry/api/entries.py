@@ -1182,16 +1182,20 @@ async def replace_identity_synonyms(
     items: list[ReplaceIdentitySynonymItem] = Body(...),
     identity: UserIdentity = Depends(require_api_key)
 ) -> ReplaceIdentitySynonymBulkResponse:
-    """Replace each document entry's identity-values synonym, the one keyed
-    '@template' plus its identity fields, with the given one.
+    """Replace each document entry's own identity-values synonym, the one
+    keyed '@template' plus its identity fields whose values other than the
+    resolved_keys are the given synonym's, with the given one. A synonym a
+    merge copied from another document stays; for a merged-away entry, that
+    copy on its survivor is the one replaced.
 
     The Registry leg of the identity-synonym migration: a term or reference
     identity field's value in that synonym is the resolved canonical id, and
     an entry written before holds the submitted spelling. The entity, its
     other synonyms and its primary key stay. The new synonym is active when
     the old one was (it claims its key) and inactive when the document is
-    retired. A merged-away entry is skipped; a new key another entry holds is
-    a per-item conflict. Privileged: wip-admins / wip-services only.
+    retired. A merged-away entry whose survivor holds no copy of its synonym
+    is skipped; a new key another entry holds is a per-item conflict.
+    Privileged: wip-admins / wip-services only.
     """
     if not identity.has_any_group(PRIVILEGED_GROUPS):
         raise HTTPException(

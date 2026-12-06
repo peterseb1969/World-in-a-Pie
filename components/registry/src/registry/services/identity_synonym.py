@@ -14,6 +14,7 @@ an inactive one, a retired document's, claims nothing, so revival claims it
 as it would have claimed the old one.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,18 +32,34 @@ from .claims import (
 from .entry_actor import STAMP_FIELDS, entry_actor
 from .entry_writes import UNCHANGED, apply_to_entry
 from .hash import HashService
+from .merge import follow_merges
 
 IDENTITY_QUALIFIER = "@template"
 
 
-def _is_identity_synonym(syn: Synonym, keys: set[str]) -> bool:
-    """An identity-values synonym of the entry itself (not a merged-in copy)
-    with the key set of the new one."""
-    return (
-        not syn.merged_from
-        and IDENTITY_QUALIFIER in syn.composite_key
-        and set(syn.composite_key) == keys
-    )
+def _own_identity_synonym(
+    new_key: dict[str, Any], resolved_keys: set[str],
+) -> Callable[[Synonym], bool]:
+    """Whether a synonym is the entry's own identity-values synonym that the
+    new one replaces: the key set of the new one, and the same value at every
+    key that is not a resolved referent. A merge copies the merged-away
+    entry's synonyms onto the survivor; a copy carrying another document's
+    values (another name) is not this entry's and stays. A copy that differs
+    only in how it spelled a referent names the same identity and is folded
+    into the new one."""
+    keys = set(new_key)
+    plain = keys - resolved_keys
+
+    def own(syn: Synonym) -> bool:
+        key = syn.composite_key
+        return (
+            not syn.merged_from
+            and IDENTITY_QUALIFIER in key
+            and set(key) == keys
+            and all(key[k] == new_key[k] for k in plain)
+        )
+
+    return own
 
 
 def _answer(i: int, entry_id: str, status: str, **error: Any) -> ReplaceIdentitySynonymResponse:
@@ -55,10 +72,6 @@ def _refusal(
     """The answer for an item that changes nothing, or None to go on."""
     if entry is None:
         return _answer(i, item.entry_id, "not_found")
-    if entry.merged_into:
-        # A merged-away entry holds no keys of its own: its survivor holds
-        # copies, which are the survivor's to keep.
-        return _answer(i, item.entry_id, "skipped", details={"rule": "merged"})
     if IDENTITY_QUALIFIER not in item.synonym_values:
         return _answer(
             i, item.entry_id, "error",
@@ -73,53 +86,96 @@ async def replace_identity_synonym(
 ) -> ReplaceIdentitySynonymResponse:
     """Replace one document entry's identity-values synonym with
     ``item.synonym_values``. Answers replaced, unchanged (it already holds
-    exactly that synonym), skipped (merged away), not_found, conflict (another
-    entry holds the new key) or error."""
+    exactly that synonym), skipped (merged away, and its survivor holds no
+    copy to replace), not_found, conflict (another entry holds the new key) or
+    error. For a merged-away entry the copy on its survivor is replaced."""
     entry = await RegistryEntry.find_one({"entry_id": item.entry_id, "entity_type": "documents"})
     refusal = _refusal(i, item, entry)
     if refusal is not None:
         return refusal
     assert entry is not None
-    replacement = _replacement(entry, item.synonym_values, identity)
-    keys = set(replacement.composite_key)
-    if _identity_hashes(entry, keys) == [replacement.composite_key_hash]:
-        return _answer(i, entry.entry_id, "unchanged")
+    entry, own = await _holder(entry, item)
+    if entry is None:
+        return _answer(i, item.entry_id, "skipped", details={"rule": "merged"})
+    replacement = _replacement(entry, item.synonym_values, own, identity)
+    if _holds_only(entry, own, replacement):
+        return _answer(i, item.entry_id, "unchanged")
     active = replacement.status == "active"
     claim: ClaimKey = (
         entry.namespace, entry.entity_type, replacement.composite_key_hash,
         entry.entry_id, "synonym",
     )
     token = new_claim_token()
-    blocker = (await claim_keys_pending_bulk([[claim]], token))[0] if active else None
-    if blocker is not None:
-        return _answer(
-            i, entry.entry_id, "conflict",
-            error=f"the new synonym's key is held by entry '{blocker}'",
-            error_code="already_exists", details={"rule": "synonym_taken", "holder": blocker},
-        )
+    conflict = await _claim(i, item.entry_id, claim, token) if active else None
+    if conflict is not None:
+        return conflict
     now = datetime.now(UTC)
     try:
         written, outcome = await apply_to_entry(
-            entry.entry_id, _replace_write(replacement, identity, now),
+            entry.entry_id, _replace_write(replacement, own, identity, now),
             ("synonyms", "search_values", *STAMP_FIELDS), first=entry,
         )
     except Exception:
         if active:
             await release_keys_bulk([claim], token)
         raise
-    return await _settle(i, entry, written is not None, outcome, claim, token, active, now)
+    answer = await _settle(i, entry, written is not None, outcome, claim, token, active, now)
+    return answer.model_copy(update={"entry_id": item.entry_id})
 
 
-def _identity_hashes(entry: RegistryEntry, keys: set[str]) -> list[str]:
-    return [s.composite_key_hash for s in entry.synonyms if _is_identity_synonym(s, keys)]
+def _holds_only(entry: RegistryEntry, own: Callable[[Synonym], bool], replacement: Synonym) -> bool:
+    """Whether the synonym to replace is already exactly the replacement."""
+    return [s.composite_key_hash for s in entry.synonyms if own(s)] == [replacement.composite_key_hash]
+
+
+async def _claim(
+    i: int, entry_id: str, claim: ClaimKey, token: str,
+) -> ReplaceIdentitySynonymResponse | None:
+    """Claim the new key pending; the conflict answer when another entry
+    holds it, else None."""
+    blocker = (await claim_keys_pending_bulk([[claim]], token))[0]
+    if blocker is None:
+        return None
+    return _answer(
+        i, entry_id, "conflict",
+        error=f"the new synonym's key is held by entry '{blocker}'",
+        error_code="already_exists", details={"rule": "synonym_taken", "holder": blocker},
+    )
+
+
+async def _holder(
+    entry: RegistryEntry, item: ReplaceIdentitySynonymItem,
+) -> tuple[RegistryEntry | None, Callable[[Synonym], bool]]:
+    """The entry whose synonym is replaced, and how to recognise it there.
+
+    An entry that was not merged holds its own. A merged-away entry's
+    synonyms were copied onto its survivor (followed through any chain of
+    merges), which holds them unmarked; the merged-away entry still records
+    them, so the copy is the survivor's synonym with one of those keys, or
+    the replacement an earlier run put there. None when the survivor is not
+    found or holds neither: there is nothing to replace."""
+    matches = _own_identity_synonym(item.synonym_values, set(item.resolved_keys))
+    if not entry.merged_into:
+        return entry, matches
+    copied = {s.composite_key_hash for s in entry.synonyms}
+    copied.add(HashService.compute_composite_key_hash(item.synonym_values))
+
+    def copy(syn: Synonym) -> bool:
+        return syn.composite_key_hash in copied and matches(syn)
+
+    survivor = await follow_merges(entry)
+    if survivor is None or not any(copy(s) for s in survivor.synonyms):
+        return None, copy
+    return survivor, copy
 
 
 def _replacement(
-    entry: RegistryEntry, new_key: dict[str, Any], identity: UserIdentity,
+    entry: RegistryEntry, new_key: dict[str, Any], own: Callable[[Synonym], bool],
+    identity: UserIdentity,
 ) -> Synonym:
     """The new synonym, in the old one's state: active when the old one was
     (or, with none, when the entry is), inactive for a retired document."""
-    old = [s for s in entry.synonyms if _is_identity_synonym(s, set(new_key))]
+    old = [s for s in entry.synonyms if own(s)]
     active = any(s.status != "inactive" for s in old) if old else entry.status == "active"
     return Synonym(
         namespace=entry.namespace, entity_type=entry.entity_type,
@@ -130,18 +186,19 @@ def _replacement(
     )
 
 
-def _replace_write(replacement: Synonym, identity: UserIdentity, now: datetime):
-    """The change, applied to the entry as written: its identity-values
+def _replace_write(
+    replacement: Synonym, own: Callable[[Synonym], bool], identity: UserIdentity, now: datetime,
+):
+    """The change, applied to the entry as written: its own identity-values
     synonyms give way to ``replacement``. Returns the ones replaced, or
     UNCHANGED when the entry holds exactly the replacement already."""
-    keys = set(replacement.composite_key)
 
     def replace(fresh: RegistryEntry) -> Any:
-        olds = [s for s in fresh.synonyms if _is_identity_synonym(s, keys)]
+        olds = [s for s in fresh.synonyms if own(s)]
         if [s.composite_key_hash for s in olds] == [replacement.composite_key_hash]:
             return UNCHANGED
         fresh.synonyms = [
-            s for s in fresh.synonyms if not _is_identity_synonym(s, keys)
+            s for s in fresh.synonyms if not own(s)
         ] + [replacement]
         fresh.rebuild_search_values()
         entry_actor(identity).stamp(fresh, now)

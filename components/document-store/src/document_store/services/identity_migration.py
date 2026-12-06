@@ -71,6 +71,8 @@ class RehashItem:
     # for an edge type, which has none), and the Registry's answer to it.
     synonym_values: dict[str, Any] | None = None
     synonym_status: str | None = None
+    # The identity fields whose values in synonym_values are resolved ids.
+    resolved_keys: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -280,6 +282,7 @@ async def _rehash_row(
     item.new_hash = compute_hash(values)
     if usage != "relationship":
         item.synonym_values = qualified_synonym_values(item.template_value, values)
+        item.resolved_keys = sorted(referent_fields)
     if item.new_hash == row.get("identity_hash"):
         return item, "current"
     item.status = "changed"
@@ -382,7 +385,8 @@ async def _replace_synonym_batch(registry: Any, batch: list[RehashItem]) -> None
     outcome."""
     try:
         results = await registry.replace_identity_synonyms([
-            {"entry_id": i.document_id, "synonym_values": i.synonym_values}
+            {"entry_id": i.document_id, "synonym_values": i.synonym_values,
+             "resolved_keys": i.resolved_keys}
             for i in batch
         ])
     except RegistryError as exc:

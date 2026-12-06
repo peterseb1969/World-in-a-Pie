@@ -18,7 +18,7 @@ docs/design/ontology-support.md § Registry Synonyms for Identity Mapping sha256
 docs/design/ontology-support.md § Interaction with parent_term_id sha256:098d2ac7013dac3c reviewed:ad15744b
 docs/design/ontology-support.md § Relation CRUD sha256:64f7f4d55afb7d9f reviewed:ad15744b
 docs/design/ontology-support.md § Traversal Queries sha256:4f10faee9601502d reviewed:ad15744b
-docs/design/ontology-support.md § Ontology Import sha256:3fa525daae68a11c reviewed:04a387db
+docs/design/ontology-support.md § Ontology Import sha256:706e77bac7913be9 reviewed:eb26b2df
 docs/slash-commands/app-builder/wip-implement.md § Before Any MCP Calls sha256:5ce7611855169a2e reviewed:ad15744b
 docs/slash-commands/app-builder/wip-implement.md § Steps — Strict Order, Using MCP Tools sha256:645952308210f554 reviewed:ad15744b
 docs/slash-commands/app-builder/wip-implement.md § Error Handling sha256:105fdb4e38acc215 reviewed:ad15744b
