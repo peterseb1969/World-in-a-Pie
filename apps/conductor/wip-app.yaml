@@ -27,9 +27,11 @@ spec:
   image:
     name: conductor
     # App lives in its own repo (WIP-CON, gitea.internal:3000/peter/WIP-CON).
-    # First containerized build 2026-12-06. Suffix bump on rebuild since
-    # pull_policy: if-not-present caches by tag.
-    tag: 20261206a
+    # No tag is pinned: no image has been pushed to a registry yet. A dev
+    # install builds from source; a compose/k8s install resolves the tag from
+    # --image-tag conductor=<tag>, then --tag, then latest. Pin one here once
+    # a build is pushed (bump its suffix on rebuild: pull_policy
+    # if-not-present caches by tag).
 
   ports:
     - {name: http, container_port: 3018}
