@@ -1,6 +1,5 @@
 """Import/Export service for terminologies and terms."""
 
-import contextlib
 import csv
 import io
 import json
@@ -93,6 +92,13 @@ async def _record(outcome: dict[str, Any], key: str, item: ImportItem, step: Awa
     outcome[key] += 1
 
 
+def _export_names(t: Term) -> list[dict[str, Any]]:
+    """A term's names as an export carries them. Required `value` always
+    serializes; optional fields only when set, so simple vocabularies
+    export compact."""
+    return [n.model_dump(exclude_none=True, exclude_defaults=True) for n in t.names]
+
+
 def _export_term(t: Term, include_metadata: bool, pointer_values: dict[str, str]) -> dict[str, Any]:
     """One term of a JSON export; parent and replacement by value."""
     term_dict: dict[str, Any] = {
@@ -103,9 +109,7 @@ def _export_term(t: Term, include_metadata: bool, pointer_values: dict[str, str]
         "status": t.status,
     }
     if t.names:
-        # Required `value` always serializes; optional fields only when
-        # set, so simple vocabularies export compact
-        term_dict["names"] = [n.model_dump(exclude_none=True, exclude_defaults=True) for n in t.names]
+        term_dict["names"] = _export_names(t)
     if t.parent_term_id:
         term_dict["parent_term_value"] = pointer_values.get(t.parent_term_id)
     if include_metadata and t.metadata:
@@ -211,14 +215,29 @@ def _csv_term(row: dict[str, str]) -> dict[str, Any]:
     status = (row.get("status") or "").strip()
     if status:
         term["status"] = status
-    if row.get("metadata"):
-        with contextlib.suppress(json.JSONDecodeError):
-            term["metadata"] = json.loads(row["metadata"])
+    term.update(_csv_json_cells(row, term["value"]))
     return term
 
 
+def _csv_json_cells(row: dict[str, str], value: str) -> dict[str, Any]:
+    """The JSON-valued cells of a CSV row: metadata (an object) and names
+    (the list a JSON export carries under `names`). A cell that is not
+    JSON refuses the import, naming the term; the import then checks the
+    parsed values like any term item's."""
+    cells: dict[str, Any] = {}
+    for field in ("metadata", "names"):
+        cell = (row.get(field) or "").strip()
+        if not cell:
+            continue
+        try:
+            cells[field] = json.loads(cell)
+        except (json.JSONDecodeError, RecursionError) as e:
+            raise ValueError(f"The {field} of term {value!r} is not JSON: {e}") from None
+    return cells
+
+
 # The term fields a CSV column can supply (see _csv_term).
-CSV_TERM_FIELDS = ("value", "label", "description", "sort_order", "status", "metadata")
+CSV_TERM_FIELDS = ("value", "label", "description", "sort_order", "status", "metadata", "names")
 
 
 def _csv_column_mapping(mapping: Any, headers: list[str]) -> dict[str, str]:
@@ -439,11 +458,13 @@ class ImportExportService:
         terms: list[Term],
         include_metadata: bool
     ) -> dict[str, Any]:
-        """Export as CSV."""
+        """Export as CSV: one row per term with value, label, description,
+        sort_order, status, names (a JSON list, as a JSON export carries
+        them) and, with include_metadata, metadata (JSON). A CSV carries no
+        parent, deprecation reason, replacement or relations: JSON does."""
         output = io.StringIO()
 
-        # Define columns
-        columns = ["value", "label", "description", "sort_order", "status"]
+        columns = ["value", "label", "description", "sort_order", "status", "names"]
         if include_metadata:
             columns.append("metadata")
 
@@ -457,6 +478,7 @@ class ImportExportService:
                 "description": t.description or "",
                 "sort_order": t.sort_order,
                 "status": t.status,
+                "names": json.dumps(_export_names(t), ensure_ascii=False) if t.names else "",
             }
             if include_metadata:
                 row["metadata"] = json.dumps(t.metadata) if t.metadata else ""
@@ -706,8 +728,9 @@ class ImportExportService:
         The flat CSV payload carries no namespace by design — the caller
         resolves the destination namespace (API layer: query param or
         single-namespace-key derivation) and passes it here. Columns:
-        value, label, description, sort_order, status, metadata, or other
-        columns named onto those fields by ``column_mapping``
+        value, label, description, sort_order, status, metadata, names (a
+        JSON list, as a JSON export carries them), or other columns named
+        onto those fields by ``column_mapping``
         ({csv_column: term_field}). A CSV with rows of which none carries a
         value is refused, naming the headers it has; a CSV with no rows at all imports an empty terminology,
         like JSON `terms: []`.

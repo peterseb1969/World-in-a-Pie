@@ -212,8 +212,9 @@ export interface ImportTerminologyRequest {
 
 /**
  * A CSV import of one terminology (`DefStoreService.importTerminologyCsv`).
- * The CSV's columns are value, label, description, sort_order, status and
- * metadata; `column_mapping` ({csv_column: term_field}) names other headers
+ * The CSV's columns are value, label, description, sort_order, status,
+ * metadata and names (a JSON list, as a JSON export carries them);
+ * `column_mapping` ({csv_column: term_field}) names other headers
  * onto those fields, e.g. `{ Code: 'value', Name: 'label' }`. A column it does
  * not name keeps its own name. The import is extend-only.
  */

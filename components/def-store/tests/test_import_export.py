@@ -213,7 +213,7 @@ def test_csv_export_escapes_formula_cells():
     from def_store.services.import_export import ImportExportService
 
     terms = [SimpleNamespace(value="=HYPERLINK(\"x\")", label="-x", description="'90s",
-                             sort_order=1, status="active", metadata=None)]
+                             sort_order=1, status="active", metadata=None, names=[])]
     terminology = SimpleNamespace(value="T", label="T", description=None, terminology_id="T1",
                                   namespace="wip", case_sensitive=False, mutable=False,
                                   allow_multiple=False, metadata=None)

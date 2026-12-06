@@ -26,8 +26,8 @@ packages: [wip-client]
   the JSON body of `POST /api/def-store/import-export/import?format=csv`, and
   as a JSON query parameter on `/import/url`. A column it does not name keeps
   its own name. A mapping to anything but value, label, description,
-  sort_order, status or metadata, two columns for one field, or a column the
-  CSV lacks is refused with 400 before anything is written.
+  sort_order, status, metadata or names, two columns for one field, or a
+  column the CSV lacks is refused with 400 before anything is written.
 
 `@wip/client`: `defStore.importTerminologyCsv()` (CSV import, with
 `column_mapping`); `ImportDocumentResult.status` and the `created` /

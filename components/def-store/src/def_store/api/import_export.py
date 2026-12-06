@@ -53,6 +53,12 @@ async def export_terminology(
 
     Supports JSON and CSV formats. Use include_relations=true to include
     ontology relations (is_a, part_of, etc.) in JSON exports.
+
+    A CSV export carries each term's value, label, description, sort_order,
+    status, names (a JSON list, as a JSON export carries them) and, with
+    include_metadata, metadata. It carries no parent, deprecation reason,
+    replacement or relations: for a lossless move use JSON with
+    include_inactive=true (and include_relations=true).
     """
     raw_id = terminology_id
     terminology_id = await resolve_or_404(terminology_id, "terminology", namespace=namespace, param_name="terminology_id")
@@ -203,12 +209,15 @@ async def import_terminology(
 
     CSV format requires terminology_value and terminology_label in the data,
     plus csv_content with columns: value, label, description, sort_order,
-    status, metadata. Other headers are read through an optional
-    `column_mapping` in the data, {csv_column: term_field}, e.g.
-    `{"Code": "value", "Name": "label"}`; a column it does not name keeps
-    its own name. A mapping to anything but those six fields, two columns for
-    one field, or a column the CSV does not have is refused (400). A CSV with
-    rows but no `value` column is refused.
+    status, metadata, names (a JSON list of names, as a JSON export carries
+    them; a cell that is not JSON is refused). Other headers are read
+    through an optional `column_mapping` in the data, {csv_column:
+    term_field}, e.g. `{"Code": "value", "Name": "label"}`; a column it does
+    not name keeps its own name. A mapping to anything but those seven
+    fields, two columns for one field, or a column the CSV does not have is
+    refused (400). A CSV with rows but no `value` column is refused. A CSV
+    carries no parent, deprecation reason or replacement: its terms are
+    created without them.
     The destination namespace comes from the `namespace` query parameter
     (or is derived when the key is scoped to a single namespace) — the CSV
     payload itself carries no namespace field by design.
@@ -378,7 +387,7 @@ async def import_from_url(
         description=(
             "CSV import only: a JSON object {csv_column: term_field} naming "
             "the columns that supply value, label, description, sort_order, "
-            "status or metadata, e.g. {\"Code\": \"value\", \"Name\": \"label\"}. "
+            "status, metadata or names, e.g. {\"Code\": \"value\", \"Name\": \"label\"}. "
             "A column it does not name keeps its own name."
         ),
     ),

@@ -4120,9 +4120,9 @@ async def export_terminology(
     with its lifecycle, pass format='json' and include_inactive=true:
     deprecated terms then carry their reason and replacement, inactive
     terms are included, and import_terminology recreates both. A CSV export
-    carries only each term's value, label, description, sort order, status
-    and metadata: no names, parent, deprecation reason, replacement or
-    relations.
+    carries only each term's value, label, description, sort order, status,
+    names (a JSON list) and metadata: no parent, deprecation reason,
+    replacement or relations.
 
     Args:
         terminology_id: Terminology ID, value code (e.g., 'COUNTRY'), or synonym.
@@ -4167,7 +4167,8 @@ async def import_terminology(
     The JSON format is the one export_terminology produces. For CSV, pass
     format='csv' and data={"terminology_value": ..., "terminology_label": ...,
     "csv_content": "<the CSV text>"}; its columns are value, label,
-    description, sort_order, status, metadata. A CSV with other headers adds
+    description, sort_order, status, metadata, names (a JSON list of names,
+    as a JSON export carries them). A CSV with other headers adds
     "column_mapping": {csv_column: term_field}, e.g.
     {"Code": "value", "Name": "label"}.
 
