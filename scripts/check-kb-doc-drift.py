@@ -24,6 +24,13 @@ Four findings, in descending severity:
    client cannot see this one: its check starts from the copies.
 3. GONE — a KB copy whose source doc no longer exists at HEAD. Reported,
    never gates: retiring a copy is a decision for the sync, not this check.
+
+Both halves find the repository's copies by `repo_id`, so a checkout under
+any directory name (a worktree, a fresh clone at a release tag) reads the
+same copies. A drift result that compared nothing while copies exist, or
+that compared a different set of copies than the read found, is NOT
+COMPARED and gates: a check that silently compared nothing would report
+clean.
 4. UNMIRRORED — a tracked doc outside the mandatory prefixes with no KB
    record. Reported, never gates: which docs belong in the central store is
    a policy decision, not something this script should invent.
@@ -169,22 +176,30 @@ def _fetch_filtered(root: Path, filt: str) -> dict[str, dict]:
     return records
 
 
+class NothingCompared(Exception):
+    """The drift command answered, but compared no copy."""
+
+
 def kbc_drift(root: Path) -> list[dict]:
     """The KB client's comparison of this repository's copies with HEAD.
 
     One row per copy: `status` same | differs | missing, `path`
-    (repo-relative), `paper`, `stored_chars`, `repo_chars`. The client exits
-    1 when anything differs, which is an answer, not a failure; any other
-    non-zero exit (an older client without the command, an unreadable store)
-    raises, and the caller turns that into a skip.
+    (repo-relative), `paper`, `stored_chars`, `repo_chars`. No `--origin`:
+    the client then selects the copies by the checkout's `repo_id`, as
+    fetch_kb_docs does (a client that predates that selects by the
+    directory name, and the comparison in main() catches what it misses).
+
+    Exit 1 with JSON is drift, an answer. Exit 1 with nothing on stdout is
+    the client saying it found no copies to compare: NothingCompared, which
+    gates. Any other non-zero exit (a client without the command, an
+    unreadable store) raises RuntimeError, which the caller turns into a skip.
     """
     res = subprocess.run(
-        [
-            "kbc", "case-fetch.py", "drift", "--repo", str(root),
-            "--origin", repo_name(root), "--format", "json",
-        ],
+        ["kbc", "case-fetch.py", "drift", "--repo", str(root), "--format", "json"],
         capture_output=True, text=True, timeout=KB_TIMEOUT_S, cwd=str(root),
     )
+    if res.returncode == 1 and not res.stdout.strip():
+        raise NothingCompared(res.stderr.strip() or "kbc drift compared no copies")
     if res.returncode not in (0, 1):
         raise RuntimeError(res.stderr.strip() or f"kbc drift exited {res.returncode}")
     return list(json.loads(res.stdout).get("rows") or [])
@@ -258,8 +273,8 @@ def main() -> int:
     root = args.root.resolve()
 
     findings: dict = {
-        "skipped": None, "drifted": [], "absent": [], "gone": [], "unmirrored": [],
-        "in_sync": 0,
+        "skipped": None, "not_compared": None, "drifted": [], "absent": [], "gone": [],
+        "unmirrored": [], "in_sync": 0,
     }
 
     if not kbc_available():
@@ -272,6 +287,12 @@ def main() -> int:
     try:
         kb = fetch_kb_docs(root)
         rows = kbc_drift(root)
+    except NothingCompared as exc:
+        # The read above already succeeded; with copies on record, comparing
+        # none of them is a finding, not a skip.
+        rows = []
+        if kb:
+            findings["not_compared"] = str(exc)
     except Exception as exc:
         findings["skipped"] = f"kb unreachable: {type(exc).__name__}: {exc}"
         print(f"  SKIP kb doc drift — {findings['skipped']}")
@@ -283,6 +304,17 @@ def main() -> int:
         if rel not in kb:
             bucket = "absent" if rel.startswith(MANDATORY_PREFIXES) else "unmirrored"
             findings[bucket].append(rel)
+
+    compared = {row.get("path") for row in rows}
+    if kb and compared != set(kb) and not findings["not_compared"]:
+        unread = sorted(set(kb) - compared)
+        extra = sorted(compared - set(kb))
+        findings["not_compared"] = (
+            f"the drift command compared {len(compared)} copies, the read found "
+            f"{len(kb)} for this repository"
+            + (f"; not compared: {', '.join(unread[:5])}" if unread else "")
+            + (f"; unknown to the read: {', '.join(extra[:5])}" if extra else "")
+        )
 
     for row in rows:
         if row.get("status") == "same":
@@ -302,6 +334,8 @@ def main() -> int:
             f"  DRIFTED {d['path']} — kb PAPER-{d['paper_number']} has "
             f"{d['kb_len']} chars, HEAD has {d['disk_len']}"
         )
+    if findings["not_compared"]:
+        print(f"  NOT COMPARED — {findings['not_compared']}")
     for rel in findings["absent"]:
         print(f"  ABSENT {rel} — mandatory prefix, no kb record")
     for g in findings["gone"]:
@@ -314,7 +348,7 @@ def main() -> int:
             f"  note: {len(findings['unmirrored'])} tracked docs outside "
             f"{'/'.join(MANDATORY_PREFIXES)} are not mirrored (not gated)"
         )
-    if not findings["drifted"] and not findings["absent"]:
+    if not findings["drifted"] and not findings["absent"] and not findings["not_compared"]:
         print(f"  kb doc drift: clean ({findings['in_sync']} docs in sync)")
 
     if args.fix:
@@ -378,7 +412,8 @@ def main() -> int:
     if args.output:
         args.output.write_text(json.dumps(findings, indent=2) + "\n")
 
-    if args.strict and not args.fix and (findings["drifted"] or findings["absent"]):
+    gating = findings["drifted"] or findings["absent"] or findings["not_compared"]
+    if args.strict and not args.fix and gating:
         return 1
     return 0
 
