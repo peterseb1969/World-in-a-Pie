@@ -693,7 +693,12 @@ A term is an entry in a terminology (e.g., "GB" in COUNTRY, "Male" in GENDER).
   names become names of the survivor, it is deprecated with
   replaced_by_term_id = survivor, and its Registry entry is merged, so it
   resolves to the survivor everywhere. Existing documents keep the
-  absorbed term's id. merge_entries refuses term entries.
+  absorbed term's id. merge_entries refuses term entries. A read by the
+  absorbed term's id therefore returns the survivor (its term_id is not
+  the one asked for); the absorbed term itself, deprecated with
+  replaced_by_term_id = survivor, is listed among its terminology's terms.
+  A repeated merge of the pair is refused per item (status error,
+  invalid_request) inside the 200 response.
 - Hard-deleting a term of a mutable terminology also removes its Registry
   entry, so the deleted value stops resolving and re-creating it mints a
   new id.

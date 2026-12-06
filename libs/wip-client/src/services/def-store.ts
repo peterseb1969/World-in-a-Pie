@@ -207,7 +207,9 @@ export class DefStoreService extends BaseService {
    * absorbed term's value and names resolve to the survivor — in
    * validation, in new documents and through the Registry. The absorbed
    * term is deprecated (replaced_by = survivor); existing documents keep
-   * its id. A merge that cannot complete changes nothing. The result's
+   * its id. Reading the absorbed id afterwards (getTerm) returns the
+   * survivor; the absorbed term itself, deprecated, appears in
+   * listTerms of its terminology. A merge that cannot complete changes nothing. The result's
    * `details` list `names_added` and any `name_collisions` with a third
    * term. The terminology option scopes both ids.
    */

@@ -1,5 +1,5 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-wip://data-model sha256:7b5acc1a5eb43725 reviewed:04a387db
+wip://data-model sha256:a220ca01263b778b reviewed:60fe6f8a
 wip://conventions § Bulk-First: 200 OK Always sha256:214b0b733c5ad590 reviewed:3d947845
 wip://conventions § Timeouts: a Timed-Out Write May Still Land sha256:38a8fce824029f07 reviewed:ad15744b
 wip://conventions § Partial Updates: update_document (PATCH) sha256:7eca0220b79bc99d reviewed:ad15744b
