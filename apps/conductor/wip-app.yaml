@@ -1,0 +1,76 @@
+api_version: wip.dev/v1
+kind: App
+metadata:
+  name: conductor
+  category: optional
+  description: |
+    Conductor — orchestration of the agent constellation: a live state view
+    (active actors, ratification queue, event feed), decisions, outcomes,
+    topics, findings and policy rules over the conductor namespace. Vite SPA
+    + Express server (tsx). Identity is delivered by the auth-gateway via
+    X-WIP-User headers; no per-app OIDC client.
+
+spec:
+  # The namespace the app owns. The install reserves it and the app's own key
+  # (admin on it) would create it exactly as reserved. Settings mirror the
+  # namespace as created on 2026-12-06 (Phase 3 of the APP-CON build).
+  namespaces:
+    - role: main
+      name: conductor
+      env: WIP_NAMESPACE
+      settings:
+        isolation_mode: open
+        inbound_references: closed
+        deletion_mode: retain
+        description: "Conductor — orchestration of the agent constellation: actors, events, decisions, outcomes, topics, process config, findings and policy rules."
+
+  image:
+    name: conductor
+    # App lives in its own repo (WIP-CON, gitea.internal:3000/peter/WIP-CON).
+    # First containerized build 2026-12-06. Suffix bump on rebuild since
+    # pull_policy: if-not-present caches by tag.
+    tag: 20261206a
+
+  ports:
+    - {name: http, container_port: 3018}
+    # Vite dev server, used only with --app-source dev mode (the renderer
+    # routes the app's origin here). Unique across apps/* per the ship card.
+    - {name: dev, container_port: 5175}
+
+  env:
+    required:
+      - {name: WIP_BASE_URL, source: {from_component: router}}
+      - {name: PORT, source: {literal: "3018"}}
+      - {name: NODE_ENV, source: {literal: production}}
+      # No WIP_API_KEY here: the deployer derives the app's own key from
+      # spec.namespaces (admin on conductor) — never the install's master key.
+    optional:
+      # AskBar / NL-query agent runs on Peter's LOCAL LLM (oMLX, Qwen4) via an
+      # OpenAI-compatible endpoint — not a hosted API, no key. From inside the
+      # container the host is reached via host.docker.internal (oMLX binds
+      # loopback; podman forwards it — verified from this very container).
+      # Degrades gracefully: /api/ask answers 503 when the endpoint is down.
+      - {name: LLM_BASE_URL, source: {literal: "http://host.docker.internal:8092/v1"}}
+      - {name: LLM_MODEL, source: {literal: "Qwen4-35B-A3B-oQ4e-mtp"}}
+      # The query agent's MCP client: without MCP_URL it falls back to spawning
+      # `python -m wip_mcp` via stdio, which fails inside a Node.js container
+      # (no Python). Same literal as wip-kb.
+      - {name: MCP_URL, source: {literal: "http://wip-mcp-server:8007/mcp"}}
+
+  routes:
+    # Any logged-in user (empty allowed_groups = no group gate).
+    - {path: /, auth_required: true}
+
+  # document-store is the hard start-order requirement (the app reads and
+  # writes documents through it).
+  depends_on: [document-store]
+
+  healthcheck:
+    endpoint: /api/health
+    probe: auto
+    start_period_seconds: 15
+
+app_metadata:
+  display_name: Conductor
+  label: conductor
+  ui_only: false
