@@ -83,6 +83,7 @@ from wip_deploy.config_gen.nats import (
     render_nats_conf,
 )
 from wip_deploy.config_gen.router import generate_router_config
+from wip_deploy.config_gen.secret_files import SECRET_FILES_CONTAINER_DIR, mounted_secret_files
 from wip_deploy.config_gen.spec_context import federated_groups_policy
 from wip_deploy.renderers.base import FileTree
 from wip_deploy.renderers.compose_caddy import render_caddyfile
@@ -766,6 +767,22 @@ def _render_component(
         volumes.append({
             "name": "key-file",
             "secret": {"secretName": KEY_FILE_SECRET},
+        })
+    # Operator secrets taken as files: only this owner's keys of wip-secrets,
+    # mounted as a directory (no subPath), so a rotated value reaches the pod.
+    secret_files = mounted_secret_files(owner, set(env.merged()))
+    if secret_files:
+        volume_mounts.append({
+            "name": "secret-files",
+            "mountPath": SECRET_FILES_CONTAINER_DIR,
+            "readOnly": True,
+        })
+        volumes.append({
+            "name": "secret-files",
+            "secret": {
+                "secretName": "wip-secrets",
+                "items": [{"key": n, "path": n} for n in secret_files],
+            },
         })
 
     # Config-file mounts for known components. Generalizing via

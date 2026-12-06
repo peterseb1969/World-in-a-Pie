@@ -69,6 +69,8 @@ spec:
 
 A secret the deployer cannot make up, such as an API key for an outside service, is declared `supplied_by: operator` on an **optional** var. The deployer never generates it: it fills the var whenever the operator has put the secret in the install's store (`~/.wip-deploy/<install>/secrets/anthropic-api-key`) and prints a `note:` naming the app, the var and the expected file when it is absent. Without the marker, an optional `from_secret` is filled only when the deployer itself generates that secret for an active component, so an operator-placed key would never reach the app.
 
+An operator secret your app needs as a **file**, such as extra CA certificates for an internal HTTPS endpoint with a private certificate, adds `as_file: true`: `{name: NODE_EXTRA_CA_CERTS, source: {from_secret: extra-ca, supplied_by: operator, as_file: true}}`. The container then gets the secret read-only at `/etc/wip-files/<secret>` and the var holds that path; only containers that declare it get it. Absent secret, there is no var and no mount. The file is readable by the container's user, so use it for what the app may hold (a public certificate, not a private key). A changed file restarts the app on the next apply. For Node, `NODE_EXTRA_CA_CERTS` adds the certificates to the built-in roots. Python's `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` replace the system bundle instead, so a Python app has to build a combined bundle at start.
+
 Port choice: pick one Express port and one Vite port from the `apps/` directory's existing range. RC = 3001/5173, CT = 3002/5174, KB = 3012/5173 (KB collides with RC on Vite; pick fresh), AA = 3014/5180. Coordinate via case-helper if the range gets crowded.
 
 ### Verification (the one-line acceptance test)

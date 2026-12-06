@@ -39,6 +39,7 @@ from typing import Any
 import yaml
 
 from wip_deploy.config_gen import (
+    SecretRef,
     generate_caddy_config,
     make_spec_context,
     resolve_all_env,
@@ -82,6 +83,12 @@ from wip_deploy.config_gen.nats import (
     render_nats_conf,
 )
 from wip_deploy.config_gen.router import generate_router_config
+from wip_deploy.config_gen.secret_files import (
+    compose_binds,
+    declared_secret_file_paths,
+    file_only_secrets,
+    rendered_secret_files,
+)
 from wip_deploy.config_gen.spec_context import federated_groups_policy
 from wip_deploy.naming import (
     compose_project_name,
@@ -392,6 +399,18 @@ def render_dev_simple(
     tree = FileTree()
     dex_conf = render_dex_conf(deployment, components, apps, secrets)
 
+    # Operator secrets taken as files (secret_files.py): rendered below, and
+    # left out of `.env` when no container reads them as an env value.
+    secret_files = rendered_secret_files(
+        [*components, *apps],
+        {name: set(env.merged()) for name, env in resolved_env.items()},
+        secrets.values,
+    )
+    dotenv_omit = file_only_secrets(secret_files, {
+        v.name for env in resolved_env.values() for v in env.merged().values()
+        if isinstance(v, SecretRef)
+    })
+
     # Materialize a self-contained build context per Python service so
     # wip-auth (and wip-archive for document-store) get baked in the
     # image. Without this, services crash at import with
@@ -416,7 +435,7 @@ def render_dev_simple(
         ),
     )
 
-    tree.add(".env", _render_dotenv(secrets), mode=0o600)
+    tree.add(".env", _render_dotenv(secrets, dotenv_omit), mode=0o600)
 
     caddy_cfg = generate_caddy_config(deployment, components, apps)
     tree.add("config/caddy/Caddyfile", render_caddyfile(caddy_cfg))
@@ -431,6 +450,11 @@ def render_dev_simple(
     # compose target (0644 inside the 0700 install directory, mounted
     # where the manifest declares the env).
     tree.add(API_KEYS_RENDER_PATH, generate_api_keys_json(deployment, secrets, apps), atomic=True)
+    # Operator secrets taken as files, for the containers that declare them;
+    # a declared file no container mounts any more is removed.
+    tree.obsolete.update(Path(p) for p in declared_secret_file_paths([*components, *apps]))
+    for path, content in secret_files.items():
+        tree.add(path, content, atomic=True)
     tree.obsolete.add(Path(LEGACY_API_KEYS_RENDER_PATH))
     tree.add(FEDERATED_GROUPS_RENDER_PATH, federated_groups_policy(deployment), atomic=True)
     tree.add(RESERVATIONS_RENDER_PATH, namespace_reservations_json(deployment, apps), atomic=True)
@@ -731,6 +755,7 @@ def _dev_service_block(
     # Registry): no other container holds the plaintext.
     if declares_api_keys_file(owner):
         volumes.append(f"./{KEY_FILE_RENDER_DIR}:{KEY_FILE_CONTAINER_DIR}:ro")
+    volumes.extend(compose_binds(owner, set(env.merged())))
     if uses_launcher:
         volumes.append(
             f"./{UVICORN_LAUNCHER_RENDER_PATH}:{UVICORN_LAUNCHER_CONTAINER_PATH}:ro"

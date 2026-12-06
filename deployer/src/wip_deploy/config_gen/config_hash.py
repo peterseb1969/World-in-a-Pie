@@ -11,6 +11,8 @@ applied until something restarts the service.
 The declared-key file (`api-keys.json`) is deliberately NOT an input: it is
 mounted through its directory and wip-auth re-reads it while running, so a
 declared key is added, removed or rotated without restarting anything.
+An operator secret taken as a file (`as_file`, see `secret_files.py`) IS an
+input: the process reads that file at start.
 
 The renderers stamp this hash on each workload (k8s: a pod-template
 annotation, compose: a service label), so a content change becomes a
@@ -37,6 +39,7 @@ import hashlib
 import json
 
 from wip_deploy.config_gen.env import ResolvedEnv, SecretRef
+from wip_deploy.config_gen.secret_files import mounted_secret_files
 from wip_deploy.secrets_backend import ResolvedSecrets
 from wip_deploy.spec import Deployment
 from wip_deploy.spec.app import App
@@ -76,6 +79,10 @@ def config_hash(
             inputs[f"secret:{value.name}"] = secrets.values.get(value.name, "")
     for name, content in (mounted_files or {}).items():
         inputs[f"file:{name}"] = content
+    # An operator secret taken as a file: the var holds only its path, so the
+    # content is hashed here, and a new file restarts the reader.
+    for name in mounted_secret_files(owner, set(env.merged())):
+        inputs[f"secret-file:{name}"] = secrets.values.get(name, "")
 
     if not inputs:
         return None

@@ -47,6 +47,13 @@ class EnvSource(WIPModel):
     outside service, say); the deployer never generates it, fills the var
     whenever the secret is present, and reports when it is absent. Only an
     optional var can be operator-supplied.
+
+    `as_file: true` on an operator-supplied `from_secret` delivers the
+    secret as a file instead of a value: the container gets it read-only at
+    `/etc/wip-files/<secret>` and the var holds that path (for a variable
+    that names a file, such as `NODE_EXTRA_CA_CERTS`). Only the containers
+    that declare it mount it. The file is readable by the container's user,
+    so it is for material the app may hold, such as a public CA certificate.
     """
 
     literal: str | None = None
@@ -56,11 +63,23 @@ class EnvSource(WIPModel):
     from_component_host: str | None = None
     from_component_port: str | None = None
     supplied_by: Literal["deployer", "operator"] = "deployer"
+    as_file: bool = False
 
     @model_validator(mode="after")
     def operator_supplies_secrets_only(self) -> EnvSource:
         if self.supplied_by == "operator" and self.from_secret is None:
             raise ValueError("supplied_by: operator applies to from_secret only")
+        return self
+
+    @model_validator(mode="after")
+    def files_are_operator_secrets(self) -> EnvSource:
+        # A secret the deployer generates (a password, a key) is never
+        # written where a container's user can read it as a file.
+        if self.as_file and (self.from_secret is None or self.supplied_by != "operator"):
+            raise ValueError(
+                "as_file applies to an operator-supplied from_secret only "
+                "(from_secret: <name>, supplied_by: operator)"
+            )
         return self
 
     @model_validator(mode="after")

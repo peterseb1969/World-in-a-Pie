@@ -60,6 +60,12 @@ spec:
       # when the key is unset. Operator-supplied: put the key in the
       # install's secrets/anthropic-api-key; the deployer never generates it.
       - {name: ANTHROPIC_API_KEY, source: {from_secret: anthropic-api-key, supplied_by: operator}}
+      # Extra CA certificates (PEM, public certificates only) the app's
+      # HTTPS calls trust, added to Node's built-in roots: for an internal
+      # endpoint with a private certificate, such as a local LLM gateway.
+      # Operator-supplied: put them in the install's secrets/extra-ca. The
+      # file is mounted at /etc/wip-files/extra-ca; absent, nothing changes.
+      - {name: NODE_EXTRA_CA_CERTS, source: {from_secret: extra-ca, supplied_by: operator, as_file: true}}
       # CASE-375: WIP-KB's query agent uses the MCP client; without
       # MCP_URL it falls back to spawning `python -m wip_mcp` via
       # stdio, which fails inside a Node.js container (no Python).

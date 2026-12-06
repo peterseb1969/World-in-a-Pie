@@ -29,7 +29,7 @@ libs/wip-proxy/README.md § Usage sha256:0b45d9d6672efc23 reviewed:ad15744b
 libs/wip-proxy/README.md § What It Does sha256:1b3c22f3dce7534d reviewed:ad15744b
 libs/wip-proxy/README.md § Options sha256:ec8bc43a44d3795c reviewed:ad15744b
 libs/wip-proxy/README.md § `appConfigHandler(entries)` sha256:c60c9137f636122f reviewed:ad15744b
-docs/wip-deployable-app-contract.md § The contract sha256:52af9ae5b85d90d2 reviewed:ad15744b
+docs/wip-deployable-app-contract.md § The contract sha256:b6976f2808bbb359 reviewed:bf4651ff
 docs/wip-deployable-app-contract.md § Platform invariants you can rely on sha256:7e1e4f9b08ab74af reviewed:ad15744b
 docs/playbooks/app-builder/build-app.md § Before Writing Any Code sha256:12651e78c90b76ce reviewed:ad15744b
 docs/playbooks/app-builder/build-app.md § Steps sha256:f1350f43c1409a9b reviewed:ad15744b

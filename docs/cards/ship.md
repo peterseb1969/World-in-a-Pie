@@ -1,5 +1,5 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
-docs/wip-deployable-app-contract.md § The contract sha256:52af9ae5b85d90d2 reviewed:ad15744b
+docs/wip-deployable-app-contract.md § The contract sha256:b6976f2808bbb359 reviewed:bf4651ff
 docs/wip-deployable-app-contract.md § What breaks when you skip step N sha256:4aed4ab3d907e771 reviewed:ad15744b
 docs/wip-deployable-app-contract.md § Platform invariants you can rely on sha256:7e1e4f9b08ab74af reviewed:ad15744b
 deployer/src/wip_deploy/spec/app.py sha256:6b8c037920301bfe reviewed:ad15744b
@@ -32,6 +32,7 @@ Before features: healthy under `wip-deploy` on the first try, SPA at its origin'
 - [ ] `spec.env.required`: `WIP_BASE_URL` `{from_component: router}`; `PORT`, `NODE_ENV` (`production`) as `{literal: ...}`; no `APP_BASE_PATH` / `VITE_BASE_PATH` (refused). No `WIP_API_KEY`: own key, scoped by `spec.namespaces` + `spec.namespace_access`.
 - [ ] Uses MCP: optional `MCP_URL` `{literal: "http://wip-router:8080/mcp"}`.
 - [ ] Outside-service key: OPTIONAL var, `{from_secret: <name>, supplied_by: operator}`; operator places `~/.wip-deploy/<install>/secrets/<name>`. No other owner's secret name, never `api-key` (admins: `privileged_key` + `--privileged-app`).
+- [ ] A file from the operator (an extra CA for a private-certificate endpoint): add `as_file: true`; the var holds `/etc/wip-files/<name>`. Public material only. Node: `NODE_EXTRA_CA_CERTS`.
 - [ ] `spec.routes`: `{path: /, auth_required: true}`; `allowed_groups` gates the door (empty = any logged-in user); behind the gateway an in-app `ALLOWED_GROUPS` never runs; your-key write routes check `X-WIP-Groups` (none = deny).
 - [ ] `spec.healthcheck.endpoint: /api/health`, answerable without WIP reachable; `liveness_endpoint` (k8s) if it checks a dependency.
 - [ ] NATS only via `spec.nats_client.roles`, raw subjects rejected. `event-subscriber`, `replay-subscriber`, Mongo `read-all`: `privileged_key` only.

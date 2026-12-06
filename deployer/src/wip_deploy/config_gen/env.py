@@ -7,7 +7,9 @@ references, producing an `EnvMap` per component that renderers consume.
 Resolution strategy per EnvSource type:
   - literal                → Literal(value)
   - from_spec              → Literal(resolved SpecContext value)
-  - from_secret            → SecretRef(name) — backend resolves later
+  - from_secret            → SecretRef(name) — backend resolves later;
+                             with as_file, Literal(the file's path in the
+                             container) — see secret_files.py
   - from_component         → Literal(URL of that component for this target)
   - from_component_host    → Literal(DNS name of that component)
   - from_component_port    → Literal(default port of that component)
@@ -38,6 +40,7 @@ from wip_deploy.config_gen.nats import (
     password_secret,
     server_password_env,
 )
+from wip_deploy.config_gen.secret_files import container_path
 from wip_deploy.config_gen.spec_context import SpecContext, resolve_from_spec
 from wip_deploy.spec import Deployment
 from wip_deploy.spec.activation import is_component_active
@@ -210,6 +213,8 @@ def resolve_env_source(
                 f"from_secret references uncollected secret "
                 f"{source.from_secret!r}"
             )
+        if source.as_file:
+            return Literal(container_path(source.from_secret))
         return SecretRef(source.from_secret)
 
     if source.from_component is not None:
