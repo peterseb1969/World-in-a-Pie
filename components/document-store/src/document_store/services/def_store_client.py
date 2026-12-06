@@ -19,7 +19,6 @@ from wip_auth.term_resolution import (
     reset_resolution_stats,
     resolution_stats,
     resolve_term_values,
-    set_def_store_transport,  # noqa: F401  (re-exported: the in-process test seam)
 )
 
 

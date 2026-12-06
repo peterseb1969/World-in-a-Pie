@@ -24,10 +24,11 @@ from def_store.models.term import Term
 from def_store.models.term_relation import TermRelation
 from def_store.models.terminology import Terminology
 from def_store.services.registry_client import RegistryClient as DefStoreRegistryClient
-from document_store.services.def_store_client import DefStoreClient, set_def_store_transport
+from document_store.services.def_store_client import DefStoreClient
 from registry.main import app as registry_app
 from tests.conftest import SAMPLE_TEMPLATES
 from wip_auth import term_resolution
+from wip_auth.term_resolution import set_def_store_transport
 
 DOCS = "/api/document-store/documents"
 AUTH = {"X-API-Key": os.environ["API_KEY"]}  # the suite's auth_headers
