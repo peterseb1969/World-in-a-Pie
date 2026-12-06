@@ -859,28 +859,39 @@ class ImportExportService:
         prefix among CLASS nodes instead — robust to filename, to subsets,
         and to the OWL/OBO/JSON format trio (same graph, same nodes).
 
+        A full ontology release carries its import closure, which can
+        outnumber its own classes (pato.json: 3230 GO classes, 2931 PATO).
+        So when the graph-id filename names a prefix the nodes carry
+        (compared without case, as NCBITaxon or FBbt are mixed case), that
+        prefix is the ontology's own and wins, in the nodes' spelling. A
+        filename naming no node prefix (goslim_generic, envoPolar) leaves
+        the majority to decide.
+
         Falls back to the graph-id filename only for a graph whose nodes
         carry no OBO-style prefix at all (a non-OBO graph), where the
         filename is the last available hint.
         """
-        counts: Counter[str] = Counter()
-        for n in graph.get("nodes", []):
-            if n.get("type") != "CLASS":
-                continue
-            uri = n.get("id", "")
-            if not uri.startswith("http://purl.obolibrary.org/obo/"):
-                continue
-            fragment = uri.rsplit("/", 1)[-1]
-            if "_" in fragment:
-                counts[fragment.split("_", 1)[0]] += 1
+        counts = ImportExportService._class_prefix_counts(graph)
+        graph_id = graph.get("id", "")
+        stem = graph_id.rsplit("/", 1)[-1].split(".")[0].split("-")[0]
         if counts:
-            return counts.most_common(1)[0][0]
+            named = next((p for p in counts if stem and p.upper() == stem.upper()), None)
+            return named or counts.most_common(1)[0][0]
 
         # No OBO-prefixed CLASS node — fall back to the filename hint.
-        graph_id = graph.get("id", "")
-        filename = graph_id.rsplit("/", 1)[-1]
-        base = filename.split(".")[0].split("-")[0].upper()
+        base = stem.upper()
         return base if base else None
+
+    @staticmethod
+    def _class_prefix_counts(graph: dict) -> Counter[str]:
+        """How many CLASS nodes carry each OBO prefix (``.../obo/<PREFIX>_...``)."""
+        counts: Counter[str] = Counter()
+        for n in graph.get("nodes", []):
+            uri = n.get("id", "") if n.get("type") == "CLASS" else ""
+            fragment = uri.rsplit("/", 1)[-1]
+            if uri.startswith("http://purl.obolibrary.org/obo/") and "_" in fragment:
+                counts[fragment.split("_", 1)[0]] += 1
+        return counts
 
     @classmethod
     def _map_predicate(cls, pred: str) -> str | None:

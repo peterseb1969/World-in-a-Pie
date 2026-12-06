@@ -114,3 +114,32 @@ class TestEmptyImportGuard:
         msg = str(exc_info.value)
         assert "0 of 4" in msg
         assert "GO" in msg  # observed prefix reported
+
+
+class TestGraphIdNamesTheOntology:
+    """CASE-1632: a full release carries its import closure, which can outnumber
+    its own classes. The prefix the graph id names wins when the nodes carry it."""
+
+    @staticmethod
+    def _mixed(graph_file: str, counts: dict[str, int]) -> dict:
+        nodes = [
+            {"id": f"http://purl.obolibrary.org/obo/{prefix}_{i:07d}", "type": "CLASS", "lbl": f"{prefix} {i}"}
+            for prefix, n in counts.items() for i in range(n)
+        ]
+        return {"id": f"http://purl.obolibrary.org/obo/{graph_file}", "nodes": nodes, "edges": []}
+
+    def test_the_named_ontology_beats_a_larger_closure(self):
+        graph = self._mixed("pato.json", {"GO": 30, "PATO": 20, "UBERON": 10})
+        assert ImportExportService._detect_prefix(graph) == "PATO"
+
+    def test_a_mixed_case_prefix_is_returned_as_the_nodes_spell_it(self):
+        graph = self._mixed("ncbitaxon.json", {"NCBITaxon": 5, "GO": 9})
+        assert ImportExportService._detect_prefix(graph) == "NCBITaxon"
+
+    def test_a_release_file_name_still_names_its_prefix(self):
+        graph = self._mixed("go/go-basic.json", {"GO": 5, "BFO": 9})
+        assert ImportExportService._detect_prefix(graph) == "GO"
+
+    def test_a_name_no_node_carries_leaves_the_majority(self):
+        graph = self._mixed("subsets/goslim_generic.json", {"GO": 9, "BFO": 2})
+        assert ImportExportService._detect_prefix(graph) == "GO"
