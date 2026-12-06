@@ -701,6 +701,14 @@ class LookupCandidatesItem(StrictModel):
     value: str = Field(..., description="An entry ID, or a value carried by an entry's keys")
     namespace: str | None = Field(default=None, description="Namespace filter")
     entity_type: str | None = Field(default=None, description="Entity type filter")
+    template_ids: list[str] | None = Field(
+        default=None, max_length=100,
+        description=(
+            "Only entries whose primary key names one of these template ids (documents): "
+            "the value is matched, counted and limited among them. An exact entry ID is "
+            "answered unfiltered."
+        ),
+    )
     limit: int = Field(default=20, ge=1, le=100, description="Most candidates returned")
 
 

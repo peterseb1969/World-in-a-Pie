@@ -2886,12 +2886,18 @@ class ValidationService:
         reports more matches than it listed, so narrowing cannot be sure.
         A single candidate from another template is returned as the match;
         the template check that follows reports it.
+
+        The Registry lists a capped number of candidates. When it reports
+        more than it listed and the field has target_templates, the
+        Registry is asked again for documents of those templates only, so
+        the narrowing covers every bearer of the value, not the first ones
+        it listed.
         """
-        from ..models.document import Document, DocumentStatus
         from .registry_client import RegistryError, get_registry_client
 
+        registry = get_registry_client()
         try:
-            entries, total = await get_registry_client().resolve_candidates(
+            entries, total = await registry.resolve_candidates(
                 namespace, "documents", value,
             )
         except RegistryError:
@@ -2899,17 +2905,7 @@ class ValidationService:
         if not entries:
             return None, []
 
-        ids = [e["entry_id"] for e in entries]
-        rows = await Document.find({"document_id": {"$in": ids}}).to_list()
-        latest: dict[str, Any] = {}
-        for row in rows:
-            held = latest.get(row.document_id)
-            if held is None or (
-                (row.status == DocumentStatus.ACTIVE, row.version)
-                > (held.status == DocumentStatus.ACTIVE, held.version)
-            ):
-                latest[row.document_id] = row
-        docs = [latest[i] for i in ids if i in latest]
+        docs = await self._latest_documents([e["entry_id"] for e in entries])
         if total == 1 and len(docs) == 1:
             return docs[0], []
 
@@ -2917,6 +2913,16 @@ class ValidationService:
         if target_templates:
             allowed = await self._allowed_template_ids(target_templates, namespace)
             survivors = [d for d in docs if d.template_id in allowed]
+            if total > len(entries) and allowed:
+                try:
+                    narrowed, narrowed_total = await registry.resolve_candidates(
+                        namespace, "documents", value, template_ids=sorted(allowed),
+                    )
+                except RegistryError:
+                    return None, []
+                if narrowed:
+                    entries, total = narrowed, narrowed_total
+                    docs = survivors = await self._latest_documents([e["entry_id"] for e in entries])
         if len(survivors) == 1 and total == len(entries):
             return survivors[0], []
 
@@ -2929,6 +2935,23 @@ class ValidationService:
             }
             for d in (survivors or docs)
         ]
+
+    @staticmethod
+    async def _latest_documents(ids: list[str]) -> list[Any]:
+        """The highest version of each document (an active row before an
+        inactive one), in the order of ``ids``."""
+        from ..models.document import Document, DocumentStatus
+
+        rows = await Document.find({"document_id": {"$in": ids}}).to_list()
+        latest: dict[str, Any] = {}
+        for row in rows:
+            held = latest.get(row.document_id)
+            if held is None or (
+                (row.status == DocumentStatus.ACTIVE, row.version)
+                > (held.status == DocumentStatus.ACTIVE, held.version)
+            ):
+                latest[row.document_id] = row
+        return [latest[i] for i in ids if i in latest]
 
     async def _resolve_term_reference(
         self,

@@ -2325,9 +2325,11 @@ async def lookup_candidates(
     against the values of each entry's primary key and active synonyms
     (inactive synonyms belong to retired entities and resolve nothing), in
     creation order. `total` counts every match in the namespaces the caller
-    may read; `truncated` says more exist than `limit` returned. A caller
-    that needs one entity qualifies the value (a composite-key lookup, a
-    canonical ID) or narrows the candidates itself.
+    may read; `truncated` says more exist than `limit` returned. With
+    `template_ids`, only entries whose primary key names one of them match,
+    so `total` and the limit apply among those. A caller that needs one
+    entity qualifies the value (a composite-key lookup, a canonical ID) or
+    narrows the candidates.
     """
     results: list[LookupCandidatesResponse] = []
     access = NamespaceAccess(identity)
@@ -2367,6 +2369,8 @@ async def lookup_candidates(
                 continue
 
             by_value = {**query, "search_values": item.value}
+            if item.template_ids is not None:
+                by_value["primary_composite_key.template_id"] = {"$in": item.template_ids}
             if not item.namespace:
                 # A named namespace was decided above, and allows() answers
                 # it from the same per-request record: asking again could

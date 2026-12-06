@@ -527,9 +527,11 @@ class RegistryClientBase:
         entity_type: str | None,
         value: str,
         limit: int = 20,
+        template_ids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Every entry a value resolves to, via
         POST /api/registry/entries/lookup/candidates: ``(candidates, total)``.
+        With ``template_ids``, only documents of those templates match.
 
         An exact entry ID is the only candidate; otherwise the value is
         matched against every active key's values, as by-id's search_values
@@ -540,6 +542,8 @@ class RegistryClientBase:
         RegistryUnavailableError: an outage is not "no candidates".
         """
         item: dict[str, Any] = {"value": value, "limit": limit}
+        if template_ids is not None:
+            item["template_ids"] = template_ids
         if namespace:
             item["namespace"] = namespace
         if entity_type:
