@@ -77,8 +77,9 @@ router.post('/api/ask', async (req, res) => {
   }
 })
 
-// --- Runtime config (admin-only): set/rotate the Anthropic key without a
-// redeploy. requireAdmin gates on ADMIN_GROUPS; open in dev mode. ---
+// --- Runtime config (admin-only): choose the askBar's model (provider,
+// endpoint, model, key) without a redeploy. requireAdmin gates on
+// ADMIN_GROUPS; open in dev mode. ---
 router.use('/api/config', requireAdmin(), configRoutes)
 
 // --- User info (for authenticated apps) ---
@@ -118,7 +119,7 @@ app.use('/', router)
 // Listen first, then connect the askBar agent in the background: the MCP
 // session serves only /api/ask, so a platform that is still starting must not
 // keep the server from coming up. /api/health stays locally answerable; agent
-// readiness is reported by /api/config/anthropic-key (agentReady, agentState).
+// readiness is reported by /api/config/llm (agentReady, agentState).
 async function main() {
   await initAuth()
   app.listen(PORT, () => {

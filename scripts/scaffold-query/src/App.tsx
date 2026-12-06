@@ -37,7 +37,7 @@ export default function App() {
     <BrowserRouter basename={BASENAME}>
       <Routes>
         <Route path="/" element={<HomePage />} />
-        {/* Admin-only runtime config — set/rotate the Anthropic key.
+        {/* Admin-only runtime config — choose the askBar's model.
             The server gates /api/config with requireAdmin; non-admins see a
             "forbidden" message rather than the form. */}
         <Route path="/settings" element={<SettingsPage />} />

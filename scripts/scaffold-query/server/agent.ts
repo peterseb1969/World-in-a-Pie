@@ -3,10 +3,19 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import Anthropic from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
 import { readFileSync, writeFileSync, chmodSync } from 'fs'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { backoffMs, errorStatus, retryDecision } from './lib/agent-retry.js'
+import { runAgentLoop } from './lib/agent-loop.js'
+import {
+  anthropicProvider, openAICompatibleProvider, probeProvider, PROVIDERS,
+  type Message, type Provider, type ProviderName, type ToolSpec,
+} from './lib/llm.js'
+import {
+  candidateSettings, keyFileVar, resolveLlm, settingsProblem, type LlmSettings,
+} from './lib/llm-config.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -28,9 +37,9 @@ function readKeyFile(path: string | undefined): string {
 // The connected MCP client, set only once connect + listTools have succeeded, so
 // "non-null" means "usable". agentState says why it is null otherwise.
 let mcpClient: Client | null = null
-let agentState: 'no-key' | 'connecting' | 'ready' | 'failed' = 'no-key'
+let agentState: 'not-configured' | 'connecting' | 'ready' | 'failed' = 'not-configured'
 let agentError = ''
-let mcpTools: Anthropic.Tool[] = []
+let mcpTools: ToolSpec[] = []
 let systemPrompt = ''
 
 // Read env vars lazily — module-level reads race with dotenv in ESM
@@ -40,7 +49,6 @@ const env = () => ({
   MCP_PYTHON: process.env.MCP_PYTHON || '',
   MCP_CWD: process.env.MCP_CWD || '',
   MCP_MODULE: process.env.MCP_MODULE || 'wip_mcp',
-  CLAUDE_MODEL: process.env.CLAUDE_MODEL || 'claude-haiku-4-5',
   WIP_NAMESPACE: process.env.WIP_NAMESPACE || '',
   // HTTP/SSE transports need to carry the API key on every
   // request. The MCP SDK's transports don't auto-read process.env — they take
@@ -51,93 +59,112 @@ const env = () => ({
   SESSION_TTL_MS: parseInt(process.env.SESSION_TTL_MINUTES || '30') * 60_000,
 })
 
-// ---------- Anthropic key resolution ----------
-// process.env is frozen at process start, so an env-only key can't be rotated
-// without a redeploy. Resolve in priority order so the key is settable in a
-// running app: runtime override (set via the admin /api/config endpoint) → key
-// file (ANTHROPIC_API_KEY_FILE, mirroring the WIP apiKeyFile pattern)
-// → env. The key is a secret — it is never written to a WIP document and never
-// returned to a caller (only configured/source/last-4 are exposed).
+// ---------- Model configuration ----------
+// Which model answers the askBar: provider, endpoint, model and key, resolved
+// by lib/llm-config.ts (runtime setting → LLM_SETTINGS_FILE → environment →
+// default). process.env is frozen at process start, so the runtime setting is
+// what lets an admin change the model in a running app (/settings).
 //
-// Multi-replica note: runtimeKeyOverride is per-process. With ANTHROPIC_API_KEY_FILE
-// on a SHARED persistent volume, other replicas pick up a rotated key via
-// keyFromFile() on their next resolve (the file is read fresh each call). Without
-// a shared file a UI-set key applies only to the replica that served the POST
-// until restart — so declare ANTHROPIC_API_KEY_FILE on a persistent mount
-// (see .env.example and the wip-app.yaml guidance in CLAUDE.md).
-let runtimeKeyOverride: string | null = null
+// The key is a secret: it is never written to a WIP document or to the
+// settings file, and never returned to a caller (only configured/source/
+// last-4). With a key file on a SHARED persistent volume, other replicas pick
+// up a rotated key on their next resolve (the file is read fresh each call);
+// runtime settings are per-process, so declare LLM_SETTINGS_FILE (and the key
+// file) on a persistent mount for them to survive a restart.
+let runtimeLlm: Partial<LlmSettings> | null = null
+const runtimeKeys: Partial<Record<ProviderName, string>> = {}
 
-function keyFromFile(): string {
-  const f = process.env.ANTHROPIC_API_KEY_FILE
-  if (!f) return ''
+function readText(path: string): string | null {
   try {
-    return readFileSync(f, 'utf-8').trim()
+    return readFileSync(path, 'utf-8')
   } catch {
-    return ''
+    return null
   }
 }
 
-function anthropicKey(): string {
-  return runtimeKeyOverride || keyFromFile() || process.env.ANTHROPIC_API_KEY || ''
+function resolveNow() {
+  return resolveLlm(runtimeLlm, runtimeKeys, process.env, readText)
 }
 
-function keySource(): 'override' | 'file' | 'env' | 'none' {
-  if (runtimeKeyOverride) return 'override'
-  if (keyFromFile()) return 'file'
-  if (process.env.ANTHROPIC_API_KEY) return 'env'
-  return 'none'
+// The SDK clients are built here and only here; the loop and the adapters
+// (lib/llm.ts) never import them.
+function buildProvider(settings: LlmSettings, key: string): Provider {
+  if (settings.provider === 'anthropic') {
+    return anthropicProvider(
+      new Anthropic({ apiKey: key, ...(settings.baseUrl ? { baseURL: settings.baseUrl } : {}) }),
+      settings.model,
+    )
+  }
+  // A local endpoint usually takes no key, but the SDK requires one.
+  return openAICompatibleProvider(
+    new OpenAI({ baseURL: settings.baseUrl, apiKey: key || 'not-needed' }),
+    settings.model,
+  )
 }
 
-// Masked status only — the key value is never returned to a caller.
-export function getKeyStatus() {
-  const key = anthropicKey()
+// Status for /settings. The key is masked: configured, source, last 4.
+export function getLlmStatus() {
+  const r = resolveNow()
   return {
-    configured: !!key,
-    source: keySource(),
-    last4: key ? key.slice(-4) : null,
-    agentReady: mcpClient !== null,
+    provider: r.settings.provider,
+    baseUrl: r.settings.baseUrl || null,
+    model: r.settings.model || null,
+    sources: r.sources,
+    key: { configured: !!r.key, last4: r.key ? r.key.slice(-4) : null },
+    problem: r.problem,
+    agentReady: mcpClient !== null && !r.problem,
     agentState,
     agentError: agentError || null,
   }
 }
 
-// Cheap liveness probe — confirm a key actually authenticates before accepting it.
-export async function validateKey(key: string): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const probe = new Anthropic({ apiKey: key })
-    await probe.messages.create({
-      model: env().CLAUDE_MODEL,
-      max_tokens: 1,
-      messages: [{ role: 'user', content: 'ping' }],
-    })
-    return { ok: true }
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'validation failed' }
-  }
+export interface LlmChange {
+  provider?: string
+  baseUrl?: string
+  model?: string
+  key?: string
+  persist?: boolean
 }
 
-// Set the key in the running app. Updates the in-memory override and, when
-// persist is set and ANTHROPIC_API_KEY_FILE is configured, writes the key file
-// 0600 so it survives a restart (and is picked up by file-resolve). If the agent
-// is not connected (no key at boot, or a rejected WIP key), start connecting it
-// in the background so /api/ask comes alive once it is.
-export async function setAnthropicKey(
-  key: string,
-  opts: { persist?: boolean } = {},
-): Promise<ReturnType<typeof getKeyStatus> & { persisted: boolean }> {
-  runtimeKeyOverride = key
-  let persisted = false
-  const f = process.env.ANTHROPIC_API_KEY_FILE
-  if (opts.persist && f) {
-    writeFileSync(f, key, { mode: 0o600 })
-    // writeFileSync's mode only applies when CREATING the file; an existing key
-    // file keeps its prior perms. chmod explicitly so a rotation always lands at
-    // 0600 regardless of how the file got there.
-    chmodSync(f, 0o600)
-    persisted = true
+// Apply a change from /settings: build the candidate from the current
+// settings and the change, probe it (one completion with one tool), and only
+// then apply it. With persist, the endpoint and model go to LLM_SETTINGS_FILE
+// and a new key to the provider's key file (0600), when those are configured.
+export async function applyLlmChange(
+  change: LlmChange,
+): Promise<{ ok: true; status: ReturnType<typeof getLlmStatus>; persisted: string[] } | { ok: false; error: string }> {
+  const candidate = candidateSettings(resolveNow().settings, change, process.env)
+  const provider = candidate.provider
+  if (!PROVIDERS.includes(provider)) {
+    return { ok: false, error: `unknown provider '${provider}' — use ${PROVIDERS.join(' or ')}` }
+  }
+  const key = change.key || resolveLlm({ provider }, runtimeKeys, process.env, readText).key
+  const problem = settingsProblem(candidate, key)
+  if (problem) return { ok: false, error: problem }
+
+  const probe = await probeProvider(buildProvider(candidate, key))
+  if (!probe.ok) return { ok: false, error: `The model did not answer: ${probe.error}` }
+
+  runtimeLlm = candidate
+  if (change.key) runtimeKeys[provider] = change.key
+  const persisted: string[] = []
+  if (change.persist !== false) {
+    const settingsFile = process.env.LLM_SETTINGS_FILE
+    if (settingsFile) {
+      writeFileSync(settingsFile, JSON.stringify(candidate, null, 2) + '\n')
+      persisted.push('settings')
+    }
+    const keyFile = process.env[keyFileVar(provider)]
+    if (change.key && keyFile) {
+      writeFileSync(keyFile, change.key, { mode: 0o600 })
+      // writeFileSync's mode only applies when CREATING the file; chmod so a
+      // rotation always lands at 0600 however the file got there.
+      chmodSync(keyFile, 0o600)
+      persisted.push('key')
+    }
   }
   if (!mcpClient) startAgent()
-  return { ...getKeyStatus(), persisted }
+  return { ok: true, status: getLlmStatus(), persisted }
 }
 
 // Only expose read/query tools — no create, delete, or admin tools
@@ -172,7 +199,8 @@ const ALLOWED_TOOLS = new Set([
 // ---------- Session management ----------
 
 interface Session {
-  messages: Anthropic.MessageParam[]
+  // Neutral messages (lib/llm.ts), so a session survives a change of provider.
+  messages: Message[]
   lastAccess: number
 }
 
@@ -244,9 +272,10 @@ function createTransport() {
 // a rejected key (401/403) stops and is reported. Safe to call more than once.
 let agentLoop: Promise<void> | null = null
 export function startAgent(): void {
-  if (!anthropicKey()) {
-    agentState = 'no-key'
-    console.warn('⚠ No Anthropic key (env/file/override) — /api/ask unavailable until one is set via /settings')
+  const problem = resolveNow().problem
+  if (problem) {
+    agentState = 'not-configured'
+    console.warn(`⚠ No model configured (${problem}) — /api/ask unavailable until one is set via /settings`)
     return
   }
   if (agentLoop || mcpClient) return
@@ -296,7 +325,7 @@ async function connectAgent() {
     .map(t => ({
       name: t.name,
       description: t.description || '',
-      input_schema: t.inputSchema as Anthropic.Tool['input_schema'],
+      parameters: (t.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
     }))
 
   // Surface ALLOWED_TOOLS drift loudly. Each MCP-server tool
@@ -347,11 +376,12 @@ export async function ask(
   question: string,
   sessionId?: string,
 ): Promise<{ answer: string; toolCalls: number; sessionId: string }> {
-  if (!mcpClient) {
+  const llm = resolveNow()
+  if (!mcpClient || llm.problem) {
     const why =
-      agentState === 'connecting' ? 'the assistant is still connecting to WIP — try again shortly'
-      : agentState === 'failed' ? `the assistant could not connect to WIP: ${agentError}`
-      : 'no Anthropic key is set — add one in Settings'
+      llm.problem ? `the assistant has no model to answer with: ${llm.problem} — set one in Settings`
+      : agentState === 'connecting' ? 'the assistant is still connecting to WIP — try again shortly'
+      : `the assistant could not connect to WIP: ${agentError}`
     throw Object.assign(new Error(why), { status: 503 })
   }
 
@@ -362,94 +392,28 @@ export async function ask(
     sessions.set(id, session)
   }
   session.lastAccess = Date.now()
-
-  // Add user message
   session.messages.push({ role: 'user', content: question })
 
   const e = env()
-  const anthropic = new Anthropic({ apiKey: anthropicKey() })
-  let totalToolCalls = 0
-
-  for (let turn = 0; turn < e.MAX_TURNS; turn++) {
-    const response = await anthropic.messages.create({
-      model: e.CLAUDE_MODEL,
-      max_tokens: 4096,
-      // Prompt caching on the static blocks. The system prompt and
-      // tool definitions don't change across turns within a session; marking
-      // them as cache breakpoints lets turn 2+ within the 5-minute TTL hit
-      // cache instead of re-reading the same tokens. The cache_control on
-      // the LAST tool definition extends caching across the whole tools array.
-      system: [
-        { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } },
-      ],
-      tools: mcpTools.map((t, idx, arr) =>
-        idx === arr.length - 1
-          ? { ...t, cache_control: { type: 'ephemeral' } }
-          : t
-      ),
-      messages: session.messages,
-    })
-
-    if (response.stop_reason === 'end_turn' || response.stop_reason !== 'tool_use') {
-      // Extract text from response
-      const answer = response.content
-        .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-        .map(b => b.text)
-        .join('\n')
-
-      session.messages.push({ role: 'assistant', content: response.content })
-      return { answer, toolCalls: totalToolCalls, sessionId: id }
-    }
-
-    // Handle tool calls
-    const toolResults: Anthropic.ToolResultBlockParam[] = []
-
-    for (const block of response.content) {
-      if (block.type !== 'tool_use') continue
-      totalToolCalls++
-
-      const args = block.input as Record<string, unknown>
-
-      // Inject namespace if configured and the tool accepts it
-      if (e.WIP_NAMESPACE && 'namespace' in (args || {})) {
-        args.namespace = e.WIP_NAMESPACE
-      } else if (e.WIP_NAMESPACE && args && !('namespace' in args)) {
-        // Only inject if the tool likely accepts namespace
-        const toolDef = mcpTools.find(t => t.name === block.name)
-        const props = (toolDef?.input_schema as any)?.properties || {}
-        if ('namespace' in props) {
-          args.namespace = e.WIP_NAMESPACE
-        }
+  const client = mcpClient
+  const { answer, toolCalls } = await runAgentLoop({
+    provider: buildProvider(llm.settings, llm.key),
+    system: systemPrompt,
+    tools: mcpTools,
+    history: session.messages,
+    maxTurns: e.MAX_TURNS,
+    async callTool(name, args) {
+      // Inject the namespace when one is configured and the tool takes it.
+      if (e.WIP_NAMESPACE) {
+        const props = (mcpTools.find(t => t.name === name)?.parameters as any)?.properties || {}
+        if ('namespace' in args || 'namespace' in props) args.namespace = e.WIP_NAMESPACE
       }
-
-      try {
-        const result = await mcpClient!.callTool({ name: block.name, arguments: args })
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: block.id,
-          content: typeof result.content === 'string'
-            ? result.content
-            : JSON.stringify(result.content),
-          is_error: result.isError === true,
-        })
-      } catch (err: any) {
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: block.id,
-          content: `Tool error: ${err.message}`,
-          is_error: true,
-        })
+      const result = await client.callTool({ name, arguments: args })
+      return {
+        content: typeof result.content === 'string' ? result.content : JSON.stringify(result.content),
+        isError: result.isError === true,
       }
-    }
-
-    // Feed tool results back
-    session.messages.push({ role: 'assistant', content: response.content })
-    session.messages.push({ role: 'user', content: toolResults })
-  }
-
-  return {
-    answer: 'Reached maximum number of tool-call turns. Try a more specific question.',
-    toolCalls: totalToolCalls,
-    sessionId: id,
-  }
+    },
+  })
+  return { answer, toolCalls, sessionId: id }
 }
