@@ -23,7 +23,7 @@ from ..models.api_models import (
 from ..models.term import Term, TermName
 from ..models.term_relation import TermRelation
 from ..models.terminology import Terminology, TerminologyMetadata
-from .errors import DefStoreError
+from .errors import DefStoreError, UpstreamFetchError
 from .import_plan import (
     IMPORTED_DEPRECATION_REASON,
     ImportItem,
@@ -50,6 +50,25 @@ def _flag_differences(terminology_data: dict[str, Any], existing: Terminology) -
         for flag in _TERMINOLOGY_FLAGS
         if flag in terminology_data and terminology_data[flag] != getattr(existing, flag)
     }
+
+
+async def _fetch_url(url: str) -> Any:
+    """GET ``url``, following up to 5 redirects. An error status, an
+    unreachable remote or too many redirects raise UpstreamFetchError
+    naming the URL."""
+    import httpx
+
+    async with httpx.AsyncClient(follow_redirects=True, max_redirects=5) as client:
+        try:
+            response = await client.get(url)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            raise UpstreamFetchError(
+                f"Fetching {url} failed: the remote answered {e.response.status_code}"
+            ) from e
+        except httpx.RequestError as e:
+            raise UpstreamFetchError(f"Fetching {url} failed: {type(e).__name__}: {e!s}") from e
+    return response
 
 
 async def _term_ids_by_value(terminology_id: str, values: set[str]) -> dict[str, str]:
@@ -790,9 +809,14 @@ class ImportExportService:
         """
         Import terminology from a URL.
 
+        Redirects are followed, up to 5. A remote that answers an error
+        status, or cannot be reached, raises UpstreamFetchError naming the
+        URL. A format other than json or csv, and an OBO Graph JSON body
+        (which /import-ontology imports), raise ValueError.
+
         Args:
             url: URL to fetch data from
-            format: Expected format (json, csv)
+            format: Expected format: json (WIP's terminology export) or csv
             options: Import options
             namespace: Destination namespace (required for CSV; for JSON it
                 wins over the payload's terminology.namespace)
@@ -800,22 +824,25 @@ class ImportExportService:
         Returns:
             Import results
         """
-        import httpx
+        if format not in ("json", "csv"):
+            raise ValueError(f"Unknown format {format!r}: use json or csv")
 
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url)
-            response.raise_for_status()
-
-            if format == "json":
-                data = response.json()
-            else:
-                # CSV - wrap in expected structure
-                data = {
-                    "csv_content": response.text,
-                    "terminology_value": options.get("terminology_value") if options else None,
-                    "terminology_label": options.get("terminology_label") if options else None,
-                    "column_mapping": options.get("column_mapping") if options else None,
-                }
+        response = await _fetch_url(url)
+        if format == "json":
+            data = response.json()
+            if isinstance(data, dict) and "graphs" in data and "terminology" not in data:
+                raise ValueError(
+                    f"{url} holds OBO Graph JSON, which this route does not import: "
+                    "download it and POST it to /import-export/import-ontology"
+                )
+        else:
+            # CSV - wrap in expected structure
+            data = {
+                "csv_content": response.text,
+                "terminology_value": options.get("terminology_value") if options else None,
+                "terminology_label": options.get("terminology_label") if options else None,
+                "column_mapping": options.get("column_mapping") if options else None,
+            }
 
         return await ImportExportService.import_terminology(data, format, options, namespace=namespace)
 

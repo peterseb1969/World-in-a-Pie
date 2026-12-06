@@ -16,7 +16,7 @@ from wip_auth import (
     resolve_or_404,
 )
 
-from ..services.errors import error_fields
+from ..services.errors import UpstreamFetchError, error_fields
 from ..services.import_export import ImportExportService
 from .auth import require_api_key
 
@@ -363,8 +363,14 @@ async def import_ontology(
     summary="Import from URL"
 )
 async def import_from_url(
-    url: str = Query(..., description="URL to fetch terminology from"),
-    format: str = Query("json", description="Expected format: json, csv"),
+    url: str = Query(..., description="URL to fetch terminology from; redirects are followed (up to 5)"),
+    format: str = Query(
+        "json",
+        description=(
+            "Format of the fetched body: json (WIP's terminology export format) "
+            "or csv. OBO Graph JSON is not imported here: POST it to /import-ontology"
+        ),
+    ),
     terminology_value: str | None = Query(None, description="Value for CSV import"),
     terminology_label: str | None = Query(None, description="Label for CSV import"),
     column_mapping: str | None = Query(
@@ -411,7 +417,11 @@ async def import_from_url(
     """
     Import a terminology from a URL.
 
-    Fetches the data from the URL and imports it.
+    Fetches the data from the URL, following up to 5 redirects, and imports
+    it. The body must be WIP's terminology export format (format=json) or
+    CSV. An ontology in OBO Graph JSON is imported through /import-ontology:
+    download it and POST it there. A remote that answers an error status or
+    cannot be reached is answered 502, naming the URL.
 
     For very large imports (100k+ terms), you may need to tune the batch sizes:
     - `batch_size`: Controls MongoDB batch size (default 1000)
@@ -459,5 +469,7 @@ async def import_from_url(
         fields = error_fields(e)
         status = 409 if fields["error_code"] == "already_exists" else 400
         raise HTTPException(status_code=status, detail=fields["error"]) from e
+    except UpstreamFetchError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Import failed: {e!s}") from e

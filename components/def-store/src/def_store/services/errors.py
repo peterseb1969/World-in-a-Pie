@@ -27,6 +27,12 @@ class DefStoreError(ValueError):
         self.details: dict[str, Any] | None = {"rule": rule} if rule else None
 
 
+class UpstreamFetchError(Exception):
+    """A URL def-store was asked to fetch could not be read: the remote
+    answered an error status, or could not be reached. Not a ValueError:
+    the request was well formed, the other side failed."""
+
+
 def error_fields(exc: Exception) -> dict[str, Any]:
     """The error, error_code and details of a per-item bulk result for ``exc``."""
     # Imported here: these modules import this one.
