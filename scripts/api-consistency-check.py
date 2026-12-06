@@ -291,10 +291,11 @@ PERMISSION_CONDITIONAL_GATE_FUNCTIONS = {
     ),
 }
 
-# Calls that build a door's not-found answer, for a door whose miss is a
-# response body rather than an HTTP error (a validation outcome, a rejected
-# item). Each is a fixed failure that quotes only the id the caller sent, so
-# the path that answers with it carries nothing of any stored entity — the
+# Calls that build an answer carrying nothing stored: a door's not-found
+# answer, for a door whose miss is a response body rather than an HTTP error
+# (a validation outcome, a rejected item), or a redirect built from the
+# request's own URL. Each quotes only what the caller sent, so the path that
+# answers with it carries nothing of any stored entity — the
 # scan may treat it like an empty return. The bodies are written by hand at
 # the cited place, so the claim is checkable; it is not a waiver of any gate:
 # a listed helper is still an answer, and a door that reaches a *data* answer
@@ -305,6 +306,10 @@ MISS_ANSWER_FUNCTIONS = {
         "template_id=<the submitted id>, errors=[one ValidationError with "
         "code='not_found']) — the /validate door's answer for an id that names "
         "no template, and for one its caller cannot see.",
+    "search_route_redirect":
+        "def_store api/terms.py: RedirectResponse(<the request's own path "
+        "without its trailing slash> + <its own query>, 307) — get_term's "
+        "answer to `/terms/search/` without terminology=, which names no term.",
 }
 
 

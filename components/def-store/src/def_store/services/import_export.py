@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable
 from datetime import UTC, datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeGuard
 
 from wip_auth.csv_cells import escape_cell, unescape_cell
 
@@ -215,7 +215,7 @@ def _csv_column_mapping(mapping: Any, headers: list[str]) -> dict[str, str]:
     return mapping
 
 
-def _is_str_map(mapping: Any) -> bool:
+def _is_str_map(mapping: Any) -> TypeGuard[dict[str, str]]:
     return isinstance(mapping, dict) and all(
         isinstance(k, str) and isinstance(v, str) for k, v in mapping.items())
 

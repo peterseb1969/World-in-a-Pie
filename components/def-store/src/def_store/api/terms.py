@@ -451,6 +451,17 @@ async def search_terms(
     )
 
 
+def search_route_redirect(request: Request) -> RedirectResponse:
+    """The 307 from `/terms/search/` to `/terms/search`, keeping the query.
+
+    Built only from the request's own path and query, so it carries nothing
+    stored and needs no permission gate. The location is relative, so the
+    client resolves it against the URL it asked for: it needs no forwarded
+    header to carry the right scheme."""
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(request.url.path.rstrip("/") + query, status_code=307)
+
+
 @router.get(
     "/terms/{term_id:path}",
     response_model=TermResponse,
@@ -477,10 +488,7 @@ async def get_term(
         # lands here rather than on the framework's trailing-slash redirect to
         # `/terms/search`. Without terminology= it names no term, so it gets
         # that redirect; with terminology= it is an opaque value like any other.
-        # The location is relative, so the client resolves it against the URL it
-        # asked for: it needs no forwarded header to carry the right scheme.
-        query = f"?{request.url.query}" if request.url.query else ""
-        return RedirectResponse(request.url.path.rstrip("/") + query, status_code=307)
+        return search_route_redirect(request)
     raw_id = term_id
     if terminology is not None:
         # Field-form door: the identifier is the raw value, uninterpreted

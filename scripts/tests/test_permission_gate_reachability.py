@@ -542,6 +542,15 @@ def test_parent_lookup_that_gates_only_when_it_finds_a_row_is_reported():
             await check_readable(identity, existing.namespace, "Template not found")
             return await TemplateService.validate_template(template_id)
     """, id="listed-miss-answer-before-gate"),
+    pytest.param("""
+        @router.get("/terms/{term_id:path}")
+        async def ok_listed_redirect(request: Request, term_id: str, identity: str = Depends(require_api_key)):
+            if term_id == "search/":
+                return search_route_redirect(request)
+            term = await TerminologyService.get_term(term_id=term_id)
+            await check_readable(identity, term.namespace, "Term not found")
+            return term
+    """, id="listed-redirect-before-gate"),
     pytest.param(f"""
         @router.get("/list")
         async def ok_match_catch_all(kind: str, identity: str = Depends(require_api_key)):
