@@ -570,6 +570,13 @@ namespace's own schema ("<namespace>"."doc_<value>").
 This enables SQL queries for aggregation, cross-template JOINs, and analytics
 that the document API does not support.
 
+A reference field's column holds the value as submitted, which may be a synonym
+or an identity value. Its `<field>_ref_id` column holds the canonical id it
+resolved to: join on that, e.g. `doc_city.country_ref_id =
+doc_country.document_id`. A term field likewise has `<field>_term_id`. A
+reference inside an array or an object field has no column of its own: every
+resolved reference of the document is in its `references_json` column.
+
 Key tools:
 - list_report_tables — discover available tables and their columns
 - run_report_query — execute SQL (SELECT only) with parameterised queries
@@ -1327,7 +1334,9 @@ You **cannot** create, modify, or delete anything. All tools are read-only.
   in whatever case the writer used); case handling is set per terminology.
   Do not guess the spelling: look the term up (`search_terms`, `list_terms`)
   and, in SQL, filter on the `<field>_term_id` column with its term_id.
-- Reference fields store entity IDs — use `get_document` to resolve them to full details.
+- A reference field also holds the value as submitted (an id, a synonym or an
+  identity value). In SQL, join on its `<field>_ref_id` column, the canonical id
+  it resolved to; `get_document` reads the referenced document.
 - For aggregations, cross-template JOINs, or analytics, use `run_report_query` with SQL.
   - Each namespace is its own PostgreSQL schema; a table is `"<namespace>"."doc_<value>"`.
     Pass `namespace=` to `run_report_query` so unqualified names like `doc_patient`
@@ -1563,7 +1572,10 @@ async def _build_data_model_markdown(namespace: str | None = None) -> str:
         "- A term field holds the value as submitted (any of the term's names, any case); "
         "look the term up with `search_terms` and, in SQL, filter on `<field>_term_id`."
     )
-    lines.append("- Reference fields store entity IDs — use `get_document` to resolve.")
+    lines.append(
+        "- A reference field holds the value as submitted; in SQL, join on its "
+        "`<field>_ref_id` column (the canonical id it resolved to)."
+    )
     lines.append("- Use `run_report_query` for SQL aggregations, JOINs, and analytics.")
     lines.append(
         "- PostgreSQL tables live per-namespace: `\"<namespace>\".\"doc_<value>\"`. "
@@ -4769,8 +4781,10 @@ async def run_report_query(
             physical rows live in per-version tables doc_<value>__v<N>, one
             per template version — query those directly only when you need a
             version's exact shape. Term fields have two columns: {field}
-            (value) and {field}_term_id. Use list_report_tables() first to
-            discover entities, their version tables, and columns.
+            (value) and {field}_term_id. Reference fields too: {field} (as
+            submitted) and {field}_ref_id (the id it resolved to; join on
+            it). Use list_report_tables() first to discover entities, their
+            version tables, and columns.
         params: Optional list of parameter values for $1, $2, etc. placeholders.
         max_rows: Maximum rows to return (default 1000).
         namespace: When set, the query runs with the search_path pointed at that

@@ -108,7 +108,7 @@ TYPE_MAPPING: dict[FieldType, str] = {
     FieldType.DATE: "DATE",
     FieldType.DATETIME: "TIMESTAMP WITH TIME ZONE",
     FieldType.TERM: "TEXT",  # Store the value; term_id stored separately
-    FieldType.REFERENCE: "TEXT",  # Store the reference ID
+    FieldType.REFERENCE: "TEXT",  # Store the value; the resolved id stored separately
     FieldType.FILE: "TEXT",  # Store the file_id; additional columns for metadata
     FieldType.OBJECT: "JSONB",  # Fallback if not flattened
     FieldType.ARRAY: "JSONB",  # Fallback if not flattened
@@ -466,8 +466,10 @@ class SchemaManager:
                 columns.append((f"{col_name}_content_type", "TEXT"))
 
         elif field.type == FieldType.REFERENCE:
-            # Reference fields store the referenced ID
+            # Reference fields get two columns: the value as submitted, and
+            # the canonical id it resolved to (the column a join uses)
             columns.append((col_name, "TEXT"))
+            columns.append((f"{col_name}_ref_id", "TEXT"))
 
         elif field.type == FieldType.OBJECT:
             # Objects are stored as JSONB (flattening handled by transformer)
@@ -526,7 +528,7 @@ class SchemaManager:
         "document_id", "namespace", "template_id", "template_version", "version",
         REVISION_COLUMN, "status", "identity_hash", "created_at", "created_by",
         "updated_at", "updated_by", "data_json", "term_references_json",
-        "file_references_json",
+        "file_references_json", "references_json",
     })
     # Relationship templates also carry their endpoints' ids.
     RELATIONSHIP_COLUMNS: ClassVar[frozenset[str]] = frozenset({"source_ref_id", "target_ref_id"})
@@ -664,6 +666,7 @@ class SchemaManager:
             ("data_json", "JSONB"),
             ("term_references_json", "JSONB"),
             ("file_references_json", "JSONB"),
+            ("references_json", "JSONB"),
         ])
 
         # Phase 7 — relationship templates get explicit canonical-id columns
@@ -699,7 +702,15 @@ CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_status_idx')}" ON {quali
 CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'ns_identity_hash_idx')}" ON {qualified}(namespace, identity_hash);
 -- Containment lookups of the documents holding a term (referenced-by, term documents)
 CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'term_refs_idx')}" ON {qualified} USING GIN (term_references_json jsonb_path_ops);
+-- Containment lookups of the documents holding a reference (any type, any depth)
+CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'refs_idx')}" ON {qualified} USING GIN (references_json jsonb_path_ops);
 """
+        # Joins on a reference field's resolved id
+        for ref_col in self._ref_id_columns(fields, system):
+            ddl += (
+                f'CREATE INDEX IF NOT EXISTS "{index_name(table_name, f"{ref_col}_idx")}" '
+                f'ON {qualified}("{ref_col}");\n'
+            )
 
         # The created_at index only exists when metadata columns do — otherwise
         # it references a column that was excluded (include_metadata=False).
@@ -781,6 +792,42 @@ CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'target_ref_id_idx')}" ON {q
                 full_text_indexed=f.get("full_text_indexed"),
             ))
         return fields
+
+    def _ref_id_columns(self, fields: list[TemplateField], system: frozenset[str]) -> list[str]:
+        """The <field>_ref_id columns of these fields, named as the DDL names
+        them: one per top-level reference field."""
+        return [
+            f"data_{col}" if field.name in system else col
+            for field in fields
+            if field.type == FieldType.REFERENCE
+            for col, _col_type in self._generate_column_ddl(field)
+            if col == f"{self._safe_column(field.name)}_ref_id"
+        ]
+
+    async def _add_reference_columns(
+        self, conn: asyncpg.Connection, table_name: str, qualified: str,
+        fields: list[TemplateField], usage: str, existing_columns: set[str],
+    ) -> list[str]:
+        """Tables created before references reached reporting get the
+        references_json column and its GIN index, and an index on each
+        <field>_ref_id column the field loop has just added. Only what was
+        missing is executed and recorded."""
+        statements: list[str] = []
+        if "references_json" not in existing_columns:
+            statements += [
+                f'ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS "references_json" JSONB',
+                f'CREATE INDEX IF NOT EXISTS "{index_name(table_name, "refs_idx")}" '
+                f"ON {qualified} USING GIN (references_json jsonb_path_ops)",
+            ]
+        for ref_col in self._ref_id_columns(fields, self.system_columns(usage)):
+            if self._stored_identifier(ref_col) not in existing_columns:
+                statements.append(
+                    f'CREATE INDEX IF NOT EXISTS "{index_name(table_name, f"{ref_col}_idx")}" '
+                    f'ON {qualified}("{ref_col}")'
+                )
+        for sql in statements:
+            await conn.execute(sql)
+        return statements
 
     def expected_columns_for_template(
         self,
@@ -1284,6 +1331,10 @@ CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'target_ref_id_idx')}" ON {q
                         )
                         await conn.execute(idx_sql)
                         migrations.append(idx_sql)
+
+            migrations += await self._add_reference_columns(
+                conn, table_name, qualified, fields, usage, existing_columns,
+            )
 
             if migrations:
                 # Record the migration (keyed on namespace + template_value +

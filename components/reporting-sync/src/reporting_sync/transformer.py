@@ -205,6 +205,40 @@ def _resolved_reference_id(document: dict[str, Any], field: str) -> str | None:
     return None
 
 
+# The key of `resolved` that holds the canonical id, by reference type.
+_RESOLVED_ID_KEYS = {
+    "document": "document_id",
+    "term": "term_id",
+    "terminology": "terminology_id",
+    "template": "template_id",
+}
+
+
+def _top_level_resolution(ref: Any) -> tuple[str, str] | None:
+    """(field, canonical id) of one entry of a `references` array, when it is
+    a top-level single reference that carries its resolved id."""
+    if not isinstance(ref, dict):
+        return None
+    path = ref.get("field_path")
+    resolved = ref.get("resolved")
+    key = _RESOLVED_ID_KEYS.get(ref.get("reference_type") or "")
+    if not (isinstance(path, str) and key and isinstance(resolved, dict)):
+        return None
+    if "." in path or "[" in path:
+        return None
+    ref_id = _text_id(resolved.get(key))
+    return (path, ref_id) if ref_id else None
+
+
+def _resolved_ids_by_field(document: dict[str, Any]) -> dict[str, str]:
+    """{field: canonical id} for each top-level single reference in the
+    document's `references` array. An array item ("towns[0]") or a reference
+    inside an object field ("address.country") has no column of its own; it
+    stays in references_json."""
+    found = (_top_level_resolution(ref) for ref in document.get("references") or [])
+    return dict(pair for pair in found if pair)
+
+
 def _endpoint_ref_id(document: dict[str, Any], data: dict[str, Any], field: str) -> str | None:
     """The canonical document_id of an edge endpoint, or None when nothing says.
 
@@ -502,6 +536,7 @@ class DocumentTransformer:
                 - data (the actual document content)
                 - term_references
                 - file_references
+                - references (every resolved reference)
                 - created_at, created_by, updated_at, updated_by
             template: Template definition (required for field type resolution)
 
@@ -540,6 +575,7 @@ class DocumentTransformer:
         if fields.semantic:
             self._process_semantic_types(base_row, data, term_references, fields.semantic)
         self._add_term_id_columns(base_row, term_references)
+        self._add_reference_id_columns(base_row, document, fields)
         self._add_file_columns(base_row, file_references, fields)
         self._add_search_columns(base_row, template, data)
 
@@ -547,6 +583,7 @@ class DocumentTransformer:
         base_row["data_json"] = json.dumps(data)
         base_row["term_references_json"] = json.dumps(term_references_list)
         base_row["file_references_json"] = json.dumps(file_references_list)
+        base_row["references_json"] = json.dumps(document.get("references") or [])
 
         # Relationship templates carry source_ref_id and target_ref_id columns
         # holding the canonical document_id of each endpoint — from the event's
@@ -601,6 +638,18 @@ class DocumentTransformer:
             col_name = f"{self._safe_column_name(field_path)}_term_id"
             if col_name not in row:
                 row[col_name] = term_id
+
+    def _add_reference_id_columns(
+        self, row: dict[str, Any], document: dict[str, Any], fields: _FieldMaps,
+    ) -> None:
+        """A <field>_ref_id column for each top-level reference field: the
+        canonical id the value resolved to, or None when the document carries
+        no resolution for it. Written for every reference field, so a row
+        rewritten without the reference does not keep the old id."""
+        resolved = _resolved_ids_by_field(document)
+        for name, field_type in fields.types.items():
+            if field_type == "reference" and name not in fields.semantic:
+                row[f"{self._safe_column_name(name)}_ref_id"] = resolved.get(name)
 
     def _add_file_columns(
         self, row: dict[str, Any], file_references: dict[str, Any], fields: _FieldMaps,
