@@ -35,7 +35,7 @@ alias curlk='curl -k'
 
 ## 1. Bulk-First Convention
 
-**Every write endpoint accepts a JSON array. Single operations are `[item]`. Responses are always HTTP 200 with per-item results.**
+**Every endpoint that creates, updates or deletes entities accepts a JSON array. Single operations are `[item]`. These respond with HTTP 200 and per-item results. Other writes (lifecycle actions such as template activate, jobs, file upload, namespaces, API keys) are single-entity and answer with ordinary HTTP status codes.**
 
 ```json
 // Request body — always a JSON array

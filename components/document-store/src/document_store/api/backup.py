@@ -9,7 +9,7 @@ Endpoints
 ---------
 
 * ``POST /backup/namespaces/{namespace}/backup``
-    Create a backup job and kick off the export in a worker thread. Returns
+    Create a backup job and start the export as an asyncio task. Returns
     the initial :class:`BackupJobSnapshot` immediately (HTTP 202).
 * ``POST /backup/namespaces/{namespace}/restore``
     Multipart upload of an archive + form fields. The upload is streamed to
@@ -73,10 +73,10 @@ the job's terminal state and backup outputs are swept once older than
 Multi-worker note
 -----------------
 The in-process :mod:`asyncio.Queue` in
-:mod:`document_store.services.backup_service` is a worker-thread → event-loop
-bridge whose consumer task persists each progress event onto the ``BackupJob``
-MongoDB record; it is local to the uvicorn worker that started the job and is
-never read by any HTTP endpoint. Both GET /jobs/{job_id} and the SSE stream
+:mod:`document_store.services.backup_service` carries progress events from a
+job's asyncio task to the consumer task that persists each one onto the
+``BackupJob`` MongoDB record; it is local to the uvicorn worker that started
+the job and is never read by any HTTP endpoint. Both GET /jobs/{job_id} and the SSE stream
 read the persisted record (the SSE generator polls it every 500ms), so every
 endpoint here works from any worker — no session affinity required.
 """

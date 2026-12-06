@@ -118,7 +118,17 @@ def get_conventions() -> str:
     return """# WIP API Conventions
 
 ## Bulk-First: 200 OK Always
-WIP's write APIs accept arrays and return BulkResponse with per-item results.
+Creating, updating and deleting entities is bulk: terminologies, terms, term
+relations, templates, documents, files, and the Registry's entries, synonyms,
+grants and attachments. These writes accept arrays and return BulkResponse
+with per-item results and HTTP 200: an item's outcome is never the request's
+status. Only a request refused as a whole before any item is written (for
+example a malformed body, or a permission the caller lacks) gets an error
+status. Other writes are single-entity and answer with ordinary HTTP status
+codes: lifecycle actions (template
+activate, reactivate, cascade and endpoint widening; terminology restore),
+jobs (backup, restore, import, migrate, replay, maintenance passes), file
+upload and hard delete, namespaces and API keys.
 This MCP server handles the bulk envelope for you — single-item tool calls
 unwrap the response and return the result directly. Bulk tools (create_documents_bulk,
 create_templates_bulk, create_terminologies_bulk) return the full BulkResponse.
@@ -242,8 +252,11 @@ version). Per item:
   * no existing value → status='created' (version 1)
   * fully identical re-post → status='unchanged' (returns existing
     template_id/version — the idempotent bootstrap re-run, no parameter needed)
-  * any difference (schema or label/description/metadata) → status='updated',
-    is_new_version=true, version=N+1, with the structured schema diff in
+  * a difference in reporting config only → status='updated',
+    is_new_version=false: the current version is changed in place
+  * any other difference (schema or label/description/metadata) →
+    status='updated', is_new_version=true, version=N+1, with the structured
+    schema diff in
     details={added_optional, added_required, removed, changed_type,
     made_required, modified_existing, default_value_changed,
     parent_changed} as the loud report — never blocking. A version that
@@ -1037,8 +1050,12 @@ hard-delete a just-reserved, uncommitted entry bypassing the deletion_mode
 gate — a crash-recovery cleanup, not an agent-facing verb.
 
 ## 2. Template Versioning — Update Does NOT Replace
-Updating a template creates a new version. The OLD version stays active.
-Multiple versions coexist. New documents can be created against ANY active version.
+Updating a template's schema (fields, rules, label, description, metadata)
+creates a new version. The OLD version stays active. Multiple versions
+coexist. New documents can be created against ANY active version.
+Two changes are made in place instead, without a new version: a change to
+the reporting config only, and widening an edge type's endpoints with
+add_edge_type_endpoints (PoNIF #7).
 
 Trap: You update a template to fix a field. Both v1 and v2 are now active.
       Documents may still be created against v1 (from cache or explicit version).
@@ -1133,8 +1150,13 @@ identity_fields is non-breaking — see PoNIF #2's corollary; existing docs
 just receive the new field's value on next backfill.
 
 ## 4. Bulk-First — 200 OK Always
-All WIP write APIs return HTTP 200 even when individual items fail. Per-item
-status is in results[i].status (created, updated, unchanged, skipped, error).
+WIP's bulk writes (creating, updating and deleting terminologies, terms,
+term relations, templates, documents, files, Registry entries, synonyms,
+grants and attachments) return HTTP 200 even when individual items fail.
+Per-item status is in results[i].status (created, updated, unchanged,
+skipped, error). Other
+writes (lifecycle actions such as activate, jobs, file upload, namespaces,
+API keys) are single-entity and answer with ordinary HTTP status codes.
 
 Trap: You check the HTTP status, see 200, and assume success. Meanwhile,
       items silently failed validation inside the response body.

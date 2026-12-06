@@ -1,16 +1,16 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 wip://data-model sha256:4802d30bd20e2cfb reviewed:b321cae2
-wip://conventions § Bulk-First: 200 OK Always sha256:b4ebae4a0b03c35b reviewed:ad15744b
+wip://conventions § Bulk-First: 200 OK Always sha256:214b0b733c5ad590 reviewed:3d947845
 wip://conventions § Timeouts: a Timed-Out Write May Still Land sha256:38a8fce824029f07 reviewed:ad15744b
 wip://conventions § Partial Updates: update_document (PATCH) sha256:7eca0220b79bc99d reviewed:ad15744b
-wip://conventions § Idempotent Bootstrap (apps installing themselves) sha256:fbbc08c98a19c090 reviewed:ad15744b
+wip://conventions § Idempotent Bootstrap (apps installing themselves) sha256:53e1985a967da38b reviewed:3d947845
 wip://conventions § Soft Delete — Inactive Means Retired, Not Deleted sha256:be0be993b30c4ac4 reviewed:ad15744b
 wip://conventions § Identity & Versioning sha256:fd5c96e342cd8e33 reviewed:ad15744b
 wip://conventions § Namespaces & Authorization sha256:64f82a04606234e7 reviewed:846c745e
 wip://conventions § Ontology Relations sha256:e0895717e79cd785 reviewed:ad15744b
 wip://conventions § Template Cache sha256:f436476d4a4669f7 reviewed:ad15744b
 wip://conventions § Deleting, Re-creating and Merging sha256:db228566fe9977b3 reviewed:ad15744b
-docs/WIP_PoNIFs.md sha256:ceab9dd9f4cc6501 reviewed:846c745e
+docs/WIP_PoNIFs.md sha256:14f32c8a2c7bcf2a reviewed:3d947845
 docs/design/ontology-support.md § What WIP Covers sha256:162d9dd66ec23c2d reviewed:ad15744b
 docs/design/ontology-support.md § Model: TermRelation sha256:7bfb2187525e5f5a reviewed:ad15744b
 docs/design/ontology-support.md § Relation Types sha256:bb495dedf5c7a143 reviewed:ad15744b
@@ -73,7 +73,7 @@ docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868
 - `activate_template` validates and activates, cascading to referenced drafts. All-or-nothing: if any template in the chain fails, none activate. `dry_run=true` validates only.
 
 ## Template versions
-- `create_template` upserts on (namespace, value): identical → `unchanged`; any difference → `updated`, version N+1, diff in `details`. Read the status; only a draft onto an existing value errors.
+- `create_template` upserts on (namespace, value): identical → `unchanged`; a reporting-config-only difference → `updated` in place, no new version; any other difference → `updated`, version N+1, diff in `details`. Read the status; only a draft onto an existing value errors.
 - `usage`, `versioned`, `reporting.table_name` and edge endpoint lists never change (`immutable_property`).
 - `reporting.sync_enabled` and `sync_strategy` are one value per template: setting them on one version sets every version. Turning sync off deletes the template's reporting rows.
 - The old version STAYS ACTIVE. Retire it with `deactivate_template(template_id, version=N)` — `version` is required.
@@ -108,7 +108,8 @@ docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868
 - In documents submit the term's value or name; WIP stores both value and term_id. Inactive terms are rejected in new documents.
 
 ## Bulk results — 200 OK always
-- Every write returns 200 even when items fail. Check each `results[i].status` (created, updated, unchanged, error, skipped).
+- Every bulk write (creating, updating or deleting entities) returns 200 even when items fail. Check each `results[i].status` (created, updated, unchanged, error, skipped).
+- Other writes (template activate, file upload, jobs, namespaces, API keys) are single-entity and fail with an HTTP error status.
 - Branch on `results[i].error_code`, not the message text.
 - Single-item MCP tools unwrap the result; bulk tools (`create_documents_bulk`, `create_templates_bulk`, `create_terminologies_bulk`) return the full envelope.
 - On any failed call in Phase 3: stop, report the exact error, decide model issue (back to Phase 2) or WIP issue, ask the user.

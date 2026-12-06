@@ -1,7 +1,7 @@
 <!-- card-sources: what this card condenses; checked by components/mcp-server/tests/test_card_drift.py
 docs/Vision.md § Philosophy sha256:400ffd7af6920a38 reviewed:ad15744b
 docs/Vision.md § Design Principles sha256:d61bdb6b08ed1b4a reviewed:ad15744b
-wip://ponifs sha256:e9b5bfd711b32c7e reviewed:846c745e
+wip://ponifs sha256:5e15fcdc73abb233 reviewed:3d947845
 wip://development-guide § The Golden Rule sha256:b4a6e8a6e88c11da reviewed:ad15744b
 wip://development-guide § Phase 2: Data Model Design sha256:be7bcfd0c15e9d97 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § The Golden Rule sha256:aaab2afffa59afbe reviewed:ad15744b
@@ -44,7 +44,7 @@ calls run with an admin key that spans namespaces: always pass `namespace=` expl
 
 ## The nine PoNIFs (WIP behaves unconventionally here — on purpose)
 1. Nothing ever dies: inactive = retired, still resolves for existing references.
-2. Re-creating a template makes a new version; the old one stays active — deactivate it.
+2. Re-creating a template with a changed schema makes a new version; the old one stays active — deactivate it.
 3. Identity fields decide create-vs-update. No timestamps or per-run data in them;
    none at all = append-only, and such documents cannot be patched.
 4. Bulk writes return 200 even when items fail — check every item's status.

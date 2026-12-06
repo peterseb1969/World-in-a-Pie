@@ -8,7 +8,7 @@ Before writing any code, understand these non-obvious behaviors that cause the m
 
 ### Bulk-First API: HTTP 200 Does Not Mean Success
 
-Every WIP write endpoint is bulk. It accepts an array and **always returns HTTP 200** — even when items fail. Errors are per-item inside `results[]`.
+Every WIP endpoint that creates, updates or deletes entities is bulk. It accepts an array and **always returns HTTP 200** — even when items fail. Errors are per-item inside `results[]`. Other writes (lifecycle actions such as template activate, jobs, file upload, namespaces, API keys) are single-entity and fail with an HTTP error status.
 
 ```typescript
 const response = await client.defStore.createTerminologies([

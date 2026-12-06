@@ -424,4 +424,4 @@ When a uniqueness constraint is violated:
 | Duplicate `(namespace, template_id, version)` | `200` | `error` | Prevented by service layer |
 | Duplicate `(document_id, version)` — in one namespace or in two | `200` | `error` | Prevented by service layer; the store's install-wide unique index is the backstop, and an ID-preserving restore refuses a colliding id before it writes |
 
-All write endpoints return HTTP 200 with a BulkResponse. Duplicates are reported per-item via the `status` field — check each item's status rather than the HTTP status code. See `docs/api-conventions.md`.
+The entity write endpoints above return HTTP 200 with a BulkResponse. Duplicates are reported per-item via the `status` field — check each item's status rather than the HTTP status code. See `docs/api-conventions.md`.

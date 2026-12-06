@@ -48,7 +48,7 @@ So in a `full`-mode namespace, do not assume an old reference still resolves —
 
 ### 2. Template Versioning — Multiple Active Versions
 
-**The feature:** Template updates create new versions. The old version remains active. Multiple versions of the same template can be active simultaneously. New documents can be created against any active version. Existing documents retain their original template version reference.
+**The feature:** Template schema updates create new versions. The old version remains active. Multiple versions of the same template can be active simultaneously. New documents can be created against any active version. Existing documents retain their original template version reference. Two changes are made in place instead, without a new version: a change to the reporting config only, and widening an edge type's endpoints (`add_edge_type_endpoints`).
 
 **Why it's powerful:** Schema evolution without migration. A new field can be added to a template (v2) while existing documents remain valid against v1. Both versions coexist. No downtime, no batch migration, no breaking changes.
 
@@ -102,9 +102,9 @@ For `updateTemplate()`, the default should be to keep the previous version activ
 
 ### 4. Bulk First — 200 OK Always
 
-**The feature:** All WIP write endpoints accept arrays and return `200 OK` even when individual items fail. The response body contains per-item status (`created`, `updated`, `error`, `skipped`). This includes `DELETE`, which takes a JSON body array, not an ID in the URL.
+**The feature:** Every WIP endpoint that creates, updates or deletes entities (terminologies, terms, term relations, templates, documents, files, Registry entries, synonyms, grants) accepts an array and returns `200 OK` even when individual items fail. The response body contains per-item status (`created`, `updated`, `error`, `skipped`). This includes `DELETE`, which takes a JSON body array, not an ID in the URL.
 
-**Why it's powerful:** Batch operations are first-class. A 10,000-record import doesn't fail on record 47 and lose records 1-46 or skip 48-10,000. Every record gets its own status. Error handling is granular. And the array-in, array-out pattern is consistent across every endpoint.
+**Why it's powerful:** Batch operations are first-class. A 10,000-record import doesn't fail on record 47 and lose records 1-46 or skip 48-10,000. Every record gets its own status. Error handling is granular. And the array-in, array-out pattern is the same on every entity write. Other writes (lifecycle actions such as template activate, jobs, file upload, namespaces, API keys) are single-entity and answer with ordinary HTTP status codes.
 
 **Why it's non-intuitive:**
 - REST conventions say `DELETE /resource/{id}`, not `DELETE /resource` with a body. Every developer will try the URL-based pattern first and get `405 Method Not Allowed`.

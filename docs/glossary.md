@@ -26,7 +26,7 @@ A record of all changes to an entity. [Terms](#term) use audit logs instead of v
 The process of initializing the system with foundational data. The [Registry](#registry) must be initialized with WIP namespaces before other services can generate IDs.
 
 ### Bulk Operation
-The standard API convention in WIP. All write endpoints (POST/PUT/DELETE) accept a JSON array and return a `BulkResponse`. Single operations are sent as `[item]`. There are no single-entity write endpoints. HTTP 200 is always returned — errors are per-item in `results[i].status`.
+The standard API convention for entity writes in WIP. Every endpoint that creates, updates or deletes entities (terminologies, terms, term relations, templates, documents, files, Registry entries, synonyms, grants) accepts a JSON array and returns a `BulkResponse`. Single operations are sent as `[item]`. These answer HTTP 200, with errors per item in `results[i].status`. Other writes (lifecycle actions such as template activate, jobs, file upload, namespaces, API keys) are single-entity and answer with ordinary HTTP status codes.
 
 ---
 

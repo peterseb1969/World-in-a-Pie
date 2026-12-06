@@ -436,7 +436,7 @@ Named SQL views in a namespace's reporting schema, kept across reporting rebuild
 
 ### Bulk Envelope Abstraction
 
-WIP uses a bulk-first API — all write endpoints accept arrays and return `BulkResponse`. The MCP server handles this transparently:
+WIP uses a bulk-first API — every endpoint that creates, updates or deletes entities accepts an array and returns `BulkResponse` (other writes, such as template activation, file upload or backups, are single-entity). The MCP server handles this transparently:
 
 - **Single-item tools** (`create_terminology`, `create_template`, `create_document`) wrap the input in `[item]`, call the bulk API, and unwrap `results[0]`. The AI sees a clean single result.
 - **Bulk tools** (`create_terminologies_bulk`, `create_templates_bulk`, `create_documents_bulk`) pass through the full `BulkResponse` with per-item status.

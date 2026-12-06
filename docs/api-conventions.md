@@ -4,15 +4,17 @@ All WIP services follow a consistent set of API conventions. This document is th
 
 ---
 
-## Bulk-First: Every Write Endpoint is Bulk
+## Bulk-First: Entity Writes are Bulk
 
-**Core principle: all write endpoints accept a JSON array and return a `BulkResponse`. Single operations are just `[item]`.**
+**Core principle: every write that creates, updates or deletes entities accepts a JSON array and returns a `BulkResponse`. Single operations are just `[item]`.**
 
-There are no single-entity write endpoints. This eliminates the need for separate `/bulk` routes and ensures a uniform contract for all clients.
+The bulk doors cover terminologies, terms (create, update, deprecate, delete, merge), term relations, templates, documents, files (update, delete, reactivate), and the Registry's entries, synonyms, grants and attachments. There are no separate `/bulk` routes for them, so every client sees one contract.
+
+Other writes are single-entity and answer with ordinary HTTP status codes: lifecycle actions (template activate, reactivate, cascade and endpoint widening; terminology restore), jobs (backup, restore, import, migrate, replay, maintenance passes), file upload and hard delete, namespaces, API keys and the system backup.
 
 ### Request Format
 
-Every POST (create), PUT (update), and DELETE endpoint accepts:
+Every bulk POST (create), PUT (update), and DELETE endpoint accepts:
 
 ```
 Body: List[ItemRequest]    (via FastAPI Body(...))

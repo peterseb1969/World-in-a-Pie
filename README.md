@@ -174,7 +174,7 @@ Host-prep specifics (Pi SSD + `fstab`, Podman-machine sizing, VM sizing) live in
 **Core platform complete and operational** (current stable: **v2.1.0** — see [release notes](docs/releases/v2.1.0.md)). All services running with:
 
 - OIDC authentication (Dex) + API-key dual mode
-- Bulk-first API convention across all write endpoints
+- Bulk-first API convention across all entity writes
 - PostgreSQL reporting sync via NATS JetStream, with per-template-version tables under stable entity views
 - Binary file storage (Garage) with reference tracking
 - Semantic types (email, URL, geo_point, duration, …)
@@ -272,7 +272,7 @@ Licensed under the [Apache License, Version 2.0](LICENSE).
 
 Contributions welcome — please open an issue to discuss proposed changes before a PR. Key conventions:
 
-- **Bulk-first API** — all write endpoints accept arrays and return `BulkResponse`
+- **Bulk-first API** — every endpoint that creates, updates or deletes entities accepts an array and returns `BulkResponse`
 - **Soft-delete by default** — deactivation, not deletion; hard delete exists only as a guarded per-namespace opt-in (plus file-storage reclamation and mutable-terminology terms)
 - **Namespace-scoped** — all entities are scoped to a namespace
 - See [API Conventions](docs/api-conventions.md) and [Data Models](docs/data-models.md) for details

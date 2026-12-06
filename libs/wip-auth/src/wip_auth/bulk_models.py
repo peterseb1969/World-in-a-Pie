@@ -1,9 +1,11 @@
 """Canonical bulk-write response models for backend services.
 
-Per wip://conventions §Bulk-First: every WIP write endpoint accepts a list
-and returns a BulkResponse with per-item BulkResultItem. The base classes
-here define the universal contract; per-domain subclasses add fields that
-only that domain emits.
+Per wip://conventions §Bulk-First: every write that creates, updates or
+deletes entities accepts a list and returns a BulkResponse with per-item
+BulkResultItem. Single-entity writes (lifecycle actions, jobs, uploads,
+namespaces, keys) have their own response models. The base classes here
+define the contract every bulk door shares; per-domain subclasses add fields
+that only that domain emits.
 
 CASE-395 consolidates three drifting definitions across def-store,
 document-store, and template-store. The `bulk-result-item-canonical` rule
