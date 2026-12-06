@@ -23,7 +23,7 @@ is not reported at all.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -416,7 +416,7 @@ class _TermsCollectionFailingOnSecondUpdate:
 
 
 class _IdentityRemapper:
-    term_map: dict[str, str] = {}
+    term_map: ClassVar[dict[str, str]] = {}
 
     def remap_term(self, row: dict[str, Any]) -> dict[str, Any]:
         return row

@@ -452,6 +452,51 @@ def _business_key_error(
     return None
 
 
+async def _active_or_latest(document_id: str) -> Any:
+    """The document's active row, or, when it was retired (soft-deleted),
+    its latest version: a retired entity stays addressable, and the
+    reference check after this warns that it is inactive. The same row
+    answers on every read."""
+    from ..models.document import Document, DocumentStatus
+
+    doc = await Document.find_one({"document_id": document_id, "status": DocumentStatus.ACTIVE})
+    if doc is not None:
+        return doc
+    retired = await Document.find(
+        {"document_id": document_id}
+    ).sort([("version", SortDirection.DESCENDING)]).limit(1).to_list()
+    return retired[0] if retired else None
+
+
+# The per-field errors that say a value names several things. Inside a
+# business key they are the key's own answer, never a reason to read the
+# key as naming nothing.
+_AMBIGUITY_CODES = ("ambiguous_reference", "ambiguous_term")
+
+
+def _nested_ambiguity(scratch: "ValidationResult", value: dict[str, Any]) -> dict[str, Any] | None:
+    """The error of a business key one of whose identity values is
+    ambiguous, from the scratch result its values were resolved on: the
+    nested error's code and candidates, with the identity field it is in
+    (``details.field``). None when no value was ambiguous. The candidates
+    were already narrowed to the ones the writer may see."""
+    for error in scratch.errors:
+        if error.get("code") in _AMBIGUITY_CODES:
+            return {
+                "code": error["code"],
+                "message": (
+                    f"Identity field '{error.get('field')}' of the business key is "
+                    f"ambiguous: {error.get('message')}"
+                ),
+                "details": {
+                    "value": value,
+                    "field": error.get("field"),
+                    "candidates": (error.get("details") or {}).get("candidates", []),
+                },
+            }
+    return None
+
+
 class ValidationService:
     """
     Service for validating documents against templates.
@@ -2672,8 +2717,10 @@ class ValidationService:
         namespace. Returns (document, None), (None, None) when nothing
         matches, or (None, error) for a field with no target_templates, a key
         that names no target template's identity or matches documents under
-        several templates, or a target template the template store refuses to
-        serve (template_error). The ambiguity names only the matches the
+        several templates, a key one of whose identity values is ambiguous
+        (the nested ambiguous_term or ambiguous_reference, see
+        _nested_ambiguity), or a target template the template store refuses
+        to serve (template_error). The ambiguity names only the matches the
         inbound gate lets the writer reference; when it refuses all of them the
         key answers as one that matched nothing.
 
@@ -2682,8 +2729,6 @@ class ValidationService:
         and a target_templates entry naming several templates raises
         AmbiguousIdentifierError.
         """
-        from ..models.document import Document, DocumentStatus
-
         if not target_templates:
             return None, {
                 "code": "invalid_reference_value",
@@ -2695,7 +2740,7 @@ class ValidationService:
             }
 
         try:
-            identities, matches = await self._match_business_key(
+            identities, matches, nested = await self._match_business_key(
                 value, target_templates, namespace, doc_ref_cache,
             )
         except TemplateStoreError as e:
@@ -2712,6 +2757,11 @@ class ValidationService:
                 "message": f"Could not read a target template of the business key: {e!s}",
                 "details": {"value": value},
             }
+        if nested is not None:
+            # A value of the key is ambiguous under some target template: the
+            # key is refused as that ambiguity, even if another template
+            # matched — answering with that match would pick for the writer.
+            return None, nested
         error = _business_key_error(value, identities, matches)
         if error is not None:
             if error["code"] == "ambiguous_reference":
@@ -2728,21 +2778,7 @@ class ValidationService:
             return None, error
         if not matches:
             return None, None
-
-        document_id = matches[0][0]
-        doc = await Document.find_one(
-            {"document_id": document_id, "status": DocumentStatus.ACTIVE}
-        )
-        if doc is not None:
-            return doc, None
-        # No active row: the target was retired (soft-deleted). It still
-        # resolves — a retired entity stays addressable, and the reference
-        # check after this warns that the document is inactive. Its latest
-        # version answers, so the row is the same on every read.
-        retired = await Document.find(
-            {"document_id": document_id}
-        ).sort([("version", SortDirection.DESCENDING)]).limit(1).to_list()
-        return (retired[0] if retired else None), None
+        return await _active_or_latest(matches[0][0]), None
 
     async def _match_business_key(
         self,
@@ -2750,10 +2786,11 @@ class ValidationService:
         target_templates: list[str],
         namespace: str,
         doc_ref_cache: dict | None,
-    ) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    ) -> tuple[dict[str, list[str]], list[tuple[str, str]], dict[str, Any] | None]:
         """Try the key against each target template the namespace may use:
         (each template's identity fields by template value, the
-        (document_id, template value) of every document it names).
+        (document_id, template value) of every document it names, the error
+        of the first identity value found ambiguous or None).
 
         A template the template store does not find is skipped; one it cannot
         answer raises TemplateStoreError (the caller fails the reference with
@@ -2766,6 +2803,7 @@ class ValidationService:
         registry = get_registry_client()
         identities: dict[str, list[str]] = {}
         matches: list[tuple[str, str]] = []
+        nested: dict[str, Any] | None = None
         for template_id in sorted(await self._allowed_template_ids(target_templates, namespace)):
             try:
                 template = await client.get_template(template_id)
@@ -2780,13 +2818,14 @@ class ValidationService:
             identities[template_value] = identity_fields
             if not identity_fields or set(value) != set(identity_fields):
                 continue
-            document_id = await self._business_key_document_id(
+            document_id, ambiguity = await self._business_key_document_id(
                 value, template_id, template, identity_fields, namespace,
                 doc_ref_cache, registry,
             )
             if document_id:
                 matches.append((document_id, template_value))
-        return identities, matches
+            nested = nested or ambiguity
+        return identities, matches, nested
 
     async def _business_key_document_id(
         self,
@@ -2797,15 +2836,18 @@ class ValidationService:
         namespace: str,
         doc_ref_cache: dict | None,
         registry: Any,
-    ) -> str | None:
-        """The document under ``template_id`` whose identity the key is, or None.
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """(The document under ``template_id`` whose identity the key is, or
+        None; the error of an ambiguous identity value, or None).
 
         The key's values are resolved and hashed by the stages a document
         write runs, over the template's identity fields only (term and
-        reference identity fields feed their referent's canonical ID); a
-        value that does not resolve names no document here. The document is
-        looked up by its Registry primary key (namespace, template_id,
-        identity_hash).
+        reference identity fields feed their referent's canonical ID). A
+        value that does not resolve names no document here; a value that is
+        ambiguous (several terms or documents carry it) is returned as the
+        key's error, as it would be for that value given in its own field.
+        The document is looked up by its Registry primary key (namespace,
+        template_id, identity_hash).
         """
         from wip_auth.composite_key import compute_composite_key_hash
 
@@ -2823,13 +2865,13 @@ class ValidationService:
         if scratch.valid:
             self._compute_identity(value, identity_template, scratch)
         if not scratch.valid or not scratch.identity_values:
-            return None
+            return None, _nested_ambiguity(scratch, value)
         # A Registry that cannot answer raises RegistryUnavailableError, which
         # fails the write: an outage is never read as "no such document".
         document_id = await registry.lookup_document_by_primary_key(
             namespace, template_id, compute_composite_key_hash(scratch.identity_values),
         )
-        return cast(str | None, document_id)
+        return cast(str | None, document_id), None
 
     async def _allowed_template_ids(
         self, target_templates: list[str], namespace: str | None,

@@ -290,7 +290,7 @@ def _gate_dropping(*dropped: str):  # type: ignore[no-untyped-def]
 
 async def _business_key(dropped: tuple[str, ...]) -> tuple:  # type: ignore[no-untyped-def]
     with patch.object(ValidationService, "_match_business_key",
-                     AsyncMock(return_value=(IDENTITIES, MATCHES))), \
+                     AsyncMock(return_value=(IDENTITIES, MATCHES, None))), \
          patch.object(vs, "_gate_candidates", _gate_dropping(*dropped)):
         return await ValidationService()._resolve_business_key_reference(
             {"molecule_id": "MOL-1"}, ["wip:MOLECULE", "wip:EXPERIMENT"], "appns", None,
