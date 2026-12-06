@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pre-commit: run CI's complexity ratchet on what is about to be committed.
+# Pre-commit: run CI's complexity ratchet, and the rule-card drift test when the
+# commit touches what a card pins, on what is about to be committed.
 #
 # CI's lint job runs scripts/check-complexity-ratchet.py over each push as a
 # whole (--base <the branch before the push> --head <the pushed tip>; the tip's
@@ -21,6 +22,12 @@
 # commit being replaced — so the hook never sees what the earlier version of
 # this commit already added, and two amendments can each spend slack the push as
 # a whole does not have. In both cases CI's number is the one that counts.
+#
+# The card drift test (components/mcp-server/tests/test_card_drift.py, in CI's
+# mcp-server suite) fails when a docs/cards/*.md pin no longer matches its
+# source. scripts/check-card-drift-staged.py runs it on the staged files, and
+# only when the commit stages a card, a file a card pins, or the MCP server
+# module that serves the wip:// texts.
 
 set -euo pipefail
 
@@ -44,5 +51,12 @@ staged=$(git commit-tree "$tree" -p "$parent" -m "pre-commit ratchet snapshot")
 
 if ! "$python" "$script" --base "$parent" --head "$staged"; then
     echo "pre-commit: refused by the complexity ratchet (the check CI runs over the whole push)." >&2
+    exit 1
+fi
+
+cards="$root/scripts/check-card-drift-staged.py"
+if [ -f "$cards" ] && ! "$python" "$cards"; then
+    echo "pre-commit: refused by the card drift test: a docs/cards/*.md pin no longer matches" >&2
+    echo "  its source. Review the card as the test says and re-stamp only the line it names." >&2
     exit 1
 fi
