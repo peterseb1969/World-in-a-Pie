@@ -22,6 +22,7 @@ cheaper assertion here would still pass.
 from __future__ import annotations
 
 import os
+import uuid
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -57,7 +58,7 @@ async def live_registry():
         await mongo_client[db_name][coll_name].delete_many({"namespace": TARGET})
     await RegistryEntry.find({"namespace": TARGET}).delete()
     await Namespace.find({"prefix": TARGET}).delete()
-    await Namespace(prefix=TARGET, description="").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=TARGET, description="").insert()
 
     yield mongo_client
 

@@ -68,13 +68,6 @@ async def test_a_backup_records_the_namespace_id():
     assert config.namespace_id == ARCHIVED
 
 
-@pytest.mark.asyncio
-async def test_a_namespace_without_an_id_is_not_archived():
-    engine = DirectBackupEngine(_mongo({"prefix": "kb"}), None, lambda _: None)
-    with pytest.raises(RuntimeError, match="no namespace_id"):
-        await engine._read_namespace_config("kb")
-
-
 def test_an_archive_without_the_id_is_refused():
     with pytest.raises(ValidationError, match="namespace_id"):
         NamespaceConfig.model_validate({"prefix": "kb", "description": "old"})

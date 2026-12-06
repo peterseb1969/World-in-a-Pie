@@ -106,7 +106,7 @@ def _is_another_namespace(ns: Namespace, journal: DeletionJournal) -> bool:
     """Whether the record under the prefix is provably a namespace other than
     the one this journal deletes: created again under the name, or locked by
     another namespace's deletion."""
-    return bool(ns.namespace_id and ns.namespace_id != journal.namespace_id)
+    return ns.namespace_id != journal.namespace_id
 
 
 async def _refuse_resume_onto_live_namespace(journal: DeletionJournal) -> None:

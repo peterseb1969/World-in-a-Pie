@@ -8,6 +8,7 @@ the real Registry code via ASGITransport.
 import json
 import os
 import sys
+import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from unittest.mock import patch
@@ -186,7 +187,7 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
 
     # Create test namespaces in Registry
     for prefix in ("wip", "test-ns", "xns-closed"):
-        await Namespace(prefix=prefix, description=f"Test namespace: {prefix}").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description=f"Test namespace: {prefix}").insert()
 
     # Mount Registry in-process
     registry_transport = ASGITransport(app=registry_app)

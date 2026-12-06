@@ -10,6 +10,8 @@ mints from, and the tolerant read for values stored before validation.
 """
 
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
@@ -126,7 +128,7 @@ async def test_a_legacy_value_re_sent_unchanged_is_accepted(client: AsyncClient,
     """A value stored before validation, re-sent exactly as stored (a resume,
     a same-name restore), is not refused; changing it to another bad value is."""
     legacy = {"terms": {"algorithm": "prefix"}}
-    await Namespace(prefix="idc-grandfathered", id_config=legacy).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="idc-grandfathered", id_config=legacy).create()
     resp = await client.put(
         "/api/registry/namespaces/idc-grandfathered", json={"id_config": legacy}, headers=auth_headers
     )
@@ -143,7 +145,7 @@ async def test_a_legacy_value_re_sent_unchanged_is_accepted(client: AsyncClient,
 async def test_a_bad_stored_value_does_not_fail_the_listing(client: AsyncClient, auth_headers: dict) -> None:
     """A value stored before writes were validated is served as invalid, and
     every other namespace still lists."""
-    await Namespace(prefix="idc-legacy", id_config={"terms": "prefixed"}).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="idc-legacy", id_config={"terms": "prefixed"}).create()
 
     resp = await client.get("/api/registry/namespaces", headers=auth_headers)
     assert resp.status_code == 200, resp.text
@@ -170,7 +172,7 @@ async def test_a_stored_config_read_back_and_re_sent_is_accepted(
     """GET serves every entity type with defaults filled in; PUTting that back
     mints the same IDs as the stored config, so it is accepted, and the
     stored form is kept."""
-    await Namespace(prefix="idc-roundtrip", id_config=LEGACY_BOUNDS).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="idc-roundtrip", id_config=LEGACY_BOUNDS).create()
     served = (await client.get(
         "/api/registry/namespaces/idc-roundtrip", headers=auth_headers
     )).json()["id_config"]
@@ -245,7 +247,7 @@ async def test_an_unreadable_entry_read_back_and_re_sent_is_accepted(
     """A read serves an entry it cannot read as {"invalid": <reason>}. PUTting
     the whole served config back changes nothing, so it is accepted and the
     stored value is kept, as for any other config read back."""
-    await Namespace(prefix="idc-unreadable-rt", id_config={"terms": "prefixed"}).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="idc-unreadable-rt", id_config={"terms": "prefixed"}).create()
     served = (await client.get(
         "/api/registry/namespaces/idc-unreadable-rt", headers=auth_headers
     )).json()["id_config"]
@@ -265,7 +267,7 @@ async def test_a_null_entry_is_not_the_default_and_a_repair_is_stored(
     """A stored null entry mints nothing (minting raises); an absent one mints
     the default. A config sent to repair the null one is not mistaken for the
     stored value: it is validated and stored."""
-    await Namespace(prefix="idc-null-entry", id_config={"terms": None}).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="idc-null-entry", id_config={"terms": None}).create()
     repair = {"terms": {"algorithm": "uuid7"}}
     resp = await client.put(
         "/api/registry/namespaces/idc-null-entry", json={"id_config": repair}, headers=auth_headers

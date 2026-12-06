@@ -1527,15 +1527,6 @@ class DirectBackupEngine:
         )
         if ns_doc is None:
             return None
-        if not ns_doc.get("namespace_id"):
-            # Every namespace the Registry creates gets an id; one stored
-            # before namespace ids has none, and cannot be archived, since its
-            # restore could not be told apart from another namespace of the
-            # same name.
-            raise RuntimeError(
-                f"Namespace '{namespace}' has no namespace_id: it was stored before "
-                "namespace ids, so it cannot be backed up"
-            )
         return NamespaceConfig(
             prefix=ns_doc.get("prefix", namespace),
             namespace_id=ns_doc["namespace_id"],

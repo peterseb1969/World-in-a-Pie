@@ -69,7 +69,7 @@ async def reservation_namespace_id(
     the owner is unchanged, else a new one.
     """
     ns = await Namespace.find_one(Namespace.prefix == prefix)
-    if ns is not None and ns.namespace_id:
+    if ns is not None:
         return ns.namespace_id
     if managed:
         return None
@@ -136,8 +136,6 @@ async def activate_orphans(ns: Namespace, actor: str) -> list[str]:
     """Make the orphaned grants made for ``ns`` effective; returns them as
     'namespace/subject_type:subject'. Orphans on its name made for another
     namespace stay orphaned."""
-    if not ns.namespace_id:
-        return []
     orphans = await NamespaceGrant.find({
         "namespace": ns.prefix, "orphaned": True, "namespace_id": ns.namespace_id,
     }).to_list()

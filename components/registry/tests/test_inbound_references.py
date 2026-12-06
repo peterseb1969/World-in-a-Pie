@@ -6,6 +6,8 @@ enforce it (wip_auth.reference_policy); the Registry stores and serves it.
 """
 
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
@@ -64,7 +66,7 @@ async def test_wip_cannot_be_closed(client: AsyncClient, auth_headers: dict):
 
 @pytest.mark.asyncio
 async def test_a_namespace_stored_before_the_setting_reads_closed(client: AsyncClient, auth_headers: dict):
-    await Namespace(prefix="inb-legacy").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="inb-legacy").insert()
     await Namespace.get_motor_collection().update_one(
         {"prefix": "inb-legacy"}, {"$unset": {"inbound_references": ""}},
     )
@@ -75,7 +77,9 @@ async def test_a_namespace_stored_before_the_setting_reads_closed(client: AsyncC
 @pytest.mark.asyncio
 async def test_a_stored_wip_reads_open_whatever_was_stored(client: AsyncClient):
     await Namespace.get_motor_collection().update_one(
-        {"prefix": "wip"}, {"$set": {"inbound_references": "closed"}}, upsert=True,
+        {"prefix": "wip"},
+        {"$set": {"inbound_references": "closed"}, "$setOnInsert": {"namespace_id": str(uuid.uuid4())}},
+        upsert=True,
     )
     ns = await Namespace.find_one({"prefix": "wip"})
     assert ns.inbound_references == "open"

@@ -23,6 +23,8 @@ These tests cover:
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
@@ -79,9 +81,9 @@ class TestResolveAccessibleNamespaces:
     async def test_superadmin_reads_every_namespace_but_a_locked_one(self, client: AsyncClient):
         """wip-admins → every namespace (archived included) except one
         locked for deletion, which is closed to everyone (CASE-1226)."""
-        await Namespace(prefix="case1226-open").insert()
-        await Namespace(prefix="case1226-shelved", status="archived").insert()
-        await Namespace(prefix="case1226-locked", status="locked").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-open").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-shelved", status="archived").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-locked", status="locked").insert()
         admin = UserIdentity(
             user_id="apikey:admin",
             username="admin",
@@ -97,8 +99,8 @@ class TestResolveAccessibleNamespaces:
     async def test_a_service_key_searches_every_namespace_but_a_locked_one(self, client: AsyncClient):
         """The Registry's own search doors filter privileged callers by the
         same list (CASE-1226): wip-services is unrestricted, not unfiltered."""
-        await Namespace(prefix="case1226-svc-open").insert()
-        await Namespace(prefix="case1226-svc-locked", status="locked").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-svc-open").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-svc-locked", status="locked").insert()
         service = UserIdentity(
             user_id="apikey:svc", username="svc", groups=["wip-services"], auth_method="api_key",
         )
@@ -112,7 +114,7 @@ class TestResolveAccessibleNamespaces:
         elsewhere — even with a grant there: the scope caps what grants reach."""
         await NamespaceGrant.find({"subject": "case580-scoped"}).delete()
         for prefix in ("case580-a", "case580-b"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         await _grant_scoped_key("case580-a", "case580-b")
 
         accessible = await resolve_accessible_namespaces(
@@ -130,7 +132,7 @@ class TestResolveAccessibleNamespaces:
         # keep this test self-isolating.
         await NamespaceGrant.delete_all()
         for prefix in ("case580-granted", "case580-ungranted"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         await NamespaceGrant(
             namespace="case580-granted",
             subject="alice@example.com",
@@ -158,7 +160,7 @@ class TestResolveAccessibleNamespaces:
         hides nothing) and never a locked one, as an administrator's does."""
         await NamespaceGrant.delete_all()
         for prefix, status in (("case1462-shelved", "archived"), ("case1462-locked", "locked")):
-            await Namespace(prefix=prefix, status=status).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, status=status).insert()
             await NamespaceGrant(
                 namespace=prefix, subject="bob@example.com", subject_type="user",
                 permission="read", granted_by="test-admin",
@@ -194,7 +196,7 @@ class TestBrowseScoping:
         self, scoped_client: AsyncClient
     ):
         for prefix in ("case580-mine", "case580-foreign"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         await _seed_entry("case580-mine", "MINE")
         await _seed_entry("case580-foreign", "FOREIGN")
 
@@ -208,7 +210,7 @@ class TestBrowseScoping:
         self, scoped_client: AsyncClient
     ):
         for prefix in ("case580-mine", "case580-foreign"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         await _seed_entry("case580-foreign", "FOREIGN")
 
         resp = await scoped_client.get(
@@ -223,7 +225,7 @@ class TestBrowseScoping:
     async def test_explicit_in_scope_namespace_returns_entries(
         self, scoped_client: AsyncClient
     ):
-        await Namespace(prefix="case580-mine").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case580-mine").insert()
         await _seed_entry("case580-mine", "MINE")
 
         resp = await scoped_client.get(
@@ -239,7 +241,7 @@ class TestUnifiedSearchScoping:
         self, scoped_client: AsyncClient
     ):
         for prefix in ("case580-mine", "case580-foreign"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         # Same search token present in both namespaces.
         await _seed_entry("case580-mine", "SHARED")
         await _seed_entry("case580-foreign", "SHARED")

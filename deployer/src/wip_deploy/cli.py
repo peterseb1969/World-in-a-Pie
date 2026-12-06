@@ -8058,69 +8058,6 @@ def _state_version_reason(target: Path, version: Any) -> str:
     )
 
 
-def _drop_wip_namespace_access(payload: dict[str, Any]) -> dict[str, Any]:
-    """Take a `wip` access entry out of a saved spec, and say so.
-
-    `NamespaceAccess.not_wip` (CASE-1230 item 1) is a field validator, so it runs on
-    every load, not only on new input. An install whose spec took a `wip` grant through
-    the use route before that guard existed would stop deserialising — and the verb that
-    would undo the grant, `app-namespace remove`, loads that same spec and exits first,
-    so the install could only be recovered by re-specifying it in full. The entry is
-    therefore dropped where the envelope is read: the install loads, and the next apply
-    makes the key's grants exactly what the key file declares — which no longer
-    includes `wip`.
-
-    Loud, never silent: a saved spec that loses a grant without a word is the same
-    in-place reshaping CASE-1228 item 1 refuses.
-    """
-    try:
-        apps = payload["deployment"]["spec"]["apps"]
-    except (KeyError, TypeError):
-        # Malformed: leave it for model validation to report.
-        return payload
-    if not isinstance(apps, list):
-        return payload
-    # The install name only decorates the warning: a spec whose metadata is
-    # unreadable still loses the grant, it just cannot say which install it is.
-    metadata = payload["deployment"].get("metadata")
-    install = metadata.get("name", "?") if isinstance(metadata, dict) else "?"
-    kept_apps: list[Any] = []
-    dropped = False
-    for app in apps:
-        access = app.get("namespace_access") if isinstance(app, dict) else None
-        if not isinstance(access, list):
-            kept_apps.append(app)
-            continue
-        kept = [a for a in access if not _is_wip_access(a)]
-        if len(kept) == len(access):
-            kept_apps.append(app)
-            continue
-        dropped = True
-        for a in access:
-            if _is_wip_access(a):
-                typer.echo(
-                    f"warning: install {install!r}: app {app.get('name')!r} is saved with "
-                    f"namespace access on 'wip' (permission {a.get('permission', 'read')!r}), "
-                    "which an app key must never hold — dropping it from the spec. The next "
-                    "apply removes the grant from the app's key.",
-                    err=True,
-                )
-        kept_apps.append({**app, "namespace_access": kept})
-    if not dropped:
-        return payload
-    spec = {**payload["deployment"]["spec"], "apps": kept_apps}
-    return {**payload, "deployment": {**payload["deployment"], "spec": spec}}
-
-
-def _is_wip_access(entry: Any) -> bool:
-    """A saved `namespace_access` entry naming the platform's own namespace.
-
-    Checked structurally, not by loading the model: the point of the sweep is that the
-    model refuses this entry, so nothing that validates it can be used to find it.
-    """
-    return isinstance(entry, dict) and entry.get("namespace") == "wip"
-
-
 # File name uses a non-yaml/json extension so kubectl's recursive
 # apply filter (`-R -f <install_dir>`) skips it. yaml/yml/json files
 # in the install dir are k8s manifests; this one is deployer-internal
@@ -8291,7 +8228,6 @@ def _load_deployment(install_dir: Path) -> Deployment:
     if version != _DEPLOYMENT_JSON_VERSION:
         typer.echo(f"error: {_state_version_reason(target, version)}.", err=True)
         raise typer.Exit(2)
-    payload = _drop_wip_namespace_access(payload)
     try:
         return Deployment.model_validate(payload["deployment"])
     except Exception as e:
@@ -8322,7 +8258,6 @@ def _previous_deployment_or_unreadable(
     version = payload.get("wip_deploy_format_version")
     if version != _DEPLOYMENT_JSON_VERSION:
         return None, _state_version_reason(target, version)
-    payload = _drop_wip_namespace_access(payload)
     try:
         return Deployment.model_validate(payload["deployment"]), None
     except Exception as e:

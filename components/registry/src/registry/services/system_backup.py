@@ -602,7 +602,7 @@ def _require_id(r: RuntimeReservation) -> str | None:
     """The reservation's id; none only for an install's reservation of an
     absent namespace (namespace_identity)."""
     if not r.namespace_id and r.managed_by is None:
-        # The startup migration gives every runtime reservation its id first.
+        # Every runtime reservation is written with its id (namespace_identity).
         raise RuntimeError(f"reservation of '{r.prefix}' has no namespace_id")
     return r.namespace_id or None
 

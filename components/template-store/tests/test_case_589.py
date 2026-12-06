@@ -16,6 +16,7 @@ exercised, not a mock.
 from __future__ import annotations
 
 import os
+import uuid
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -28,6 +29,7 @@ API = "/api/template-store"
 
 async def _mk_namespace(prefix: str, allowed_external_refs: list[str] | None = None):
     await Namespace(
+        namespace_id=str(uuid.uuid4()),
         prefix=prefix,
         description=f"CASE-589 test namespace: {prefix}",
         allowed_external_refs=allowed_external_refs or [],

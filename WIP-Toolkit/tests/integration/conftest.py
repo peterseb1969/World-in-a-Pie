@@ -42,6 +42,7 @@ import json
 import os
 import socket
 import sys
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -173,7 +174,7 @@ async def _bootstrap_fresh_instance() -> None:
     from def_store.services.system_terminologies import SYSTEM_TERMINOLOGIES
     from registry.models.namespace import Namespace
 
-    await Namespace(prefix="wip", description="Test namespace").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="wip", description="Test namespace").insert()
     for sys_term in SYSTEM_TERMINOLOGIES:
         terminology = Terminology(
             terminology_id=f"SYS-{sys_term['value']}",

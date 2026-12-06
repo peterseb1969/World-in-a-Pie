@@ -146,7 +146,7 @@ async def test_a_prefixed_config_without_a_prefix_refuses_to_mint(
 ):
     """Stored before writes refused it: it would mint bare numbers."""
     ns = _ns()
-    await Namespace(prefix=ns, id_config={
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=ns, id_config={
         "terminologies": {"algorithm": "prefixed", "prefix": "", "pad": 6},
     }).insert()
     (result,) = await _register(client, auth_headers, ns, {})

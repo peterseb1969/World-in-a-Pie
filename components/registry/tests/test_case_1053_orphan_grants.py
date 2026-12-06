@@ -181,7 +181,7 @@ async def test_granting_again_activates_an_orphan(client, auth_headers):
     reader_key = await _key(client, auth_headers, reader, [prefix])
     archive = await _archive_with_grant(client, auth_headers, prefix, reader)
     await _restore(client, auth_headers, archive, dry_run=False)
-    await Namespace(prefix=prefix, description="made without activation").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description="made without activation").insert()
     assert await _permission(client, reader_key, prefix) == 404
 
     resp = await client.post(f"{NS}/{prefix}/grants", headers=auth_headers, json=[
@@ -223,7 +223,7 @@ async def test_an_archived_orphan_stays_orphaned_where_its_prefix_exists(client,
     assert carried["orphaned"] is True
 
     await NamespaceGrant.find({"namespace": prefix}).delete()
-    await Namespace(prefix=prefix, description="an unrelated namespace").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description="an unrelated namespace").insert()
     report = await _restore(client, auth_headers, backup, dry_run=False)
     assert f"{prefix}/api_key:{reader}" in report["grants"]["orphaned"]
     assert await _permission(client, reader_key, prefix) == 404
@@ -404,7 +404,7 @@ async def test_the_owner_is_admin_on_its_absent_prefix_for_every_service(client,
     assert await check() == "admin"
     # Once the namespace exists, its grants decide: an admin created it and
     # gave the owner nothing, and its scope gives nothing itself.
-    await Namespace(prefix=prefix, description="made by an admin").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description="made by an admin").insert()
     assert await check() == "none"
 
 

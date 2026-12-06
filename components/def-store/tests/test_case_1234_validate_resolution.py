@@ -11,6 +11,7 @@ that does not answer excepted, which is 503 as everywhere.
 """
 
 import os
+import uuid
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -108,6 +109,7 @@ async def _prefixed_terminology(client, headers, value: str, *terms: str) -> str
 
     if await Namespace.find_one({"prefix": PREFIXED_NS}) is None:
         await Namespace(
+            namespace_id=str(uuid.uuid4()),
             prefix=PREFIXED_NS, description="prefixed ids",
             id_config={"terminologies": {"algorithm": "prefixed", "prefix": "T1234-"}},
         ).insert()

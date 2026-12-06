@@ -10,6 +10,8 @@ before the rule are grandfathered: re-sending them is never refused.
 """
 
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
@@ -84,7 +86,7 @@ async def test_re_sending_the_stored_config_is_never_refused(
     # A config stored before the rule (here: an empty prefix, inserted raw)
     # is grandfathered — a resume or same-name restore re-sends it unchanged.
     legacy = {"documents": {"algorithm": "prefixed", "prefix": "", "pad": 6}}
-    await Namespace(prefix="pfx-legacy", id_config=legacy).insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="pfx-legacy", id_config=legacy).insert()
     r = await _put(client, auth_headers, "pfx-legacy", {"id_config": legacy, "description": "x"})
     assert r.status_code == 200, r.text
 

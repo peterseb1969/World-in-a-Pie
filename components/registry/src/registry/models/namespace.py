@@ -72,16 +72,16 @@ class Namespace(Document):
         ...,
         description="Unique prefix for this namespace (e.g., 'wip', 'dev', 'customer-abc')"
     )
-    namespace_id: str | None = Field(
-        default=None,
+    namespace_id: str = Field(
+        ...,
         description=(
             "The namespace's identity (UUID7, minted by the Registry). The name "
             "says which namespace holds it now; the id says whether two of them "
             "are the same namespace: a reservation and the namespace created "
             "under it share one, an ID-preserving restore re-creates the "
             "archived one, a namespace deleted and created again under its name "
-            "gets a new one. Set on every namespace (a startup migration fills "
-            "namespaces stored before the field)."
+            "gets a new one. Required: a namespace stored without one does not "
+            "load."
         ),
     )
     description: str = Field(

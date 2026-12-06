@@ -1,5 +1,7 @@
 """Comprehensive tests for Registry namespace grants/permissions API."""
 
+import uuid
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
@@ -411,7 +413,7 @@ class TestMyNamespaces:
         an archived namespace the caller reads is listed, marked archived (it
         accepts no new entries); one locked for deletion never is."""
         for prefix in ("mine-open", "mine-shelved", "mine-locked"):
-            await Namespace(prefix=prefix).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix).insert()
         created = await client.post(
             "/api/registry/api-keys", headers=auth_headers,
             json={"name": "mine-reader", "namespaces": ["mine-open", "mine-shelved", "mine-locked"]},
@@ -432,8 +434,8 @@ class TestMyNamespaces:
     async def test_my_namespaces_superadmin_sees_all(self, client: AsyncClient, auth_headers: dict):
         """A superadmin's list is every namespace but one locked for deletion:
         an archived namespace is there too, its row marked with its status."""
-        await Namespace(prefix="admin-shelved", status="archived").insert()
-        await Namespace(prefix="admin-locked", status="locked").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="admin-shelved", status="archived").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="admin-locked", status="locked").insert()
         response = await client.get(
             "/api/registry/my/namespaces",
             headers=auth_headers,
@@ -647,7 +649,7 @@ class TestAccessibleNamespacesInternal:
     async def test_accessible_namespaces_superadmin(self, client: AsyncClient, auth_headers: dict):
         """A superadmin gets is_superadmin=True and every namespace but one
         locked for deletion (CASE-1226): the list is what a listing filters by."""
-        await Namespace(prefix="case1226-locked", status="locked").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix="case1226-locked", status="locked").insert()
         response = await client.get(
             "/api/registry/my/accessible-namespaces",
             params={
@@ -695,7 +697,7 @@ class TestAccessibleNamespacesInternal:
         archived namespace finds it in the list every unscoped listing filters
         by, as reading it by name already allows. A locked one stays out."""
         for prefix, status in (("arch-read", "archived"), ("lock-read", "locked")):
-            await Namespace(prefix=prefix, status=status).insert()
+            await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, status=status).insert()
             await NamespaceGrant(
                 namespace=prefix, subject="archive-reader@example.com",
                 subject_type="user", permission="read", granted_by="test",

@@ -6,6 +6,7 @@ No mock of resolve_entity_id.
 
 import os
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -84,7 +85,7 @@ async def registry():
     registry_app.state.mongodb_client = mongo_client
     AuthService.initialize(master_key=os.environ.get("MASTER_API_KEY", "test_api_key"))
 
-    await Namespace(prefix="aa", description="Test namespace: aa").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="aa", description="Test namespace: aa").insert()
 
     transport = ASGITransport(app=registry_app)
 

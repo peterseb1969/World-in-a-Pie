@@ -9,6 +9,8 @@ stays writable.
 """
 
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
@@ -55,7 +57,7 @@ async def test_upsert_refuses_to_create_an_invalid_prefix(client: AsyncClient, a
 async def test_an_existing_namespace_keeps_its_name_and_stays_writable(
     client: AsyncClient, auth_headers: dict,
 ):
-    await Namespace(prefix="Legacy.NS", description="before the rule").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix="Legacy.NS", description="before the rule").insert()
 
     response = await client.put(
         "/api/registry/namespaces/Legacy.NS", json={"description": "updated"},

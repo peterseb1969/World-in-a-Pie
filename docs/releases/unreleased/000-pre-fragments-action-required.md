@@ -14,19 +14,11 @@ section: action-required
   *use* route lacked the guard, so this closes a gap the neighbouring models
   already declare. `read` on `wip` is unaffected — it arrives implicitly with
   every derived app key and never needed declaring.
-- **Action, for an install that already carries the grant: none — it is
-  repaired at load, and says so.** `wip: write` in an app's
-  `namespace_access` in a saved `deployment.deployer-state` is dropped when the
-  spec is read, with
-  `warning: install …: app … is saved with namespace access on 'wip' (permission
-  'write'), which an app key must never hold — dropping it from the spec. The next
-  apply removes the grant from the app's key.` The next apply then makes that key's
-  grants exactly what its key file declares, and the file no longer declares `wip`.
-  Refusing the old spec outright was the obvious alternative and the worse one: the
-  validator runs on every load, so `app-namespace remove` — the verb that would undo
-  the grant — would have failed for its own reason, leaving a full re-specify as the
-  only recovery. The drop is announced rather than silent because a spec that loses
-  a grant without a word is an install reshaped behind the operator's back.
+- **Action, for an install that already carries the grant: none.** Only a
+  state file written before the guard can carry it, and every such file is of
+  an older state format, which this deployer refuses to load. A
+  `deployment.deployer-state` edited by hand to add the grant is refused on
+  load (`failed to deserialize`), like any other invalid spec (CASE-1641).
   No shipped app manifest is affected — the only in-repo `namespace_access` names
   `library`. `wip-deploy verify --security --live` already probed for a
   writable `wip` and is unchanged.

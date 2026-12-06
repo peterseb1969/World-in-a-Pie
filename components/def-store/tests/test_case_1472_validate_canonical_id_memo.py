@@ -8,6 +8,8 @@ item and asks once. Nothing carries to the next request, and an outage is not
 an answer, so a Registry that does not answer is refused (503) afresh.
 """
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
@@ -24,6 +26,7 @@ async def _prefixed_terminology(client: AsyncClient, headers: dict, value: str, 
 
     if await Namespace.find_one({"prefix": PREFIXED_NS}) is None:
         await Namespace(
+            namespace_id=str(uuid.uuid4()),
             prefix=PREFIXED_NS, description="prefixed ids",
             id_config={"terminologies": {"algorithm": "prefixed", "prefix": "T1472-"}},
         ).insert()

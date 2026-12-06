@@ -14,6 +14,8 @@ Both are then brought to what today's restore needs:
   config without one);
 - a term row's ``aliases`` and ``translations`` become ``names``, by the rule
   def-store used to apply when it converted stored terms;
+- a terminology row loses ``extensible``, a field today's terminologies do
+  not have;
 - every non-draft template version gets ``referent_identity_paths``, worked
   out from the archive's own templates. A version whose identity path runs
   into a parent or nested template the archive does not hold is left without
@@ -421,6 +423,9 @@ def _convert_rows(members: Members, rows: dict[str, list[dict[str, Any]]], repor
         for row in rows[out]:
             if entity_type == "terms" and convert_term_names(row):
                 report.terms_converted += 1
+            elif entity_type == "terminologies":
+                # A field v2.1.0 stored and the platform no longer has.
+                row.pop("extensible", None)
             elif entity_type == "templates":
                 _stamp_template(row, templates, report)
             elif entity_type == "registry_entries":

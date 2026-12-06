@@ -7,6 +7,7 @@ recovery ran inline at startup. Now such a step stays pending, the journal
 stays in progress, and a background loop retries it until it runs.
 """
 
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -97,7 +98,7 @@ async def test_a_recreated_namespace_keeps_its_reporting_data(client, monkeypatc
     await svc._execute_journal(journal)
     assert journal.steps[1].status == "pending"
 
-    await Namespace(prefix=prefix, description="re-created").insert()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description="re-created").insert()
     cleanup = AsyncMock(return_value=99)
     monkeypatch.setattr(svc, "_exec_postgresql_step", cleanup)
     await svc.recover_incomplete_deletions()

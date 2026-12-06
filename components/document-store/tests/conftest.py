@@ -11,6 +11,7 @@ not mounted in-process).
 import json
 import os
 import sys
+import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -931,7 +932,7 @@ async def setup_registry_and_app(mongo_client, document_models=None):
     # 'xns-closed' (closed to inbound references, the default) holds the
     # targets of the cross-namespace reference and edge tests.
     for prefix in ("wip", "test-ns", "other-ns", "xns-closed"):
-        await Namespace(prefix=prefix, description=f"Test namespace: {prefix}").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description=f"Test namespace: {prefix}").insert()
 
     # Mount Registry in-process
     registry_transport = ASGITransport(app=registry_app)

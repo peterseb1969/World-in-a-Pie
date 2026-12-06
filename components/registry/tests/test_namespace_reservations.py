@@ -299,7 +299,7 @@ async def test_a_reserved_id_config_the_namespace_already_holds_is_reaccepted(
     re-run; a reservation that differs from the stored value is validated."""
     headers, prefix = app_key
     legacy = {"documents": {"algorithm": "nanoid", "length": 3}}
-    await Namespace(prefix=prefix, id_config=legacy).create()
+    await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, id_config=legacy).create()
     _reserve(monkeypatch, tmp_path, {
         "prefix": prefix, "app": "cooking", "settings": {"id_config": legacy},
     })

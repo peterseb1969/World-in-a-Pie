@@ -106,6 +106,16 @@ class TestRealV210Archive:
         ]
         assert terms["CH"]["names"] == []
 
+    def test_terminologies_lose_the_retired_extensible_field(self, tmp_path, archive):
+        assert all("extensible" in t for ns in ("oldapp", "oldref")
+                   for t in _rows(archive, ns, "terminologies"))
+        out = tmp_path / "out.zip"
+        convert_archive(archive, out)
+
+        converted = [t for ns in ("oldapp", "oldref") for t in _rows(out, ns, "terminologies")]
+        assert len(converted) == 2
+        assert not any("extensible" in t for t in converted)
+
     def test_templates_get_referent_identity_paths(self, tmp_path, archive):
         out = tmp_path / "out.zip"
         report = convert_archive(archive, out)

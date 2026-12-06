@@ -11,6 +11,7 @@ references via Def-Store, which is a separate service).
 import json
 import os
 import sys
+import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from types import SimpleNamespace
@@ -258,7 +259,7 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
 
     # Create test namespaces
     for prefix in ("wip", "test-ns", "xns-closed"):
-        await Namespace(prefix=prefix, description=f"Test namespace: {prefix}").insert()
+        await Namespace(namespace_id=str(uuid.uuid4()), prefix=prefix, description=f"Test namespace: {prefix}").insert()
 
     # Mount Registry in-process
     registry_transport = ASGITransport(app=registry_app)
