@@ -357,6 +357,10 @@ export interface ImportDocumentsOptions {
 
 export interface ImportDocumentResult {
   row: number
+  /** created: a new document; updated: a new version (or an in-place write
+   * on a versioned:false template); unchanged: the row matched the current
+   * version and nothing was written. Absent from a server that predates it. */
+  status?: 'created' | 'updated' | 'unchanged'
   document_id: string
   version: number
   is_new: boolean
@@ -376,12 +380,18 @@ export interface ImportDocumentError {
  */
 export interface ImportJobResult {
   total_rows: number
+  /** Rows written or matched: created + updated + unchanged. */
   succeeded: number
+  /** The succeeded rows by status (see ImportDocumentResult.status). Absent
+   * from a server that predates them. */
+  created?: number
+  updated?: number
+  unchanged?: number
   failed: number
   skipped: number
   /** Discriminator shared with a validation's findings: always 'import_report'. */
   result_kind: 'import_report'
-  /** The first 100 created rows; results_truncated says when there were more. */
+  /** The first 100 succeeded rows; results_truncated says when there were more. */
   results: ImportDocumentResult[]
   results_truncated: boolean
   /** The first 50 failed rows; errors_truncated says when there were more. */

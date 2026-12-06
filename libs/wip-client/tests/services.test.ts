@@ -306,6 +306,26 @@ describe('Service classes via createWipClient', () => {
       expect(url).toContain('registry_batch_size=50')
       expect('options' in JSON.parse(init.body)).toBe(false)
     })
+
+    it('importTerminologyCsv sends format=csv and its options as query parameters, the CSV and column_mapping in the body', async () => {
+      mockJsonResponse({ terminology: {}, terms_result: { results: [] } })
+
+      await client.defStore.importTerminologyCsv({
+        terminology_value: 'COUNTRY',
+        csv_content: 'Name,Code\nGermany,DE\n',
+        column_mapping: { Code: 'value', Name: 'label' },
+        options: { namespace: 'geo', skip_duplicates: true },
+      })
+
+      const [url, init] = fetchMock.mock.calls[0]
+      expect(url).toContain('/import-export/import')
+      expect(url).toContain('format=csv')
+      expect(url).toContain('namespace=geo')
+      const body = JSON.parse(init.body)
+      expect(body.column_mapping).toEqual({ Code: 'value', Name: 'label' })
+      expect(body.csv_content).toContain('Germany,DE')
+      expect('options' in body).toBe(false)
+    })
   })
 
   describe('TemplateStoreService', () => {

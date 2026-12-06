@@ -156,6 +156,11 @@ class _ImportOutcome:
     succeeded: int = 0
     failed: int = 0
     skipped: int = 0
+    # The written rows by status: a new document, a new version of an
+    # existing one, or none (the row matched the current version).
+    new: int = 0
+    updated: int = 0
+    unchanged: int = 0
     created: list[dict[str, Any]] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
     # Set when a row met an outage: the import stopped there, and the run
@@ -218,6 +223,7 @@ async def _create_row(
     if result is not None:
         return {
             "row": row_num,
+            "status": _row_status(result.is_new, result.previous_version),
             "document_id": result.document_id,
             "version": result.version,
             "is_new": result.is_new,
@@ -228,6 +234,15 @@ async def _create_row(
     if refusal.get("details"):
         error["details"] = refusal["details"]
     return None, error
+
+
+def _row_status(is_new: bool, previous_version: int | None) -> str:
+    """created, updated or unchanged, by the rule the single-document create
+    route reports: an existing document with no previous version was not
+    written (its data matched the current version)."""
+    if is_new:
+        return "created"
+    return "updated" if previous_version is not None else "unchanged"
 
 
 def _outage_fields(e: BaseException) -> dict[str, Any]:
@@ -269,6 +284,7 @@ async def _import_rows(
                 if created is not None:
                     outcome.succeeded += 1
                     outcome.created.append(created)
+                    _count_status(outcome, created["status"])
                     continue
                 outcome.failed += 1
                 outcome.errors.append(error or {})
@@ -285,11 +301,23 @@ async def _import_rows(
     return outcome
 
 
+def _count_status(outcome: _ImportOutcome, status: str) -> None:
+    if status == "created":
+        outcome.new += 1
+    elif status == "updated":
+        outcome.updated += 1
+    else:
+        outcome.unchanged += 1
+
+
 def _import_response(outcome: _ImportOutcome) -> dict[str, Any]:
     """The import's report: complete counts, the listed rows cut to their caps."""
     return {
         "total_rows": outcome.total,
         "succeeded": outcome.succeeded,
+        "created": outcome.new,
+        "updated": outcome.updated,
+        "unchanged": outcome.unchanged,
         "failed": outcome.failed,
         "skipped": outcome.skipped,
         "results": outcome.created[:_MAX_LISTED_RESULTS],
@@ -328,8 +356,9 @@ def _progress_fields(outcome: _ImportOutcome) -> tuple[str, float, int]:
     done = outcome.succeeded + outcome.failed + outcome.skipped
     percent = round(done / outcome.total * 95, 1) if outcome.total else 95.0
     return (
-        f"imported {outcome.succeeded}/{outcome.total} row(s), "
-        f"{outcome.failed} failed",
+        f"processed {outcome.succeeded + outcome.failed}/{outcome.total} "
+        f"row(s): {outcome.new} created, {outcome.updated} updated, "
+        f"{outcome.unchanged} unchanged, {outcome.failed} failed",
         min(percent, 95.0),
         done,
     )
@@ -396,8 +425,9 @@ def make_import_runner(
         progress_callback(ProgressEvent(
             phase="complete",
             message=(
-                f"Import complete: {outcome.succeeded}/{outcome.total} row(s) "
-                f"written, {outcome.failed} failed, {outcome.skipped} skipped"
+                f"Import complete: {outcome.total} row(s): {outcome.new} created, "
+                f"{outcome.updated} updated, {outcome.unchanged} unchanged, "
+                f"{outcome.failed} failed, {outcome.skipped} skipped"
             ),
             percent=100,
             details=_import_result(outcome),

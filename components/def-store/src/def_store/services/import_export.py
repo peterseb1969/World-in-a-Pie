@@ -198,6 +198,57 @@ def _csv_term(row: dict[str, str]) -> dict[str, Any]:
     return term
 
 
+# The term fields a CSV column can supply (see _csv_term).
+CSV_TERM_FIELDS = ("value", "label", "description", "sort_order", "status", "metadata")
+
+
+def _csv_column_mapping(mapping: Any, headers: list[str]) -> dict[str, str]:
+    """A terminology CSV's ``column_mapping``, checked: {csv_column: term
+    field}, each field one of CSV_TERM_FIELDS, read from at most one column,
+    and each column one the CSV has. Refused (ValueError) otherwise."""
+    if not _is_str_map(mapping):
+        raise ValueError("column_mapping must be an object of {csv_column: term_field} strings")
+    for problem in (_unknown_fields(mapping), _repeated_fields(mapping),
+                    _missing_columns(mapping, headers)):
+        if problem:
+            raise ValueError(problem)
+    return mapping
+
+
+def _is_str_map(mapping: Any) -> bool:
+    return isinstance(mapping, dict) and all(
+        isinstance(k, str) and isinstance(v, str) for k, v in mapping.items())
+
+
+def _unknown_fields(mapping: dict[str, str]) -> str | None:
+    unknown = sorted(f for f in mapping.values() if f not in CSV_TERM_FIELDS)
+    if not unknown:
+        return None
+    return f"column_mapping names {unknown}, which no term field is: use {list(CSV_TERM_FIELDS)}"
+
+
+def _repeated_fields(mapping: dict[str, str]) -> str | None:
+    fields = list(mapping.values())
+    repeated = sorted({f for f in fields if fields.count(f) > 1})
+    return f"column_mapping reads {repeated} from more than one column" if repeated else None
+
+
+def _missing_columns(mapping: dict[str, str], headers: list[str]) -> str | None:
+    missing = sorted(c for c in mapping if c not in headers)
+    if not missing:
+        return None
+    return f"column_mapping names {missing}, which the CSV's columns {headers} do not include"
+
+
+def _mapped_row(row: dict[str, str], mapping: dict[str, str]) -> dict[str, str]:
+    """A CSV row with mapped columns renamed to their term fields. A field a
+    mapped column supplies wins over a column already named after it."""
+    out = {k: v for k, v in row.items() if k not in mapping}
+    for column, term_field in mapping.items():
+        out[term_field] = row.get(column, "")
+    return out
+
+
 def _relation_batch_size(options: dict[str, Any]) -> int:
     """The import's relation batch size, bounded like the query doors'
     (an options dict passes no query validation; 0 would never advance)."""
@@ -636,9 +687,10 @@ class ImportExportService:
         The flat CSV payload carries no namespace by design — the caller
         resolves the destination namespace (API layer: query param or
         single-namespace-key derivation) and passes it here. Columns:
-        value, label, description, sort_order, status, metadata. A CSV with
-        rows of which none carries a value is refused, naming the headers
-        it has; a CSV with no rows at all imports an empty terminology,
+        value, label, description, sort_order, status, metadata, or other
+        columns named onto those fields by ``column_mapping``
+        ({csv_column: term_field}). A CSV with rows of which none carries a
+        value is refused, naming the headers it has; a CSV with no rows at all imports an empty terminology,
         like JSON `terms: []`.
         """
         terminology_value = data.get("terminology_value")
@@ -649,11 +701,15 @@ class ImportExportService:
             raise ValueError("terminology_value is required for CSV import")
 
         reader = csv.DictReader(io.StringIO(csv_content))
+        headers = [unescape_cell(h) for h in reader.fieldnames or []]
+        raw_mapping = data.get("column_mapping")
+        mapping = _csv_column_mapping(raw_mapping, headers) if raw_mapping is not None else {}
         terms_data = []
         rows = 0
         for raw in reader:
             rows += 1
-            term = _csv_term({unescape_cell(k): unescape_cell(v) for k, v in raw.items()})
+            row = {unescape_cell(k): unescape_cell(v) for k, v in raw.items()}
+            term = _csv_term(_mapped_row(row, mapping))
             if term["value"]:
                 terms_data.append(term)
         if rows and not terms_data:
@@ -758,6 +814,7 @@ class ImportExportService:
                     "csv_content": response.text,
                     "terminology_value": options.get("terminology_value") if options else None,
                     "terminology_label": options.get("terminology_label") if options else None,
+                    "column_mapping": options.get("column_mapping") if options else None,
                 }
 
         return await ImportExportService.import_terminology(data, format, options, namespace=namespace)
@@ -1099,6 +1156,9 @@ class ImportExportService:
             # A retired terminology takes no new terms: restore it first.
             TerminologyService._require_active(existing)
             terminology_id = existing.terminology_id
+            # The response reports the terminology as stored: an existing one
+            # keeps its label, whatever the file's title or the request says.
+            terminology_label = existing.label
             terminology_status = "exists"
         else:
             create_req = CreateTerminologyRequest(

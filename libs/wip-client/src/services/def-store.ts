@@ -12,6 +12,7 @@ import type {
   UpdateTermRequest,
   DeprecateTermRequest,
   ImportTerminologyRequest,
+  ImportTerminologyCsvRequest,
   ImportedTerminologySummary,
   ExportTerminologyResponse,
   ValidateValueRequest,
@@ -258,6 +259,15 @@ export class DefStoreService extends BaseService {
     // would be ignored.
     const { options, ...body } = data
     return this.post('/import-export/import', body, options)
+  }
+
+  /** Import a terminology's terms from CSV text (see ImportTerminologyCsvRequest).
+   * Answers as importTerminology does. */
+  async importTerminologyCsv(
+    data: ImportTerminologyCsvRequest,
+  ): ReturnType<DefStoreService['importTerminology']> {
+    const { options, ...body } = data
+    return this.post('/import-export/import', body, { ...options, format: 'csv' })
   }
 
   async exportTerminology(

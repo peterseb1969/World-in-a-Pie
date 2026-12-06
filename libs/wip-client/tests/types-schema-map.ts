@@ -180,6 +180,7 @@ export const CLIENT_ONLY: Record<string, string> = {
   ExportedTerminology: UNTYPED,
   ExportTerminologyResponse: UNTYPED,
   ImportTerminologyRequest: 'the import route reads a file or a JSON body the spec does not type',
+  ImportTerminologyCsvRequest: 'the CSV import is the same untyped JSON body, with format=csv',
   ImportedTerminologySummary: UNTYPED,
 
   // template.ts

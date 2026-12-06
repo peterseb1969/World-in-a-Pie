@@ -4162,15 +4162,24 @@ async def import_terminology(
     update_existing: bool = False,
     namespace: str | None = None,
 ) -> str:
-    """Import a terminology with terms from JSON data.
+    """Import a terminology with terms from JSON data or CSV text.
 
-    The import format is the one export_terminology produces.
+    The JSON format is the one export_terminology produces. For CSV, pass
+    format='csv' and data={"terminology_value": ..., "terminology_label": ...,
+    "csv_content": "<the CSV text>"}; its columns are value, label,
+    description, sort_order, status, metadata. A CSV with other headers adds
+    "column_mapping": {csv_column: term_field}, e.g.
+    {"Code": "value", "Name": "label"}.
+
+    Import is extend-only: an existing term is never changed.
 
     Args:
-        data: The terminology data to import (JSON format).
-        format: Import format ('json').
-        skip_duplicates: Skip terms that already exist.
-        update_existing: Update existing terms with new data.
+        data: The terminology data to import (JSON, or the CSV object above).
+        format: Import format: 'json' or 'csv'.
+        skip_duplicates: Report a term that already exists as skipped
+            instead of as an error.
+        update_existing: Same effect as skip_duplicates (an existing term is
+            left unchanged and reported as skipped).
         namespace: Target namespace. Omit to use server default.
     """
     try:

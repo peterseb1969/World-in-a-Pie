@@ -1,5 +1,6 @@
 """API endpoints for import/export operations."""
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -20,6 +21,17 @@ from ..services.import_export import ImportExportService
 from .auth import require_api_key
 
 router = APIRouter(prefix="/import-export", tags=["Import/Export"])
+
+
+def _parse_column_mapping(raw: str | None) -> Any:
+    """The URL import's column_mapping query value, decoded; the service
+    checks its shape. Not JSON is refused (400)."""
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as e:
+        raise ValueError(f"column_mapping is not a JSON object: {e}") from None
 
 
 @router.get(
@@ -134,8 +146,20 @@ async def import_terminology(
             "both are provided."
         ),
     ),
-    skip_duplicates: bool = Query(True, description="Skip existing terms"),
-    update_existing: bool = Query(False, description="Update existing terms"),
+    skip_duplicates: bool = Query(
+        True,
+        description=(
+            "Report a term that already exists as skipped instead of as an "
+            "error. Import is extend-only: an existing term is never changed"
+        ),
+    ),
+    update_existing: bool = Query(
+        False,
+        description=(
+            "Same effect as skip_duplicates: import is extend-only, so an "
+            "existing term is left unchanged and reported as skipped"
+        ),
+    ),
     batch_size: int = Query(
         1000, ge=1, le=10_000,
         description="Number of terms per MongoDB batch (default 1000)"
@@ -179,7 +203,12 @@ async def import_terminology(
 
     CSV format requires terminology_value and terminology_label in the data,
     plus csv_content with columns: value, label, description, sort_order,
-    status. A CSV with rows but no `value` column is refused.
+    status, metadata. Other headers are read through an optional
+    `column_mapping` in the data, {csv_column: term_field}, e.g.
+    `{"Code": "value", "Name": "label"}`; a column it does not name keeps
+    its own name. A mapping to anything but those six fields, two columns for
+    one field, or a column the CSV does not have is refused (400). A CSV with
+    rows but no `value` column is refused.
     The destination namespace comes from the `namespace` query parameter
     (or is derived when the key is scoped to a single namespace) — the CSV
     payload itself carries no namespace field by design.
@@ -273,8 +302,20 @@ async def import_ontology(
     batch_size: int = Query(1000, ge=1, le=10_000, description="Terms per MongoDB batch"),
     registry_batch_size: int = Query(50, ge=1, le=1_000, description="Terms per registry HTTP call"),
     relation_batch_size: int = Query(500, ge=1, le=10_000, description="Relations per batch"),
-    skip_duplicates: bool = Query(True, description="Skip existing terms"),
-    update_existing: bool = Query(False, description="Update existing terms"),
+    skip_duplicates: bool = Query(
+        True,
+        description=(
+            "Report a term that already exists as skipped instead of as an "
+            "error. Import is extend-only: an existing term is never changed"
+        ),
+    ),
+    update_existing: bool = Query(
+        False,
+        description=(
+            "Same effect as skip_duplicates: import is extend-only, so an "
+            "existing term is left unchanged and reported as skipped"
+        ),
+    ),
     identity: UserIdentity = Depends(require_api_key),
 ):
     """
@@ -326,6 +367,15 @@ async def import_from_url(
     format: str = Query("json", description="Expected format: json, csv"),
     terminology_value: str | None = Query(None, description="Value for CSV import"),
     terminology_label: str | None = Query(None, description="Label for CSV import"),
+    column_mapping: str | None = Query(
+        None,
+        description=(
+            "CSV import only: a JSON object {csv_column: term_field} naming "
+            "the columns that supply value, label, description, sort_order, "
+            "status or metadata, e.g. {\"Code\": \"value\", \"Name\": \"label\"}. "
+            "A column it does not name keeps its own name."
+        ),
+    ),
     namespace: str | None = Query(
         None,
         description=(
@@ -333,8 +383,20 @@ async def import_from_url(
             "the fetched terminology.namespace."
         ),
     ),
-    skip_duplicates: bool = Query(True, description="Skip existing terms"),
-    update_existing: bool = Query(False, description="Update existing terms"),
+    skip_duplicates: bool = Query(
+        True,
+        description=(
+            "Report a term that already exists as skipped instead of as an "
+            "error. Import is extend-only: an existing term is never changed"
+        ),
+    ),
+    update_existing: bool = Query(
+        False,
+        description=(
+            "Same effect as skip_duplicates: import is extend-only, so an "
+            "existing term is left unchanged and reported as skipped"
+        ),
+    ),
     batch_size: int = Query(
         1000, ge=1, le=10_000,
         description="Number of terms per MongoDB batch (default 1000)"
@@ -379,6 +441,7 @@ async def import_from_url(
             "update_existing": update_existing,
             "terminology_value": terminology_value,
             "terminology_label": terminology_label,
+            "column_mapping": _parse_column_mapping(column_mapping),
             "batch_size": batch_size,
             "registry_batch_size": registry_batch_size,
         }

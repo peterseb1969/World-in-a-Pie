@@ -211,6 +211,29 @@ export interface ImportTerminologyRequest {
 }
 
 /**
+ * A CSV import of one terminology (`DefStoreService.importTerminologyCsv`).
+ * The CSV's columns are value, label, description, sort_order, status and
+ * metadata; `column_mapping` ({csv_column: term_field}) names other headers
+ * onto those fields, e.g. `{ Code: 'value', Name: 'label' }`. A column it does
+ * not name keeps its own name. The import is extend-only.
+ */
+export interface ImportTerminologyCsvRequest {
+  terminology_value: string
+  terminology_label?: string
+  csv_content: string
+  column_mapping?: Record<string, string>
+  /** Sent as query parameters. `namespace` is required unless the API key
+   * is scoped to one namespace. */
+  options?: {
+    namespace?: string
+    skip_duplicates?: boolean
+    update_existing?: boolean
+    batch_size?: number
+    registry_batch_size?: number
+  }
+}
+
+/**
  * The terminology an import created or extended — a summary, not the full
  * terminology. `status` is `created`, or `exists` when the import added terms
  * to an existing terminology; `differs` then lists the flags the file sets

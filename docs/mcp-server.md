@@ -374,7 +374,7 @@ Templates are the schema for entity documents. **Edge types** — schemas for re
 | Tool | Description |
 |------|-------------|
 | `export_terminology(id)` | Export terminology with terms and optional relations. JSON or CSV. |
-| `import_terminology(data)` | Import terminology from JSON. Supports `skip_duplicates` and `update_existing`. |
+| `import_terminology(data)` | Import a terminology from JSON, or from CSV text (`format='csv'`, with `column_mapping` for other headers). Extend-only: an existing term is reported as skipped. |
 
 ### Search (2 tools)
 
