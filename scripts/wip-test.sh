@@ -180,7 +180,7 @@ TEST_NATS="test-nats-$CLONE_KEY"
 
 _container_running() {
     local name="$1"
-    "$CONTAINER_CLI" ps --format '{{.Names}}' 2>/dev/null | grep -qx "$name"
+    grep -qx "$name" < <("$CONTAINER_CLI" ps --format '{{.Names}}' 2>/dev/null)
 }
 
 # Prints the host port a running container publishes for container port $2.

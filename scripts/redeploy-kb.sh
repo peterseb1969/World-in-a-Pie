@@ -107,9 +107,9 @@ if $DO_BUILD; then
     if ! $DRY_RUN; then
         html="$(podman run --rm --entrypoint sh "$IMAGE:$TAG" -c \
             'cat "$(find / -name index.html -path "*dist*" 2>/dev/null | head -1)"' 2>/dev/null || true)"
-        echo "$html" | grep -qF "$ASSET_MARKER" \
+        grep -qF "$ASSET_MARKER" <<<"$html" \
             || die "built index.html does NOT reference root assets ($ASSET_MARKER) — base path is wrong, NOT deploying"
-        if echo "$html" | grep -qF "$FORBIDDEN_MARKER"; then
+        if grep -qF "$FORBIDDEN_MARKER" <<<"$html"; then
             die "built index.html contains $FORBIDDEN_MARKER — image built for path mode, NOT deploying"
         fi
         echo "  ok: index.html references root assets and nothing under $FORBIDDEN_MARKER"

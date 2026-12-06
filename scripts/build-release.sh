@@ -236,11 +236,11 @@ build_python_with_libs() {
     cp "${svc_dir}/requirements-docker.txt" "$tmpdir/"
     # The FastAPI/pydantic pins the service Dockerfiles install under
     cp "${PROJECT_ROOT}/constraints-api.txt" "$tmpdir/"
-    [[ -d "${svc_dir}/src" ]] && cp -r "${svc_dir}/src" "$tmpdir/src"
-    [[ -d "${svc_dir}/config" ]] && cp -r "${svc_dir}/config" "$tmpdir/config"
+    [[ -d "${svc_dir}/src" ]] && cp -R "${svc_dir}/src" "$tmpdir/src"
+    [[ -d "${svc_dir}/config" ]] && cp -R "${svc_dir}/config" "$tmpdir/config"
 
     # Copy wip-auth library
-    cp -r "${PROJECT_ROOT}/libs/wip-auth" "$tmpdir/wip-auth"
+    cp -R "${PROJECT_ROOT}/libs/wip-auth" "$tmpdir/wip-auth"
 
     # Determine if this service also needs wip-archive
     local needs_archive=false
@@ -252,7 +252,7 @@ build_python_with_libs() {
     done
 
     if $needs_archive; then
-        cp -r "${PROJECT_ROOT}/libs/wip-archive" "$tmpdir/wip-archive"
+        cp -R "${PROJECT_ROOT}/libs/wip-archive" "$tmpdir/wip-archive"
     fi
 
     # Patch Dockerfile: insert lib installs after pip install of requirements.

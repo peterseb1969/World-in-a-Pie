@@ -353,11 +353,11 @@ PYEOF
                        -H "X-API-Key: $KB_KEY" -H "Content-Type: application/json" \
                        -d "[{\"value\":\"$ROLE_PREFIX\",\"label\":\"$ROLE_PREFIX\",\"description\":\"YAC role ($ROLE_PREFIX).\"}]" \
                        2>/dev/null || echo '{}')"
-            if printf '%s' "$SR_RESP" | grep -q '"succeeded":[ ]*1'; then
+            if grep -q '"succeeded":[ ]*1' <<<"$SR_RESP"; then
                 echo "   Registered new SESSION_ROLE term: $ROLE_PREFIX"
                 echo "   *** Durable seed: add \"$ROLE_PREFIX\" to APP-KB's SESSION_ROLE.json —"
                 echo "       live registration alone drifts on the next kb re-bootstrap (CASE-420)."
-            elif printf '%s' "$SR_RESP" | grep -q 'already exists'; then
+            elif grep -q 'already exists' <<<"$SR_RESP"; then
                 echo "   SESSION_ROLE term $ROLE_PREFIX already present — ok"
             elif [ "$SR_RESP" = '{}' ]; then
                 echo "   KB unreachable — register $ROLE_PREFIX in SESSION_ROLE later (re-run with --kb online)"
