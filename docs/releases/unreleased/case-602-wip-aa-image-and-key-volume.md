@@ -7,7 +7,7 @@ cases: [602]
 
 `apps/wip-aa/wip-app.yaml` pinned `20260610a`, a tag that was never built, so
 an image-based (compose or k8s) install of AuthorAssist could not pull it. It
-now pins `20261108b`, the current multi-arch image on ghcr.io. Dev installs
+now pins `20261206a`, a published multi-arch image on ghcr.io. Dev installs
 that build AA from `--app-source` are unaffected by the tag.
 
 An Anthropic key set in AA's Settings page was held in memory only and lost at
