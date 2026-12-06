@@ -19,11 +19,16 @@ Usage:
     # Dry run (parse and report stats without importing)
     python scripts/import_obo_graph.py testdata/hp.json --dry-run
 
-    # Against remote host
+    # Against an install by its URL (any host, port and scheme)
     python scripts/import_obo_graph.py testdata/hp.json \
         --terminology-value HPO \
         --terminology-label "Human Phenotype Ontology" \
-        --host wip-pi.local --via-proxy
+        --api-url https://wip-pi.local:8443
+
+Relation types the file uses that _ONTOLOGY_RELATIONSHIP_TYPES (namespace
+wip) lacks are added first, as the import-ontology endpoint does; that needs
+write on wip. The script exits 1 when a relation was refused or an edge was
+dropped for a missing term.
 """
 from __future__ import annotations
 
@@ -285,20 +290,16 @@ def parse_obo_graph(
 class WipClient:
     """Simple HTTP client for WIP API."""
 
-    def __init__(self, host: str, via_proxy: bool, api_key: str, namespace: str):
+    def __init__(self, base_url: str, api_key: str, namespace: str):
+        """``base_url`` is the install's address (scheme, host and port), to
+        which /api/def-store is appended."""
         self.namespace = namespace
         self.api_key = api_key
         self.headers = {
             "X-API-Key": api_key,
             "Content-Type": "application/json",
         }
-
-        if via_proxy:
-            self.base = f"https://{host}:8443"
-        else:
-            self.base = f"http://{host}"
-
-        self.def_store = f"{self.base}:8002/api/def-store" if not via_proxy else f"{self.base}/api/def-store"
+        self.def_store = f"{base_url.rstrip('/')}/api/def-store"
         self.verify = False
 
     def get(self, path: str, *, json=None, params=None, timeout: float = 60) -> requests.Response:
@@ -444,23 +445,73 @@ def import_terms(
     return value_to_id
 
 
-def import_relations(
-    client: WipClient,
-    nodes: dict[str, dict],
-    edges: list[dict],
-    value_to_id: dict[str, str],
-    batch_size: int,
-) -> int:
-    """Import relations in batches. Returns count of successful imports."""
-    # Build URI→term_id mapping
-    uri_to_id: dict[str, str] = {}
-    for uri, info in nodes.items():
-        tid = value_to_id.get(info["value"])
-        if tid:
-            uri_to_id[uri] = tid
+# The system terminology of relation types; it lives in the wip namespace.
+RELATION_TYPES_TERMINOLOGY = "_ONTOLOGY_RELATIONSHIP_TYPES"
 
+
+def _relation_type_values(client: WipClient, terminology_id: str) -> set[str]:
+    values: set[str] = set()
+    page = 1
+    while True:
+        data = client.get(
+            f"/terminologies/{terminology_id}/terms",
+            params={"page": page, "page_size": 1000},
+        ).json()
+        values.update(t["value"] for t in data.get("items", []))
+        if page >= data.get("pages", 1):
+            return values
+        page += 1
+
+
+def ensure_relation_types(client: WipClient, needed: set[str]) -> set[str]:
+    """Add the relation types the edges use that the install lacks, as the
+    import-ontology endpoint does (ImportExportService._ensure_relation_types
+    in def-store: change both together). Returns the types still missing: a
+    key without write on wip cannot add them, and their relations will be
+    refused."""
+    try:
+        terminology = client.get(
+            f"/terminologies/by-value/{RELATION_TYPES_TERMINOLOGY}", params={"namespace": "wip"},
+        ).json()
+        known = _relation_type_values(client, terminology["terminology_id"])
+    except requests.HTTPError as exc:
+        print(f"  Could not read {RELATION_TYPES_TERMINOLOGY}: {exc}")
+        return needed
+    missing = sorted(needed - known)
+    if not missing:
+        return set()
+    items = [
+        {
+            "value": rel_type,
+            # The endpoint's label rule
+            "label": rel_type.replace("_", " ").replace(":", " ").title(),
+            "description": "Auto-created from ontology import",
+        }
+        for rel_type in missing
+    ]
+    try:
+        results = client.post(
+            f"/terminologies/{terminology['terminology_id']}/terms",
+            json=items, params={"namespace": "wip"},
+        ).json().get("results", [])
+    except requests.HTTPError as exc:
+        print(f"  Could not add relation types {missing}: {exc}")
+        return set(missing)
+    added = {i["value"] for i, r in zip(items, results, strict=False)
+             if r.get("status") in ("created", "skipped")}
+    print(f"  Added relation types: {sorted(added)}")
+    return set(missing) - added
+
+
+def _relation_items(
+    nodes: dict[str, dict], edges: list[dict], value_to_id: dict[str, str],
+) -> tuple[list[dict], int]:
+    """The relation requests for the edges whose two terms were imported, and
+    the number of edges dropped because a term ID is missing."""
+    uri_to_id = {
+        uri: tid for uri, info in nodes.items() if (tid := value_to_id.get(info["value"]))
+    }
     rel_items: list[dict] = []
-    skipped = 0
     for e in edges:
         src_id = uri_to_id.get(e["source_uri"])
         tgt_id = uri_to_id.get(e["target_uri"])
@@ -470,33 +521,68 @@ def import_relations(
                 "target_term_id": tgt_id,
                 "relation_type": e["relation_type"],
             })
-        else:
-            skipped += 1
+    return rel_items, len(edges) - len(rel_items)
 
-    if skipped:
-        print(f"  Skipped {skipped} edges (missing term IDs)")
+
+def _post_relation_batch(client: WipClient, batch: list[dict]) -> int:
+    """Create one batch of relations; returns how many the server accepted
+    (created, or already there), and prints each refusal."""
+    data = client.post(
+        "/ontology/term-relations",
+        json=batch,
+        params={"namespace": client.namespace},
+        timeout=120,
+    ).json()
+    ok = 0
+    for r in data.get("results", []):
+        if r.get("status") in ("created", "skipped"):
+            ok += 1
+        else:
+            print(f"    refused: {r.get('error_code') or r.get('status')}: {r.get('error')}")
+    return ok
+
+
+def import_relations(
+    client: WipClient,
+    nodes: dict[str, dict],
+    edges: list[dict],
+    value_to_id: dict[str, str],
+    batch_size: int,
+) -> tuple[int, int, int]:
+    """Import relations in batches. Returns (created or already there,
+    refused by the server, dropped for a missing term ID)."""
+    rel_items, dropped = _relation_items(nodes, edges, value_to_id)
+    if dropped:
+        print(f"  Skipped {dropped} edges (missing term IDs)")
 
     total_ok = 0
     total_batches = (len(rel_items) + batch_size - 1) // batch_size
-
     for i in range(0, len(rel_items), batch_size):
         batch = rel_items[i:i + batch_size]
-        resp = client.post(
-            "/ontology/term-relations",
-            json=batch,
-            params={"namespace": client.namespace},
-            timeout=120,
-        )
-        data = resp.json()
-        batch_ok = sum(
-            1 for r in data.get("results", [])
-            if r.get("status") in ("created", "skipped")
-        )
+        batch_ok = _post_relation_batch(client, batch)
         total_ok += batch_ok
-        batch_num = i // batch_size + 1
-        print(f"  Relations batch {batch_num}/{total_batches}: {batch_ok}/{len(batch)} OK")
+        print(f"  Relations batch {i // batch_size + 1}/{total_batches}: {batch_ok}/{len(batch)} OK")
 
-    return total_ok
+    return total_ok, len(rel_items) - total_ok, dropped
+
+
+def _import_all_relations(
+    client: WipClient, parsed: dict[str, Any], value_to_id: dict[str, str], batch_size: int,
+) -> tuple[int, int, int]:
+    """Register the relation types the edges need, then import the edges."""
+    if not parsed["edges"]:
+        print("\n  No relations to import")
+        return 0, 0, 0
+    print(f"\n--- Importing {len(parsed['edges'])} relations ---")
+    t3 = time.time()
+    unregistered = ensure_relation_types(client, {e["relation_type"] for e in parsed["edges"]})
+    if unregistered:
+        print(f"  Relation types missing from {RELATION_TYPES_TERMINOLOGY}: {sorted(unregistered)}")
+    counts = import_relations(
+        client, parsed["nodes"], parsed["edges"], value_to_id, batch_size=batch_size,
+    )
+    print(f"  {counts[0]} relations in {time.time() - t3:.1f}s")
+    return counts
 
 
 # =============================================================================
@@ -510,8 +596,11 @@ def main():
     parser.add_argument("file", help="Path to OBO Graph JSON file")
     parser.add_argument("--terminology-value", help="WIP terminology value (e.g., HPO, GO). Auto-detected if not set.")
     parser.add_argument("--terminology-label", help="Display label. Auto-detected from ontology metadata if not set.")
+    parser.add_argument("--api-url", help="The install's address, e.g. https://localhost:8444 "
+                        "(overrides --host and --via-proxy)")
     parser.add_argument("--host", default="localhost", help="WIP host (default: localhost)")
-    parser.add_argument("--via-proxy", action="store_true", help="Route through Caddy proxy")
+    parser.add_argument("--via-proxy", action="store_true",
+                        help="Use https://<host>:8443 (without it: http://<host>:8002)")
     parser.add_argument("--namespace", default="wip", help="Target namespace (default: wip)")
     parser.add_argument("--api-key", default=os.getenv("WIP_API_KEY", "dev_master_key_for_testing"))
     parser.add_argument("--prefix-filter", help="Only import nodes with this OBO prefix (auto-detect if not set)")
@@ -595,7 +684,7 @@ def main():
     print(f"Importing as: {term_value} ({term_label})")
     print(f"{'=' * 60}")
 
-    client = WipClient(args.host, args.via_proxy, args.api_key, args.namespace)
+    client = WipClient(_base_url(args), args.api_key, args.namespace)
 
     # --- Create terminology ---
     print("\n--- Creating terminology ---")
@@ -625,30 +714,33 @@ def main():
     print(f"  {len(value_to_id)} terms in {t_terms:.1f}s")
 
     # --- Import relations ---
-    if parsed["edges"]:
-        print(f"\n--- Importing {len(parsed['edges'])} relations ---")
-        t3 = time.time()
-        rel_ok = import_relations(
-            client,
-            parsed["nodes"],
-            parsed["edges"],
-            value_to_id,
-            batch_size=args.relation_batch_size,
-        )
-        t_rels = time.time() - t3
-        print(f"  {rel_ok} relations in {t_rels:.1f}s")
-    else:
-        print("\n  No relations to import")
+    rel_ok, rel_refused, rel_dropped = _import_all_relations(
+        client, parsed, value_to_id, args.relation_batch_size,
+    )
 
     # --- Summary ---
-    total_time = time.time() - t0
     print(f"\n{'=' * 60}")
-    print(f"Import complete: {total_time:.1f}s total")
+    print(f"Import complete: {time.time() - t0:.1f}s total")
     print(f"  Terminology: {term_value} ({terminology_id[:12]}...)")
     print(f"  Terms:         {len(value_to_id)}")
-    print(f"  Relations: {stats['edges_imported']}")
+    complete = _relation_summary(rel_ok, rel_refused, rel_dropped, len(parsed["edges"]))
     print(f"  Synonyms:      {stats['total_synonyms']}")
     print(f"{'=' * 60}")
+    if not complete:
+        sys.exit(1)
+
+
+def _relation_summary(ok: int, refused: int, dropped: int, parsed: int) -> bool:
+    """Print the relations line (what the server accepted, of what the file
+    has) and say whether every relation landed."""
+    print(f"  Relations:     {ok} of {parsed} ({refused} refused, {dropped} dropped for a missing term)")
+    return not (refused or dropped)
+
+
+def _base_url(args: argparse.Namespace) -> str:
+    if args.api_url:
+        return args.api_url
+    return f"https://{args.host}:8443" if args.via_proxy else f"http://{args.host}:8002"
 
 
 if __name__ == "__main__":

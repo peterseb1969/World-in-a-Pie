@@ -1083,6 +1083,9 @@ class ImportExportService:
 
         Auto-creates any missing types as new terms in the system terminology.
         Invalidates the OntologyService cache after adding new types.
+
+        scripts/import_obo_graph.py carries an HTTP copy of this step
+        (ensure_relation_types): change both together.
         """
         from .system_terminologies import TERM_RELATION_TYPES_TERMINOLOGY_VALUE
         from .system_vocabulary import find_system_terminology

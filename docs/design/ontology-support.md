@@ -255,7 +255,7 @@ python scripts/import_obo_graph.py testdata/hp.json \
   --dry-run  # Preview without importing
 ```
 
-It detects the term prefix by the API endpoint's rule: among the prefixes the CLASS nodes carry, the one the file name names, else the most frequent. Its synonym handling differs from the endpoint's: synonyms are sent as plain aliases, without the OBO synonym scope the endpoint records as each name's source, and are not de-duplicated. Both keep at most 10 synonyms per term by default (`--max-synonyms` here, `max_synonyms` on the endpoint). Supports `--dry-run`, `--via-proxy`, batch size tuning.
+It detects the term prefix by the API endpoint's rule: among the prefixes the CLASS nodes carry, the one the file name names, else the most frequent. Its synonym handling differs from the endpoint's: synonyms are sent as plain aliases, without the OBO synonym scope the endpoint records as each name's source, and are not de-duplicated. Both keep at most 10 synonyms per term by default (`--max-synonyms` here, `max_synonyms` on the endpoint). Like the endpoint, it first adds the relation types its edges use that `_ONTOLOGY_RELATIONSHIP_TYPES` lacks; over HTTP that needs a key with write on `wip`. Its summary counts the relations the server accepted, and it exits 1 when one was refused or an edge was dropped for a missing term. Supports `--dry-run`, `--api-url` (the install's address, any host, port and scheme), `--via-proxy` (`https://<host>:8443`), batch size tuning.
 
 #### 3. Console UI
 

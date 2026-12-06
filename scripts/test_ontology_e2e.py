@@ -14,7 +14,10 @@ Usage:
     # Against localhost (direct ports)
     python scripts/test_ontology_e2e.py
 
-    # Against a remote host via proxy
+    # Against an install by its URL (any host, port and scheme)
+    python scripts/test_ontology_e2e.py --api-url https://localhost:8444
+
+    # Against a remote host via proxy (https://<host>:8443)
     python scripts/test_ontology_e2e.py --host wip-pi.local --via-proxy
 
     # Only run the mini ontology test (no ICD-10/HPO import)
@@ -52,10 +55,10 @@ failed = 0
 errors: list[str] = []
 
 
-def configure_urls(host: str, via_proxy: bool):
+def configure_urls(host: str, via_proxy: bool, api_url: str | None = None):
     global DEF_STORE, TEMPLATE_STORE, DOCUMENT_STORE
-    if via_proxy:
-        base = f"https://{host}:8443"
+    if api_url or via_proxy:
+        base = api_url.rstrip("/") if api_url else f"https://{host}:8443"
         DEF_STORE = f"{base}/api/def-store"
         TEMPLATE_STORE = f"{base}/api/template-store"
         DOCUMENT_STORE = f"{base}/api/document-store"
@@ -1051,15 +1054,18 @@ def main():
     global passed, failed
 
     parser = argparse.ArgumentParser(description="End-to-end ontology test for WIP")
+    parser.add_argument("--api-url", help="The install's address, e.g. https://localhost:8444 "
+                        "(overrides --host and --via-proxy)")
     parser.add_argument("--host", default="localhost", help="WIP host")
-    parser.add_argument("--via-proxy", action="store_true", help="Route through Caddy proxy")
+    parser.add_argument("--via-proxy", action="store_true",
+                        help="Use https://<host>:8443 (without it: http://<host>:8002-8004)")
     parser.add_argument("--skip-mini", action="store_true", help="Skip mini ontology test")
     parser.add_argument("--skip-icd10", action="store_true", help="Skip ICD-10 import test")
     parser.add_argument("--skip-hpo", action="store_true", help="Skip HPO import test")
     parser.add_argument("--only-hpo", action="store_true", help="Only run HPO import test")
     args = parser.parse_args()
 
-    configure_urls(args.host, args.via_proxy)
+    configure_urls(args.host, args.via_proxy, args.api_url)
 
     print("WIP Ontology End-to-End Test")
     print(f"Def-Store:      {DEF_STORE}")
