@@ -255,7 +255,7 @@ python scripts/import_obo_graph.py testdata/hp.json \
   --dry-run  # Preview without importing
 ```
 
-Same parsing logic as the API endpoint. Supports `--dry-run`, `--via-proxy`, batch size tuning.
+It detects the term prefix by the API endpoint's rule: among the prefixes the CLASS nodes carry, the one the file name names, else the most frequent. Its synonym handling differs from the endpoint's: synonyms are sent as plain aliases, without the OBO synonym scope the endpoint records as each name's source, and are not de-duplicated. Both keep at most 10 synonyms per term by default (`--max-synonyms` here, `max_synonyms` on the endpoint). Supports `--dry-run`, `--via-proxy`, batch size tuning.
 
 #### 3. Console UI
 

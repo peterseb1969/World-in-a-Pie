@@ -75,14 +75,43 @@ def uri_to_value(uri: str) -> str:
     return fragment.replace("_", ":", 1)
 
 
+# detect_prefix and class_prefix_counts are a copy of def-store's
+# ImportExportService._detect_prefix and _class_prefix_counts
+# (components/def-store/src/def_store/services/import_export.py): this
+# script talks to WIP over HTTP only and does not import the service. Change
+# both copies together; scripts/tests/test_import_obo_graph_prefix.py checks
+# this one against the service's cases.
+
 def detect_prefix(graph: dict) -> str | None:
-    """Auto-detect OBO prefix from graph ID."""
+    """The OBO term prefix of the graph, from its CLASS nodes.
+
+    When the graph id's file stem names a prefix the nodes carry (compared
+    without case, as NCBITaxon is mixed case), that prefix is the
+    ontology's own and wins, in the nodes' spelling: a release's import
+    closure can outnumber its own classes. Otherwise the majority prefix
+    wins (a slim such as goslim_generic.json carries GO_ nodes). Only a
+    graph whose nodes carry no OBO prefix falls back to the upper-cased
+    file stem.
+    """
+    counts = class_prefix_counts(graph)
     graph_id = graph.get("id", "")
-    # "http://purl.obolibrary.org/obo/hp.json" → "HP"
-    # "http://purl.obolibrary.org/obo/go/go-basic.json" → "GO"
-    filename = graph_id.rsplit("/", 1)[-1]
-    base = filename.split(".")[0].split("-")[0].upper()
+    stem = graph_id.rsplit("/", 1)[-1].split(".")[0].split("-")[0]
+    if counts:
+        named = next((p for p in counts if stem and p.upper() == stem.upper()), None)
+        return named or counts.most_common(1)[0][0]
+    base = stem.upper()
     return base if base else None
+
+
+def class_prefix_counts(graph: dict) -> Counter[str]:
+    """How many CLASS nodes carry each OBO prefix (``.../obo/<PREFIX>_...``)."""
+    counts: Counter[str] = Counter()
+    for n in graph.get("nodes", []):
+        uri = n.get("id", "") if n.get("type") == "CLASS" else ""
+        fragment = uri.rsplit("/", 1)[-1]
+        if uri.startswith("http://purl.obolibrary.org/obo/") and "_" in fragment:
+            counts[fragment.split("_", 1)[0]] += 1
+    return counts
 
 
 def map_predicate(pred: str) -> str | None:
@@ -547,6 +576,13 @@ def main():
     if args.dry_run:
         print("\n  DRY RUN — no data imported")
         sys.exit(0)
+
+    # A filter that matches no node would create an empty terminology and
+    # report success; the import-ontology endpoint refuses it too.
+    if not parsed["nodes"]:
+        print(f"Error: no CLASS node matches the prefix {parsed['prefix']!r}; nothing to import. "
+              "Pass --prefix-filter with a prefix the file's nodes carry.")
+        sys.exit(1)
 
     # --- Resolve terminology name ---
     term_value = args.terminology_value or parsed["prefix"]

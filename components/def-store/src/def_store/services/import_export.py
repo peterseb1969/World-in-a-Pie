@@ -920,6 +920,10 @@ class ImportExportService:
         Falls back to the graph-id filename only for a graph whose nodes
         carry no OBO-style prefix at all (a non-OBO graph), where the
         filename is the last available hint.
+
+        scripts/import_obo_graph.py carries a copy of this rule and of
+        _class_prefix_counts (it talks to WIP over HTTP only): change both
+        together.
         """
         counts = ImportExportService._class_prefix_counts(graph)
         graph_id = graph.get("id", "")

@@ -18,7 +18,7 @@ docs/design/ontology-support.md § Registry Synonyms for Identity Mapping sha256
 docs/design/ontology-support.md § Interaction with parent_term_id sha256:098d2ac7013dac3c reviewed:ad15744b
 docs/design/ontology-support.md § Relation CRUD sha256:64f7f4d55afb7d9f reviewed:ad15744b
 docs/design/ontology-support.md § Traversal Queries sha256:4f10faee9601502d reviewed:ad15744b
-docs/design/ontology-support.md § Ontology Import sha256:fc9f8c9173c20f37 reviewed:ad15744b
+docs/design/ontology-support.md § Ontology Import sha256:3fa525daae68a11c reviewed:04a387db
 docs/slash-commands/app-builder/wip-implement.md § Before Any MCP Calls sha256:5ce7611855169a2e reviewed:ad15744b
 docs/slash-commands/app-builder/wip-implement.md § Steps — Strict Order, Using MCP Tools sha256:645952308210f554 reviewed:ad15744b
 docs/slash-commands/app-builder/wip-implement.md § Error Handling sha256:105fdb4e38acc215 reviewed:ad15744b
@@ -116,6 +116,6 @@ docs/slash-commands/app-builder/wip-design-model.md § Gate sha256:a47f066953868
 
 ## When the card is not enough
 - `docs/WIP_PoNIFs.md` — the non-intuitive behaviours in depth.
-- `docs/ontology-support.md` — term relations, traversal, OBO import.
+- `docs/design/ontology-support.md` — term relations, traversal, OBO import.
 - `wip://data-model` — field types, reference types, terms, templates, documents.
 - `wip://conventions` — bulk responses, PATCH, upserts, namespaces, addressing, caches.
