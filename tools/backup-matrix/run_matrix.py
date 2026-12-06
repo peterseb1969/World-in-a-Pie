@@ -13,8 +13,8 @@ harness, the fresh-restore spine (R-05/R-13/R-15), the B-01/B-02 real-archive
 count cells. Slice 2: restore-mode variety (R-01/R-08/X-01/X-05). Slice 3: the
 cross-cutting sweeps — X-03 (leak harness, generalized over every surface),
 X-04 (job-plane field ownership), X-06 (backup-of-a-restore) — plus B-03, the
-instance-wide producer cell. Still to build: R-02/03/04/06/07/11/14/16 and the
-failure-injection cells F-05/F-06.
+instance-wide producer cell. Later slices: R-02/03/04/06/07/11/14/16 and the
+failure-injection cells F-05/F-06 (gated behind ``--allow-perturb``).
 
 Safety (design doc §7):
 - Deployment-pointable: ``--install <name>`` or ``--base-url`` + ``--key-file``.

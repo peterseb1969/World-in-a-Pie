@@ -1,9 +1,10 @@
 # `wip-deploy` v2 — Design
 
-**Status:** Steps 1–6 complete and verified end-to-end on compose target.
-Compose install produces a running stack; OIDC login + gateway auth flow
-work; browser reaches apps via Caddy. K8s + dev renderers pending.
-**Last updated:** 2026-04-16
+**Status:** Implemented. The compose, dev and k8s renderers ship in
+`deployer/src/wip_deploy/renderers/` (`compose.py`, `dev_simple.py`,
+`k8s.py`), and the v1 install paths are retired. This document is the
+design record; where it differs from `deployer/`, the code is current.
+**Last updated:** 2026-12-06
 **Author:** Peter + BE-YAC
 **See also:**
 - `deployer/` directory — the canonical implementation

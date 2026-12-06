@@ -408,7 +408,9 @@ def generate_report(raw_dir: Path, mode: str, baseline: dict | None) -> str:
         w("| Rank | Function | CC | File:Line |")
         w("|------|----------|----|-----------|")
         for item in radon_items[:20]:
-            short_file = item["file"].split("components/")[-1] if "components/" in item["file"] else item["file"]
+            # radon is given absolute paths; a libs/ file must not carry the
+            # local checkout's path into the committed report.
+            short_file = item["file"].split("components/")[-1] if "components/" in item["file"] else os.path.relpath(item["file"], Path(__file__).resolve().parents[1])
             w(f"| {item['rank']} | {item['name']} | {item['complexity']} | {short_file}:{item['lineno']} |")
         w("")
     else:

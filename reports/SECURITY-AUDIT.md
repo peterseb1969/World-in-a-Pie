@@ -8,9 +8,10 @@
 > in this report (`setup.sh --prod`, `production-check.sh`) were retired —
 > the scripts in commit `69f7036` and the checker in the CASE-383 sweep.
 > `wip-deploy install` is the current installer (secrets are generated
-> randomly per install); a v2-native security verification is tracked in
-> CASE-445. The findings below are preserved unchanged as a historical
-> record.
+> randomly per install); `wip-deploy verify --security --name <install>` is
+> the v2 pre-exposure check (CASE-445). Where a row names `setup.sh` or
+> `production-check.sh`, that part describes the v1 remediation; rows updated
+> since describe the current code.
 
 ---
 
@@ -69,10 +70,10 @@ A comprehensive security audit was performed on the World In a Pie (WIP) project
 | M1 | No JWT refresh token mechanism | **Accepted** | Deferred to UI improvement cycle. Current token lifetime is controlled by Dex configuration. Short-lived tokens (15 min) can be configured in Dex. |
 | M2 | User groups sent as query parameters | **Fixed** | Groups now sent via `X-User-Groups` header. Registry endpoints updated to read from header (with query param fallback for backward compatibility). |
 | M3 | Health check exposes exception details | **Fixed** | All service health checks now return generic error messages to clients. Full exception details logged server-side only. |
-| M4 | MongoDB auth disabled by default | **Mitigated** | production-check.sh now flags MongoDB without auth as a FAIL in prod mode. setup.sh `--prod` already generates MongoDB credentials. |
+| M4 | MongoDB auth disabled by default | **Fixed** | Since 2026-10-18 (CASE-890) MongoDB runs with `--auth` on every wip-deploy target (compose, dev, k8s): the deployer generates one password per client, and each component or app that declares a `mongo_client` block connects as its own user with the privileges its manifest declares (`deployer/src/wip_deploy/config_gen/mongodb.py`). Before then: production-check.sh flagged MongoDB without auth in prod mode, and setup.sh `--prod` generated credentials. |
 | M5 | API key last_used_at not persisted | **Fixed** | Added structured logging on every API key use (key name, owner, HTTP method, path). Enables log-based audit of key usage for rotation decisions. |
-| M6 | No Kubernetes NetworkPolicy | **Fixed** | Added `k8s/network-policies.yaml` with policies restricting pod-to-pod communication to defined paths. |
-| M7 | MCP server has no authentication | **Mitigated** | Added SSE transport warning on startup when no API key is configured. Stdio transport is inherently local-only. Full SSE auth deferred to MCP library support. |
+| M6 | No Kubernetes NetworkPolicy | **Fixed** | The k8s target renders a namespace-isolation NetworkPolicy bundle with every install (`_render_network_policies` in `deployer/src/wip_deploy/renderers/k8s.py`, CASE-238). It replaced the v1 `k8s/network-policies.yaml`, deleted with the `k8s/` tree. |
+| M7 | MCP server has no authentication | **Fixed** | The network transports (streamable HTTP, SSE) refuse a request without an `X-API-Key`: from 2026-10-14 (CASE-857) it had to equal the server's own key; since 2026-10-30 (CASE-993) any key the Registry accepts is taken, and each tool call acts with that caller's key (`build_network_app` in `components/mcp-server/src/wip_mcp/server.py`). `MCP_ALLOW_UNAUTHENTICATED=1` turns the check off for local development and logs a warning at startup. `/health` stays unauthenticated. Stdio is local-only. |
 | M8 | NATS message validation missing | **Fixed** | Ingest gateway now validates that messages are JSON dicts before processing. Non-dict messages are rejected with a warning log. |
 
 ### LOW

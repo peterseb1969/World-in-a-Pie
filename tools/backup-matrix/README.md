@@ -17,7 +17,7 @@ producer × restore-mode × seam cell against a real deployment.
 | `provision_fixtures.py` | CLI over `FixtureBuilder` — build, `--count-only`, `--teardown`. |
 | `probe_backup_restore.py` | Targeted confirm/deny probe for R-13/R-15 (the prototype the runner generalizes). |
 | `run_matrix.py` | The §7 **layer-L runner** — provisions the fixture, exercises a slice of the §5 cells across the 7 planes, prints one cell×planes×pass/fail table, tears down. Deployment-pointable; non-zero exit on failure. |
-| `cell-coverage.md` | The §6 mapping: every §5 cell marked COVERED/PARTIAL/GAP with named evidence. The Phase-3 work list. |
+| `cell-coverage.md` | The §6 mapping: every §5 cell marked COVERED/PARTIAL/GAP/BUILT with named evidence; a BUILT cell names its slice. |
 | `expected_counts.sample.json` | A reference EXPECTED_COUNTS from a `default`-install build. Illustrative — real counts are measured per run. |
 
 ## Phase 1 — fixtures (done)
@@ -71,12 +71,11 @@ Notes learned building it, that later phases rely on:
 - E9 files require `WIP_FILE_STORAGE_ENABLED` on the target; the builder skips
   E9 **loudly** (a warning, not silence) when storage is disabled.
 
-## Phase 2 — mapping pass (next)
+## Phase 2 — mapping pass (done)
 
-Before writing cells: mark each matrix cell already covered by a named existing
-suite (`test_backup_engine`, `test_merge_restore`, `test_remap_*`, … per §6) and
-build only the gaps. Known-empty today: all of layer L as a scripted runner,
-R-03 (cross-instance DR), R-09 `newer`, R-11, R-15, X-01 as a harness, X-04/05/06.
+`cell-coverage.md` marks each matrix cell already covered by a named existing
+suite (`test_backup_engine`, `test_merge_restore`, `test_remap_*`, … per §6), so
+that Phase 3 built only the gaps. It is the authoritative status of every cell.
 
 ## Phase 3 — the layer-L runner (§7)
 
@@ -86,8 +85,9 @@ seven assertion planes with silence ≠ pass; counts conserved against
 EXPECTED_COUNTS; one table (cell × planes × pass/fail × wall time) as the
 artifact; cleanup on success, `--keep`, `--cleanup-only`.
 
-`run_matrix.py` implements this. **Built + green on prod-test, three slices,
-14 cells:**
+`run_matrix.py` implements this: 24 cells. The v2.1.0 release run passed all
+24, with every gate open (see `docs/releases/v2.1.0.md`). The first three
+slices:
 
 | Slice | Cells |
 |---|---|
@@ -95,8 +95,11 @@ artifact; cleanup on success, `--keep`, `--cleanup-only`.
 | 2 | R-01 (id-preserving DR), R-08 (merge into drift), X-01 (dry-run parity), X-05 (double-restore idempotence) |
 | 3 | X-03 (leak-sweep harness, generalized), X-04 (job-plane field ownership), X-06 (backup-of-a-restore), B-03 (instance-wide, gated) |
 
-Remaining cells (R-02/03/04/06/07/11/14/16, F-05/06, cell-zero) land in later
-slices — see `cell-coverage.md` for the authoritative work list.
+Later slices added R-02/03/04/06/07/11/14/16 and the failure-injection cells
+F-05/F-06; `cell-coverage.md` records each cell's slice and status. Four cells
+need a flag and report SKIP without it: B-03 (`--allow-instance-wide`), R-03
+(`--dr-install <second install>`), F-05/F-06 (`--allow-perturb`, k8s installs
+only).
 
 ```bash
 # run the default set against a named install (self-signed cert -> --no-verify-tls)

@@ -1,10 +1,12 @@
 # Backup/Restore Test Matrix — all modes, all seams
 
-**Status:** test design, awaiting test-data decision (Peter)
+**Status:** implemented — `tools/backup-matrix/` (fixture builder and the §7
+layer-L runner, 24 cells). `tools/backup-matrix/cell-coverage.md` holds each
+cell's status.
 **Scope:** every backup producer × every restore mode × the seams between
 them, with named tests and their assertion planes. Test DATA (the concrete
 seed entities) is deliberately abstract here — §3 states what each fixture
-must contain; the concrete domain is Peter's call.
+must contain; the concrete fixture is `tools/backup-matrix/fixtures.py`.
 
 ## 1. Why a matrix, and what it must prevent
 
