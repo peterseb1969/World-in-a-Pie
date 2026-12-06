@@ -8,7 +8,9 @@ block connects as its own user:
 - platform components declare the databases they own (`readWrite`), plus
   narrow `collection_privileges` where they reach into another component's
   database — registry's namespace deletion may only `find` and `remove` in
-  the collections it deletes from (its manifest lists them);
+  the collections it deletes from, document-store's backup and restore only
+  `find`, `insert` and `update` in the ones they read and write (each
+  manifest lists them);
 - apps hold roles only: `read-all` grants `read` on every database a
   component declares. Apps never write to MongoDB, so WIP data changes only
   through WIP's API, where validation, identity, events and audit apply.

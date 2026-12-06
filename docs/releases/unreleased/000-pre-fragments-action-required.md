@@ -5115,7 +5115,7 @@ guardrail WIP enforces.
   |---|---|
   | def-store, template-store | their own database |
   | registry | its own database, plus only `find` / `remove` on the seven collections namespace deletion clears in the other databases |
-  | document-store | all four (backup reads them; restore writes raw rows) |
+  | document-store | its own database, plus only `find`, `insert` and `update` on the seven collections backup and restore use in the other databases, never `remove` (CASE-894) |
   | react-console | `read` on all four (admin scope, read-only) |
 
   Apps can never write to MongoDB: WIP data changes only through WIP's API.

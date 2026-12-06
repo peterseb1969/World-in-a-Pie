@@ -157,6 +157,24 @@ COLLECTION_MAP: dict[str, tuple[str, str]] = {
     "registry_entries": (_DB_REGISTRY, "registry_entries"),
 }
 
+# Every collection backup and restore use in another service's database, and
+# the MongoDB actions they need there: find for every read (count, distinct
+# and the $match/$group aggregation included), insert where restore adds rows,
+# update where it changes them (term names and retirement, term_count, the
+# namespace's provenance note). Nothing here removes. document-store's MongoDB
+# user holds exactly these privileges (its manifest's collection_privileges);
+# a raw read or write of another collection, or another action, is refused
+# with "not authorized". Add it here and in the manifest together.
+FOREIGN_PRIVILEGES: dict[tuple[str, str], tuple[str, ...]] = {
+    COLLECTION_MAP["terminologies"]: ("find", "insert", "update"),
+    COLLECTION_MAP["terms"]: ("find", "insert", "update"),
+    COLLECTION_MAP["term_relations"]: ("find", "insert"),
+    COLLECTION_MAP["templates"]: ("find", "insert"),
+    COLLECTION_MAP["registry_entries"]: ("find", "insert"),
+    CLAIMS_COLLECTION: ("find", "insert"),
+    (_DB_REGISTRY, "namespaces"): ("find", "update"),
+}
+
 # Backup reads these entity types in this order.
 BACKUP_ENTITY_ORDER = [
     "terminologies",

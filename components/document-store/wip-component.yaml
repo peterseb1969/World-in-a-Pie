@@ -117,11 +117,23 @@ spec:
       - "wip.cache.entries.changed"
       - "wip.cache.access.changed"
 
-  # MongoDB user for this service (config_gen/mongodb.py). readWrite on all
-  # four databases: backup reads them and restore writes raw rows into each
-  # (ids, versions and registry claims exactly as archived).
+  # MongoDB user for this service (config_gen/mongodb.py): its own database,
+  # plus what backup and restore do in other services' databases (they read
+  # those rows and write them raw, with ids, versions and registry claims as
+  # archived): find, insert where restore adds rows, update where it changes
+  # them, never remove, on exactly these collections. FOREIGN_PRIVILEGES in
+  # services/backup_engine.py states the same list next to the code; a
+  # document-store test keeps the two equal.
   mongo_client:
-    databases: [wip_document_store, wip_registry, wip_def_store, wip_template_store]
+    databases: [wip_document_store]
+    collection_privileges:
+      - {db: wip_def_store, collection: terminologies, actions: [find, insert, update]}
+      - {db: wip_def_store, collection: terms, actions: [find, insert, update]}
+      - {db: wip_def_store, collection: term_relations, actions: [find, insert]}
+      - {db: wip_template_store, collection: templates, actions: [find, insert]}
+      - {db: wip_registry, collection: registry_entries, actions: [find, insert]}
+      - {db: wip_registry, collection: composite_key_claims, actions: [find, insert]}
+      - {db: wip_registry, collection: namespaces, actions: [find, update]}
 
   routes:
     - {path: /api/document-store, auth_required: false, streaming: true}

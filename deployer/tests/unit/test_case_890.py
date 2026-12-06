@@ -95,10 +95,19 @@ class TestDesiredState:
         assert users["def-store"] == [{"role": "readWrite", "db": "wip_def_store"}]
         assert users["template-store"] == [{"role": "readWrite", "db": "wip_template_store"}]
 
-    def test_document_store_reads_and_writes_all_four_for_restore(self, discovery: Discovery) -> None:
-        roles = _users(_deployment(), discovery)["document-store"]
-        assert sorted(r["db"] for r in roles) == _ALL_DBS
-        assert {r["role"] for r in roles} == {"readWrite"}
+    def test_document_store_reaches_other_databases_only_for_restore(self, discovery: Discovery) -> None:
+        """Its own database read-write; elsewhere a role with find, insert and
+        update on the seven collections backup and restore use, never remove."""
+        state = desired_state(_deployment(), discovery.components, discovery.apps)
+        roles = {u["user"]: u["roles"] for u in state["users"]}["document-store"]
+        assert sorted(roles, key=lambda r: r["role"]) == [
+            {"role": "readWrite", "db": "wip_document_store"},
+            {"role": "wip-document-store-collections", "db": "admin"},
+        ]
+        [custom] = [r for r in state["roles"] if r["role"] == "wip-document-store-collections"]
+        assert len(custom["privileges"]) == 7
+        for p in custom["privileges"]:
+            assert set(p["actions"]) <= {"find", "insert", "update"}
 
     def test_registry_reaches_other_databases_only_to_find_and_remove(self, discovery: Discovery) -> None:
         state = desired_state(_deployment(), discovery.components, discovery.apps)
