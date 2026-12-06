@@ -9,14 +9,22 @@ retired — an agent reading doctrine through the store learned the thing the
 platform had spent a day proving false. This check makes that state visible
 and, with --fix, repairable.
 
-Three findings, in descending severity:
+Four findings, in descending severity:
 
-1. DRIFTED — a doc has a KB record whose body differs from disk. The worst
-   class: the store looks authoritative and is wrong. Gates.
+1. DRIFTED — a KB copy whose body differs from the doc at HEAD. The worst
+   class: the store looks authoritative and is wrong. Gates. Decided by the
+   KB client's own `kbc case-fetch.py drift`, which splits off frontmatter
+   with the parser the writer stores with, so the two never disagree about
+   what a copy should hold. It compares with the committed doc, not the
+   working tree: an uncommitted edit is not drift yet, and --fix refuses to
+   write one anyway (the writer records the commit a copy came from).
 2. ABSENT — a doc under a mandatory prefix has no KB record at all. Less
    dangerous than drift (a reader gets nothing rather than a fiction) but it
-   is how "mirroring is mandatory" quietly becomes optional. Gates.
-3. UNMIRRORED — a tracked doc outside the mandatory prefixes with no KB
+   is how "mirroring is mandatory" quietly becomes optional. Gates. The KB
+   client cannot see this one: its check starts from the copies.
+3. GONE — a KB copy whose source doc no longer exists at HEAD. Reported,
+   never gates: retiring a copy is a decision for the sync, not this check.
+4. UNMIRRORED — a tracked doc outside the mandatory prefixes with no KB
    record. Reported, never gates: which docs belong in the central store is
    a policy decision, not something this script should invent.
 
@@ -41,9 +49,9 @@ phase 4, on APP-KB's explicit signal — never before.
 ## Why it skips instead of failing when the KB is unreachable
 
 A checker that fails the build because a network hop was down teaches people
-to ignore it. Absent client or unreachable store → SKIP, loudly, exit 0. The
-check gates on drift it actually measured, never on its own inability to
-look.
+to ignore it. Absent client, a client without the `drift` command, or an
+unreachable store → SKIP, loudly, exit 0. The check gates on drift it
+actually measured, never on its own inability to look.
 """
 
 from __future__ import annotations
@@ -161,21 +169,25 @@ def _fetch_filtered(root: Path, filt: str) -> dict[str, dict]:
     return records
 
 
-def stored_body(text: str) -> str:
-    """The body kb-write.py stores for a doc: the frontmatter between a
-    leading '---' fence and the next one goes into the record's fields, and
-    data.body is the rest, joined by line (so without a trailing newline)
-    with leading blank lines dropped. A doc without frontmatter is stored
-    as it is. Compared against the whole file instead, every doc with
-    frontmatter reads as drifted while the store holds exactly what the
-    writer put there (and reports a re-push as unchanged)."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return text
-    i = 1
-    while i < len(lines) and lines[i].strip() != "---":
-        i += 1
-    return "\n".join(lines[i + 1:]).lstrip("\n") if i < len(lines) else ""
+def kbc_drift(root: Path) -> list[dict]:
+    """The KB client's comparison of this repository's copies with HEAD.
+
+    One row per copy: `status` same | differs | missing, `path`
+    (repo-relative), `paper`, `stored_chars`, `repo_chars`. The client exits
+    1 when anything differs, which is an answer, not a failure; any other
+    non-zero exit (an older client without the command, an unreadable store)
+    raises, and the caller turns that into a skip.
+    """
+    res = subprocess.run(
+        [
+            "kbc", "case-fetch.py", "drift", "--repo", str(root),
+            "--origin", repo_name(root), "--format", "json",
+        ],
+        capture_output=True, text=True, timeout=KB_TIMEOUT_S, cwd=str(root),
+    )
+    if res.returncode not in (0, 1):
+        raise RuntimeError(res.stderr.strip() or f"kbc drift exited {res.returncode}")
+    return list(json.loads(res.stdout).get("rows") or [])
 
 
 def fetch_kb_docs(root: Path) -> dict[str, dict]:
@@ -246,7 +258,8 @@ def main() -> int:
     root = args.root.resolve()
 
     findings: dict = {
-        "skipped": None, "drifted": [], "absent": [], "unmirrored": [], "in_sync": 0,
+        "skipped": None, "drifted": [], "absent": [], "gone": [], "unmirrored": [],
+        "in_sync": 0,
     }
 
     if not kbc_available():
@@ -258,6 +271,7 @@ def main() -> int:
 
     try:
         kb = fetch_kb_docs(root)
+        rows = kbc_drift(root)
     except Exception as exc:
         findings["skipped"] = f"kb unreachable: {type(exc).__name__}: {exc}"
         print(f"  SKIP kb doc drift — {findings['skipped']}")
@@ -266,30 +280,35 @@ def main() -> int:
         return 0
 
     for rel in tracked_docs(root):
-        record = kb.get(rel)
-        mandatory = rel.startswith(MANDATORY_PREFIXES)
-        if record is None:
-            bucket = "absent" if mandatory else "unmirrored"
+        if rel not in kb:
+            bucket = "absent" if rel.startswith(MANDATORY_PREFIXES) else "unmirrored"
             findings[bucket].append(rel)
-            continue
-        disk = stored_body((root / rel).read_text())
-        if (record.get("body") or "") == disk:
+
+    for row in rows:
+        if row.get("status") == "same":
             findings["in_sync"] += 1
+        elif row.get("status") == "missing":
+            findings["gone"].append({"path": row.get("path"), "paper_number": row.get("paper")})
         else:
             findings["drifted"].append({
-                "path": rel,
-                "paper_number": record.get("paper_number"),
-                "kb_len": len(record.get("body") or ""),
-                "disk_len": len(disk),
+                "path": row.get("path"),
+                "paper_number": row.get("paper"),
+                "kb_len": row.get("stored_chars"),
+                "disk_len": row.get("repo_chars"),
             })
 
     for d in findings["drifted"]:
         print(
             f"  DRIFTED {d['path']} — kb PAPER-{d['paper_number']} has "
-            f"{d['kb_len']} chars, disk has {d['disk_len']}"
+            f"{d['kb_len']} chars, HEAD has {d['disk_len']}"
         )
     for rel in findings["absent"]:
         print(f"  ABSENT {rel} — mandatory prefix, no kb record")
+    for g in findings["gone"]:
+        print(
+            f"  GONE {g['path']} — kb PAPER-{g['paper_number']}'s source no "
+            "longer exists at HEAD (not gated)"
+        )
     if findings["unmirrored"]:
         print(
             f"  note: {len(findings['unmirrored'])} tracked docs outside "
