@@ -20,12 +20,18 @@ which have no column of their own, reach SQL as well. A template field named
 `references_json` is now written to `data_references_json`, as the other
 system column names are.
 
+A document whose template has a reference field of `reference_type: term`
+never reached reporting: its row asked for a `<field>_term_id` column the table
+does not have, and the insert failed. It lands now, with the term's id in
+`<field>_ref_id`.
+
 Existing tables gain both columns, and their indexes, on the next sync of the
 template, and its views are rebuilt to show them. Rows already in a table keep
 NULL in the new columns until they are rewritten: a later sync replaces a row
 only on a higher revision.
 
 **Action:** after upgrading reporting-sync, rebuild each namespace whose
-templates have reference fields with a forced batch sync:
+templates have reference fields with a forced batch sync (this also brings in
+the documents with term-typed references that never reached reporting):
 `POST /api/reporting-sync/sync/batch?force=true&namespace=<ns>`. SQL that read a
 reference field's column as an id should join on `<field>_ref_id` instead.

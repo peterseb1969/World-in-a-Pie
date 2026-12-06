@@ -303,6 +303,14 @@ def _term_references_by_field(refs: list[dict[str, Any]]) -> dict[str, Any]:
     return by_field
 
 
+def _term_id_columns(term_references: dict[str, Any], fields: _FieldMaps) -> dict[str, Any]:
+    """The term references that get a <field>_term_id column. A reference
+    field of reference_type term is in term_references too, but its table has
+    no such column: its term id is in <field>_ref_id. Emitting the key would
+    fail the INSERT and lose the row."""
+    return {k: v for k, v in term_references.items() if fields.types.get(k) != "reference"}
+
+
 def _file_references_by_field(refs: list[dict[str, Any]]) -> dict[str, Any]:
     """{field_path: reference} from the document's file references; an
     indexed path ("attachments[0]") collects a list under its base path. A
@@ -548,6 +556,7 @@ class DocumentTransformer:
         file_references_list = document.get("file_references", [])
         fields = _template_field_maps(template)
         term_references = _term_references_by_field(term_references_list)
+        term_id_columns = _term_id_columns(term_references, fields)
         file_references = _file_references_by_field(file_references_list)
 
         base_row = self._system_columns(document)
@@ -562,7 +571,7 @@ class DocumentTransformer:
         if is_relationship:
             flatten_input = {k: v for k, v in data.items() if k not in _RELATIONSHIP_ENRICHMENT}
         base_row.update(self._flatten_object(
-            flatten_input, "", term_references, field_types=fields.types,
+            flatten_input, "", term_id_columns, field_types=fields.types,
         ))
 
         # Single-file fields have no bare column — the DDL creates the
@@ -574,7 +583,7 @@ class DocumentTransformer:
 
         if fields.semantic:
             self._process_semantic_types(base_row, data, term_references, fields.semantic)
-        self._add_term_id_columns(base_row, term_references)
+        self._add_term_id_columns(base_row, term_id_columns)
         self._add_reference_id_columns(base_row, document, fields)
         self._add_file_columns(base_row, file_references, fields)
         self._add_search_columns(base_row, template, data)

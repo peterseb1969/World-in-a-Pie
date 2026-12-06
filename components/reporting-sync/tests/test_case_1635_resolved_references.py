@@ -199,3 +199,27 @@ async def test_a_table_created_before_the_columns_gains_them_on_its_next_sync(pg
             f'SELECT count(*) FROM "{NS}"."doc_city" ci '
             f'JOIN "{NS}"."doc_country" co ON co.document_id = ci.country_ref_id')
     assert joined == 1
+
+
+@requires_postgres
+@pytest.mark.asyncio
+async def test_a_term_typed_reference_field_lands_with_its_term_id(pg_pool):
+    """Document-store writes a term-typed reference to `references` and, as
+    for a term field, to `term_references`. The row carries the term id in
+    <field>_ref_id; it has no <field>_term_id column to write."""
+    await init_postgres_schema(pg_pool)
+    tpl = _tpl("tagged", [
+        {"name": "title", "type": "string"},
+        {"name": "country", "type": "reference", "reference_type": "term"},
+    ])
+    doc = {
+        **_doc("doc-tagged", tpl, {"title": "t", "country": "AD"},
+               [_ref("country", "term", "AD", {"term_id": "term-ad"})]),
+        "term_references": [
+            {"field_path": "country", "term_id": "term-ad", "terminology_ref": "COUNTRY"},
+        ],
+    }
+    table = await _write(pg_pool, tpl, doc)
+    async with pg_pool.acquire() as conn:
+        row = await conn.fetchrow(f'SELECT country, country_ref_id FROM "{NS}"."{table}"')
+    assert dict(row) == {"country": "AD", "country_ref_id": "term-ad"}
