@@ -216,6 +216,8 @@ This is an **internal computation** — the digest is a dedup key stored on the 
 
 **What feeds the hash — the resolved-referent rule.** A term- or reference-typed identity field contributes the canonical ID of what it resolves to (`term_id`, referenced `document_id`, …), never the submitted spelling — so every alias or synonym of one referent yields one identity, and a referent's rename does not fork documents. The rule is fail-closed: a referent identity field that cannot be resolved rejects the write instead of hashing the spelling. Plain fields (string, number, date, …) feed their submitted values as shown above. Full table and worked example: `docs/data-models.md` § Identity Hash Algorithm.
 
+The same values form the document's identity-values synonym in the Registry, `{"@template": <template value>, <identity field>: <value>, …}`. A term or reference identity field holds its resolved ID there too, so a document whose identity references another document is not one more bearer of that document's name, and a bare reference to the name keeps resolving. Entries written before this rule hold the spelling; `POST /api/document-store/maintenance/rehash-identities` replaces it.
+
 ### Example
 
 ```

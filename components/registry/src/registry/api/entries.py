@@ -56,6 +56,9 @@ from ..models.api_models import (
     RekeyIdentityBulkResponse,
     RekeyIdentityItem,
     RekeyIdentityResponse,
+    ReplaceIdentitySynonymBulkResponse,
+    ReplaceIdentitySynonymItem,
+    ReplaceIdentitySynonymResponse,
     ReserveBulkResponse,
     ReserveItem,
     ReserveItemResponse,
@@ -99,6 +102,7 @@ from ..services.errors import error_fields, invalid_entity_type_fields
 from ..services.event_bus import entries_changed
 from ..services.hash import HashService
 from ..services.id_generator import IdGeneratorService
+from ..services.identity_synonym import replace_identity_synonym
 from ..services.key_scope import key_scope_refusal, named_namespace
 from ..services.merge import follow_merges
 from ..services.rekey_merged import rekey_merged_away
@@ -846,13 +850,11 @@ def _identity_value_synonyms(
     identity_hash is still computed and injected, so the primary key and edge
     dedup/versioning are unaffected.
 
-    The synonym carries the human-readable spellings: under resolved-referent
-    identity the hash feed (identity_values) holds resolved referent IDs,
-    while synonym_values keeps the submitted business-key values lookups
-    resolve by. The caller qualifies them (document-store adds the template
-    under "@template"). There is deliberately no fallback to identity_values:
-    an unqualified synonym claims the bare values for every template in the
-    namespace.
+    The synonym is minted from synonym_values, the caller's qualified form of
+    the hash feed (document-store adds the template under "@template"; a term
+    or reference identity field holds its resolved canonical ID). There is
+    deliberately no fallback to identity_values: an unqualified synonym claims
+    the bare values for every template in the namespace.
     """
     if not (
         item.identity_values and id_hash and item.synonym_values
@@ -1168,6 +1170,47 @@ async def rekey_identity(
 
     return RekeyIdentityBulkResponse(
         results=results, total=len(items), succeeded=rekeyed, failed=failed,
+    )
+
+
+@router.post(
+    "/replace-identity-synonym",
+    response_model=ReplaceIdentitySynonymBulkResponse,
+    summary="Replace document entries' identity-values synonyms (migration)"
+)
+async def replace_identity_synonyms(
+    items: list[ReplaceIdentitySynonymItem] = Body(...),
+    identity: UserIdentity = Depends(require_api_key)
+) -> ReplaceIdentitySynonymBulkResponse:
+    """Replace each document entry's identity-values synonym, the one keyed
+    '@template' plus its identity fields, with the given one.
+
+    The Registry leg of the identity-synonym migration: a term or reference
+    identity field's value in that synonym is the resolved canonical id, and
+    an entry written before holds the submitted spelling. The entity, its
+    other synonyms and its primary key stay. The new synonym is active when
+    the old one was (it claims its key) and inactive when the document is
+    retired. A merged-away entry is skipped; a new key another entry holds is
+    a per-item conflict. Privileged: wip-admins / wip-services only.
+    """
+    if not identity.has_any_group(PRIVILEGED_GROUPS):
+        raise HTTPException(
+            status_code=403,
+            detail="Identity-synonym replacement is restricted to wip-admins / wip-services",
+        )
+    results: list[ReplaceIdentitySynonymResponse] = []
+    for i, item in enumerate(items):
+        try:
+            results.append(await replace_identity_synonym(i, item, identity))
+        except Exception as e:
+            logger.error("Identity-synonym replacement failed for %s: %s", item.entry_id, e)
+            results.append(ReplaceIdentitySynonymResponse(
+                index=i, entry_id=item.entry_id, status="error", **error_fields(e),
+            ))
+    await entries_changed(r.entry_id for r in results if r.status == "replaced")
+    ok = sum(1 for r in results if r.status in ("replaced", "unchanged", "skipped"))
+    return ReplaceIdentitySynonymBulkResponse(
+        results=results, total=len(items), succeeded=ok, failed=len(items) - ok,
     )
 
 

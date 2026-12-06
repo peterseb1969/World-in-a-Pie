@@ -879,7 +879,9 @@ entry's namespace and has the entry's entity type, so a lookup by synonym
 only ever returns an entity of the namespace and type it asked for.
 - A document's identity values are registered automatically as a synonym
   qualified by its template: {"@template": "<template value>", <identity
-  field>: <submitted value>, …}. The same values under two templates are two
+  field>: <value>, …}. A term or reference identity field holds the canonical
+  ID it resolved to, as in the identity hash, so a document is no bearer of the
+  name of what it references. The same values under two templates are two
   synonyms, matching the identity rule (identity is scoped to the template).
 - Keys starting with "@" are reserved for these system-generated synonyms;
   only system callers may register them.

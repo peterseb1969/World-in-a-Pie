@@ -491,6 +491,33 @@ _TEMPLATE_DEFS = [
         ],
         "rules": [],
     },
+    # A one-template hierarchy whose identity includes the parent reference
+    # (CASE-1638): a node's identity synonym must not make it a bearer of its
+    # parent's name.
+    {
+        "legacy_key": "TPL-ROOT-Q",
+        "value": "ROOT_Q",
+        "label": "Tree root",
+        "version": 1,
+        "status": "active",
+        "identity_fields": ["name"],
+        "fields": [{"name": "name", "label": "Name", "type": "string", "mandatory": True}],
+        "rules": [],
+    },
+    {
+        "legacy_key": "TPL-NODE-Q",
+        "value": "NODE_Q",
+        "label": "Tree node",
+        "version": 1,
+        "status": "active",
+        "identity_fields": ["name", "parent"],
+        "fields": [
+            {"name": "name", "label": "Name", "type": "string", "mandatory": True},
+            {"name": "parent", "label": "Parent", "type": "reference", "mandatory": True,
+             "reference_type": "document", "target_templates": ["TPL-ROOT-Q", "TPL-NODE-Q"]},
+        ],
+        "rules": [],
+    },
     # --- CASE-343 relationship-edge fixture for CASE_RECORD ---
     # An edge connecting two CASE_RECORD docs so the peer-projection path
     # is exercised against the CASE-343 fixture.

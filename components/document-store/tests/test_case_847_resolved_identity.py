@@ -179,7 +179,6 @@ def test_compute_identity_feeds_resolved_term_id():
     service._compute_identity({"category": "Alias Spelling"}, TERM_TEMPLATE, result)
     assert result.valid
     assert result.identity_values == {"category": "T-123"}
-    assert result.submitted_identity_values == {"category": "Alias Spelling"}
 
 
 def test_compute_identity_fails_closed_without_resolution():
@@ -226,4 +225,3 @@ def test_compute_identity_plain_fields_unchanged():
     service._compute_identity({"email": "Alice@Example.com"}, template, result)
     assert result.valid
     assert result.identity_values == {"email": "Alice@Example.com"}
-    assert result.submitted_identity_values == result.identity_values

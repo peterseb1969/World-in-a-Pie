@@ -1517,14 +1517,14 @@ class DocumentService:
                 namespace=namespace,
                 entry_id=restore_entry_id,
                 skip_identity_value_synonym=is_relationship,
-                # The raw-values synonym keeps the submitted spellings so
-                # business-key references resolve by human value; the hash
-                # feed above carries resolved referent IDs instead. It is
-                # qualified by the template, so the same spelling under
-                # another template is a different synonym.
+                # The identity-values synonym carries the hash feed: a plain
+                # field's value, and a term or reference field's resolved
+                # canonical id, so the document is no bearer of its
+                # referent's name. It is qualified by the template, so the
+                # same values under another template are another synonym.
                 synonym_values=qualified_synonym_values(
                     validation_result.template_value,
-                    validation_result.submitted_identity_values,
+                    validation_result.identity_values,
                 ),
             )
         except RegistryError as e:
@@ -5382,11 +5382,10 @@ class DocumentService:
             tid = item.template_id
             reg_item: dict[str, Any] = {
                 "identity_values": vr.identity_values or None,
-                # Submitted spellings, qualified by the template, mint the
-                # raw-values synonym; the hash feed (identity_values) carries
-                # resolved referent IDs.
+                # The hash feed (a term or reference field's resolved id),
+                # qualified by the template, mints the identity-values synonym.
                 "synonym_values": qualified_synonym_values(
-                    vr.template_value, vr.submitted_identity_values,
+                    vr.template_value, vr.identity_values,
                 ),
                 "template_id": tid,
                 "has_identity_fields": bool(vr.identity_fields),

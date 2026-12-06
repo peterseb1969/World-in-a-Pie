@@ -138,9 +138,9 @@ __all__ = [
 ]
 
 # The key that qualifies a system-generated synonym. Every synonym is a
-# qualified key-value pair: a document's raw-values synonym carries its
-# template's value under this key, so the same spelling under two templates
-# is two synonyms ("@template": "CHAPTER", "title": "X" vs "@template":
+# qualified key-value pair: a document's identity-values synonym carries its
+# template's value under this key, so the same values under two templates
+# are two synonyms ("@template": "CHAPTER", "title": "X" vs "@template":
 # "SCENE", "title": "X"). Keys starting with "@" are reserved for the
 # system: the Registry refuses them in caller-supplied keys and synonyms, and
 # template-store refuses a field with this name.
@@ -148,21 +148,22 @@ SYSTEM_QUALIFIER_KEY = "@template"
 
 
 def qualified_synonym_values(
-    template_value: str | None, submitted_values: dict[str, Any] | None
+    template_value: str | None, identity_values: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    """The raw-values synonym for a document: its submitted identity
-    spellings, qualified by its template's value. None when there is
-    nothing to register, or no template value to qualify it with (an
-    unqualified synonym would claim the spelling for every template)."""
-    if not submitted_values:
+    """The identity-values synonym for a document: the values that feed its
+    identity hash (a term or reference field's resolved canonical id, every
+    other field's value), qualified by its template's value. None when there
+    is nothing to register, or no template value to qualify it with (an
+    unqualified synonym would claim the values for every template)."""
+    if not identity_values:
         return None
     if not template_value:
         logger.warning(
             "No template value to qualify the identity-values synonym %r; not registering it",
-            submitted_values,
+            identity_values,
         )
         return None
-    return {SYSTEM_QUALIFIER_KEY: template_value, **submitted_values}
+    return {SYSTEM_QUALIFIER_KEY: template_value, **identity_values}
 
 
 def _result_rows(response: Any) -> list[Any] | None:
@@ -201,11 +202,10 @@ class RegistryClient(RegistryClientBase):
         identity-values synonym ({source_ref, target_ref}) that would collide
         across edge types between the same pair.
 
-        synonym_values: the submitted identity spellings, minted as the
-        raw-values synonym in place of identity_values. The two diverge under
-        resolved-referent identity: identity_values carries resolved referent
-        IDs (the hash feed) while the human-readable spellings stay the
-        business-key lookup surface.
+        synonym_values: the identity-values synonym, the hash feed qualified
+        by the template ({"@template": <template value>, **identity_values}).
+        A term or reference identity field holds its resolved canonical ID in
+        both, so the document is no bearer of its referent's name.
 
         An error row is read by what it codes: the Registry's own failure
         raises the outage class, a row that settled this key raises a
@@ -362,6 +362,23 @@ class RegistryClient(RegistryClientBase):
             )
             if response.status_code != 200:
                 raise _status_error("Failed to re-key identities", response)
+            return cast(list[dict[str, Any]], response.json()["results"])
+
+    async def replace_identity_synonyms(
+        self, items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Replace document entries' identity-values synonyms (the migration
+        leg of the identity-synonym change). ``items`` are ``{entry_id,
+        synonym_values}``; returns the per-item results (status replaced /
+        unchanged / skipped / not_found / conflict / error)."""
+        async with _transport_errors("identity-synonym replacement"), self._make_client() as client:
+            response = await client.post(
+                f"{self.base_url}/api/registry/entries/replace-identity-synonym",
+                headers=self._get_headers(),
+                json=items,
+            )
+            if response.status_code != 200:
+                raise _status_error("Failed to replace identity synonyms", response)
             return cast(list[dict[str, Any]], response.json()["results"])
 
     async def add_synonyms(

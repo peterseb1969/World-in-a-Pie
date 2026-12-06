@@ -1,11 +1,14 @@
-"""Identity-hash migration to the resolved-referent feed.
+"""Identity migration to the resolved-referent feed.
 
 One explicit migration pass, per namespace: every document whose template has
 term/reference-typed identity fields is re-hashed from its stored resolutions
 (``term_references`` / ``references[]``), the Mongo rows are updated, and the
 Registry's composite-key claims are re-keyed through the Registry's own
-sanctioned endpoint. There is no dual-hash transition window — run the pass,
-then re-sync reporting (replay) for the affected templates.
+sanctioned endpoint. The same values replace the document's identity-values
+synonym ({"@template": …, <identity field>: <value>, …}), which held the
+submitted spelling of a term or reference field before it held the resolved
+id. There is no dual-hash transition window — run the pass, then re-sync
+reporting (replay) for the affected templates.
 
 Dry-run first: the report lists per-document outcomes, and in particular
 **collision groups** — documents that were forked under spelling-fed hashing
@@ -35,7 +38,7 @@ from wip_auth.document_identity import (
     substitute_resolved_referents,
 )
 
-from .registry_client import RegistryError, get_registry_client
+from .registry_client import RegistryError, get_registry_client, qualified_synonym_values
 from .template_store_client import TemplateStoreError, get_template_store_client
 
 logger = logging.getLogger(__name__)
@@ -44,6 +47,11 @@ logger = logging.getLogger(__name__)
 # only its own documents.
 REKEY_BATCH_SIZE = 500
 REKEY_OK = ("rekeyed", "unchanged")
+SYNONYM_OK = ("replaced", "unchanged", "skipped")
+
+# A template version's identity fields, fields, referent identity paths and
+# usage, as the pass reads them.
+TemplateShape = tuple[list[str], list[dict[str, Any]], list[str] | None, str]
 
 
 @dataclass
@@ -59,6 +67,10 @@ class RehashItem:
     detail: str | None = None
     versions_updated: int = 0
     registry_status: str | None = None
+    # The identity-values synonym the document's entry should hold (None
+    # for an edge type, which has none), and the Registry's answer to it.
+    synonym_values: dict[str, Any] | None = None
+    synonym_status: str | None = None
 
 
 @dataclass
@@ -76,6 +88,8 @@ class RehashReport:
     applied: int = 0
     registry_failed: int = 0
     registry_repaired: int = 0
+    synonyms_replaced: int = 0
+    synonyms_failed: int = 0
     items: list[RehashItem] = field(default_factory=list)
     collision_groups: list[dict[str, Any]] = field(default_factory=list)
 
@@ -92,11 +106,15 @@ class RehashReport:
             "applied": self.applied,
             "registry_failed": self.registry_failed,
             "registry_repaired": self.registry_repaired,
+            "synonyms_replaced": self.synonyms_replaced,
+            "synonyms_failed": self.synonyms_failed,
             # Unchanged documents are listed only when their Registry claim
-            # needed attention (re-keyed by this run, or still failing).
+            # or synonym needed attention (moved by this run, or still failing).
             "items": [
                 vars(i) for i in self.items
-                if i.status != "unchanged" or i.registry_status not in (None, "unchanged")
+                if i.status != "unchanged"
+                or i.registry_status not in (None, "unchanged")
+                or _synonym_moved(i)
             ],
             "collision_groups": self.collision_groups,
             "reporting_note": (
@@ -109,10 +127,10 @@ class RehashReport:
 
 
 async def _template_shape(
-    cache: dict[tuple[str, int], tuple[list[str], list[dict[str, Any]], list[str] | None] | None],
+    cache: dict[tuple[str, int], TemplateShape | None],
     template_id: str,
     version: int,
-) -> tuple[list[str], list[dict[str, Any]], list[str] | None] | None:
+) -> TemplateShape | None:
     key = (template_id, version)
     if key in cache:
         return cache[key]
@@ -128,6 +146,7 @@ async def _template_shape(
             list(template.get("identity_fields") or []),
             list(template.get("fields") or []),
             template.get("referent_identity_paths"),
+            template.get("usage") or "entity",
         )
     )
     cache[key] = shape
@@ -148,9 +167,7 @@ async def rehash_identities(
     from ..models.document import Document
 
     report = RehashReport(namespace=namespace, dry_run=dry_run)
-    shape_cache: dict[
-        tuple[str, int], tuple[list[str], list[dict[str, Any]], list[str] | None] | None
-    ] = {}
+    shape_cache: dict[tuple[str, int], TemplateShape | None] = {}
     collection = Document.get_motor_collection()
 
     # Latest version row per document_id in the namespace (any status — the
@@ -204,7 +221,7 @@ async def rehash_identities(
 
 async def _rehash_row(
     row: dict[str, Any],
-    shape_cache: dict[tuple[str, int], tuple[list[str], list[dict[str, Any]], list[str] | None] | None],
+    shape_cache: dict[tuple[str, int], TemplateShape | None],
 ) -> tuple[RehashItem, str]:
     """Recompute one document's identity hash from its latest version row.
 
@@ -228,7 +245,7 @@ async def _rehash_row(
         item.status = "error"
         item.detail = "template version unreadable"
         return item, "error"
-    identity_fields, template_fields, referent_paths = shape
+    identity_fields, template_fields, referent_paths, usage = shape
     if not identity_fields:
         return item, "not_referent"
     try:
@@ -261,6 +278,8 @@ async def _rehash_row(
         return item, "unresolved"
 
     item.new_hash = compute_hash(values)
+    if usage != "relationship":
+        item.synonym_values = qualified_synonym_values(item.template_value, values)
     if item.new_hash == row.get("identity_hash"):
         return item, "current"
     item.status = "changed"
@@ -316,6 +335,30 @@ async def _apply_rehash(
     for start in range(0, len(to_rekey), REKEY_BATCH_SIZE):
         await _rekey_batch(registry, to_rekey[start:start + REKEY_BATCH_SIZE])
     _tally_rekeys(to_apply, current_items, report)
+    await _replace_synonyms(registry, to_rekey, current_items, report)
+
+
+async def _replace_synonyms(
+    registry: Any, to_rekey: list[RehashItem], current_items: list[RehashItem],
+    report: RehashReport,
+) -> None:
+    """The synonym leg: every re-keyed document's identity-values synonym is
+    replaced (unchanged when it is current already). A current document whose
+    synonym changed or failed is listed."""
+    with_synonym = [i for i in to_rekey if i.synonym_values]
+    for start in range(0, len(with_synonym), REKEY_BATCH_SIZE):
+        await _replace_synonym_batch(registry, with_synonym[start:start + REKEY_BATCH_SIZE])
+    statuses = [i.synonym_status for i in with_synonym]
+    report.synonyms_replaced = statuses.count("replaced")
+    report.synonyms_failed = sum(status not in SYNONYM_OK for status in statuses)
+    listed = {id(i) for i in report.items}
+    report.items.extend(i for i in current_items if id(i) not in listed and _synonym_moved(i))
+
+
+def _synonym_moved(item: RehashItem) -> bool:
+    """Whether the synonym leg did something to this item worth listing: it
+    replaced the synonym, or failed to."""
+    return item.synonym_status not in (None, "unchanged", "skipped")
 
 
 def _tally_rekeys(
@@ -332,6 +375,27 @@ def _tally_rekeys(
         if item.registry_status != "unchanged":
             report.items.append(item)
     report.applied = sum(1 for i in to_apply if i.registry_status in REKEY_OK)
+
+
+async def _replace_synonym_batch(registry: Any, batch: list[RehashItem]) -> None:
+    """Replace one batch of identity-values synonyms, recording each item's
+    outcome."""
+    try:
+        results = await registry.replace_identity_synonyms([
+            {"entry_id": i.document_id, "synonym_values": i.synonym_values}
+            for i in batch
+        ])
+    except RegistryError as exc:
+        logger.error("Identity-synonym replacement failed for %d document(s): %s", len(batch), exc)
+        for item in batch:
+            item.synonym_status = f"error: {exc}"
+        return
+    by_id = {r.get("entry_id"): r for r in results}
+    for item in batch:
+        result_item = by_id.get(item.document_id) or {}
+        item.synonym_status = result_item.get("status", "missing")
+        if item.synonym_status not in SYNONYM_OK and result_item.get("error"):
+            item.detail = result_item["error"]
 
 
 async def _rekey_batch(registry: Any, batch: list[RehashItem]) -> None:

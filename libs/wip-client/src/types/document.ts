@@ -604,7 +604,8 @@ export interface RehashIdentitiesRequest {
 
 /**
  * One document the rehash pass did not leave unchanged — or, on an apply, an
- * unchanged document whose Registry re-key did not answer `unchanged`.
+ * unchanged document whose Registry re-key did not answer `unchanged`, or
+ * whose identity-values synonym was replaced or could not be.
  */
 export interface RehashIdentitiesItem {
   document_id: string
@@ -636,6 +637,13 @@ export interface RehashIdentitiesItem {
    * did not re-key.
    */
   registry_status: string | null
+  /**
+   * Outcome of replacing the document's identity-values synonym with one
+   * holding the resolved ids: `replaced`, `unchanged` or `skipped` on success;
+   * `not_found`, `conflict`, `error`, `missing` or `error: <reason>`
+   * otherwise. Null on a dry run and for an edge type.
+   */
+  synonym_status: string | null
 }
 
 /** Documents that converge on one (template, identity hash). */
@@ -679,8 +687,16 @@ export interface RehashIdentitiesResponse {
    */
   registry_repaired: number
   /**
+   * Documents whose identity-values synonym held a term or reference field's
+   * submitted spelling and now holds its resolved id. 0 on a dry run.
+   */
+  synonyms_replaced: number
+  /** Documents whose identity-values synonym could not be replaced. */
+  synonyms_failed: number
+  /**
    * Every scanned document except the unchanged ones; on an apply, also
-   * unchanged documents whose Registry re-key did not answer `unchanged`.
+   * unchanged documents whose Registry re-key did not answer `unchanged`,
+   * or whose identity-values synonym was replaced or could not be.
    */
   items: RehashIdentitiesItem[]
   collision_groups: RehashCollisionGroup[]

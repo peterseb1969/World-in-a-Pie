@@ -101,14 +101,11 @@ class ValidationResult:
         # lookup for them, which answers only for an active entry (an entry
         # soft-deleted at the Registry is not placed).
         self.referent_namespaces: dict[str, str] = {}
-        # The hash feed: resolved-referent rule applied — a term/reference
-        # identity field carries its referent's canonical ID here, never the
-        # submitted spelling (see wip_auth.document_identity).
+        # The hash feed, and the values of the identity-values synonym:
+        # resolved-referent rule applied — a term/reference identity field
+        # carries its referent's canonical ID here, never the submitted
+        # spelling (see wip_auth.document_identity).
         self.identity_values: dict[str, Any] = {}
-        # The submitted spellings of the same fields — what the raw-values
-        # Registry synonym is minted from, so human-readable business-key
-        # references keep resolving while the hash converges on referents.
-        self.submitted_identity_values: dict[str, Any] = {}
         self.identity_fields: list[str] = []
         # The identity fields whose value is a referent (term / reference
         # typed, nested paths included): the ones identity_values carries as
@@ -3519,7 +3516,6 @@ class ValidationService:
             )
             return
 
-        result.submitted_identity_values = submitted
         try:
             referent_fields = referent_identity_fields(
                 identity_fields, template.get("fields", []),

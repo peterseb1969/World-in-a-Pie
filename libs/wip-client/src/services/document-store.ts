@@ -380,7 +380,9 @@ export class DocumentStoreService extends BaseService {
    * Term- and reference-typed identity fields hash the canonical ID of what
    * they resolve to; documents written before that rule carry hashes built
    * from the submitted spelling. The pass recomputes each document's hash,
-   * rewrites every version row and re-keys the Registry's claims.
+   * rewrites every version row and re-keys the Registry's claims, and on
+   * apply gives each document's identity-values synonym the same resolved
+   * ids (`synonyms_replaced` / `synonyms_failed` count it).
    *
    * `dry_run` defaults to true on the server: run it first, read `items` and
    * `collision_groups`, then apply with `dry_run: false`. Documents that

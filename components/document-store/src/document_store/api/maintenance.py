@@ -57,6 +57,16 @@ class RehashItemResponse(BaseModel):
             "the pass did not re-key."
         ),
     )
+    synonym_status: str | None = Field(
+        default=None,
+        description=(
+            "Outcome of replacing the document's identity-values synonym with "
+            "one holding the resolved ids: replaced, unchanged or skipped on "
+            "success; not_found, conflict, error, missing or 'error: <reason>' "
+            "otherwise. Null on a dry run and for an edge type, which has no "
+            "such synonym."
+        ),
+    )
 
 
 class RehashCollisionGroup(BaseModel):
@@ -101,11 +111,27 @@ class RehashIdentitiesResponse(BaseModel):
             "leg had failed). 0 on a dry run."
         ),
     )
+    synonyms_replaced: int = Field(
+        default=0,
+        description=(
+            "Documents whose identity-values synonym held a term or reference "
+            "field's submitted spelling and now holds its resolved id. 0 on a "
+            "dry run."
+        ),
+    )
+    synonyms_failed: int = Field(
+        default=0,
+        description=(
+            "Documents whose identity-values synonym could not be replaced. "
+            "Re-run the apply once the cause is fixed. 0 on a dry run."
+        ),
+    )
     items: list[RehashItemResponse] = Field(
         description=(
             "Every scanned document except the unchanged ones; on an apply, "
             "also unchanged documents whose Registry re-key did not answer "
-            "unchanged."
+            "unchanged, or whose identity-values synonym was replaced or "
+            "could not be."
         ),
     )
     collision_groups: list[RehashCollisionGroup]

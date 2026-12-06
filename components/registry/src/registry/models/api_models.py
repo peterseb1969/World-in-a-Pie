@@ -223,21 +223,20 @@ class RegisterKeyItem(StrictModel):
     )
     synonym_values: dict[str, Any] | None = Field(
         default=None,
-        description="The qualified key-value pairs to mint the raw-values "
-                    "synonym from. Document-store sends the submitted identity "
-                    "spellings qualified by the template ('@template': <template "
-                    "value>), so business-key lookup stays human-readable and the "
-                    "same spelling under two templates is two synonyms, while "
-                    "identity_values carries the resolved referent IDs that feed "
-                    "the hash. Absent = no raw-values synonym. Ignored without "
-                    "identity_values; ignored when skip_identity_value_synonym. "
-                    "Keys starting with '@' are reserved for system-generated "
-                    "synonyms."
+        description="The qualified key-value pairs to mint the identity-values "
+                    "synonym from. Document-store sends the identity_values "
+                    "qualified by the template ('@template': <template value>), so "
+                    "the same values under two templates are two synonyms; a term "
+                    "or reference identity field holds its resolved canonical ID, "
+                    "never the submitted spelling. Absent = no identity-values "
+                    "synonym. Ignored without identity_values; ignored when "
+                    "skip_identity_value_synonym. Keys starting with '@' are "
+                    "reserved for system-generated synonyms."
     )
     skip_identity_value_synonym: bool = Field(
         default=False,
         description="Still compute/inject identity_hash from "
-                    "identity_values, but do NOT create the raw-values synonym. "
+                    "identity_values, but do NOT create the identity-values synonym. "
                     "Set by document-store for relationship/edge types, whose "
                     "identity_values {source_ref, target_ref} omit the template "
                     "and would collide across edge types between the same pair."
@@ -285,6 +284,45 @@ class RekeyIdentityBulkResponse(BaseModel):
     """Response model for bulk identity re-keying."""
 
     results: list[RekeyIdentityResponse]
+    total: int
+    succeeded: int
+    failed: int
+
+
+class ReplaceIdentitySynonymItem(StrictModel):
+    """One document entry whose identity-values synonym is rewritten.
+
+    The synonym document-store mints from a document's identity values,
+    ``{"@template": <template value>, <identity field>: <value>, …}``, holds
+    the resolved canonical id for a term or reference identity field. An entry
+    written before that holds the submitted spelling instead; this replaces it.
+    """
+
+    entry_id: str = Field(..., description="The document entry")
+    synonym_values: dict[str, Any] = Field(
+        ...,
+        description="The new identity-values synonym: '@template' with the "
+                    "template value, and each identity field with the value "
+                    "that feeds the identity hash (a term or reference field's "
+                    "resolved canonical id)",
+    )
+
+
+class ReplaceIdentitySynonymResponse(BaseModel):
+    """Per-item result of an identity-synonym replacement."""
+
+    index: int
+    entry_id: str
+    status: str  # replaced, unchanged, skipped, not_found, conflict, error
+    error: str | None = None
+    error_code: str | None = Field(default=None, description=ITEM_ERROR_CODE_DESCRIPTION)
+    details: dict[str, Any] | None = Field(default=None, description=ITEM_ERROR_DETAILS_DESCRIPTION)
+
+
+class ReplaceIdentitySynonymBulkResponse(BaseModel):
+    """Response model for bulk identity-synonym replacement."""
+
+    results: list[ReplaceIdentitySynonymResponse]
     total: int
     succeeded: int
     failed: int

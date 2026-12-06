@@ -66,6 +66,10 @@ class _Registry:
             raise RegistryError("simulated registry outage")
         return [{"entry_id": i["entry_id"], "status": self.status} for i in items]
 
+    async def replace_identity_synonyms(self, items: list[dict]) -> list[dict]:
+        """The synonym leg, already current: not what these tests are about."""
+        return [{"entry_id": i["entry_id"], "status": "unchanged"} for i in items]
+
     def sent_ids(self) -> list[str]:
         return [i["entry_id"] for call in self.calls for i in call]
 
