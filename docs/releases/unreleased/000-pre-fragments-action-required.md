@@ -5114,7 +5114,7 @@ guardrail WIP enforces.
   | Client | Access |
   |---|---|
   | def-store, template-store | their own database |
-  | registry | its own database, plus only `find` / `remove` on the seven collections namespace deletion clears in the other databases |
+  | registry | its own database, plus only `find` / `remove` on the eight collections namespace deletion clears in the other databases |
   | document-store | its own database, plus only `find`, `insert` and `update` on the seven collections backup and restore use in the other databases, never `remove` (CASE-894) |
   | react-console | `read` on all four (admin scope, read-only) |
 
