@@ -27,6 +27,7 @@ from .surfaces import (
     backend_surfaces,
     bootstrap_surface,
     client_lib_surface,
+    env_repoint_surface,
     env_surface,
     lockfile_surface,
     mcp_json_surface,
@@ -77,6 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--archive-wheel", default="")
     a.add_argument("--lockfile-from", default="")
     a.add_argument("--write-env", action="store_true")
+    # The key .env points at; defaults to --key-file. The wrapper passes the
+    # app's own key once the install has one, and a re-run then repoints an
+    # existing .env that still names --key-file (the master key).
+    a.add_argument("--env-key-file", default="")
     _add_mcp_args(a)
 
     args = parser.parse_args(argv)
@@ -138,8 +143,11 @@ def main(argv: list[str] | None = None) -> int:
             surfaces.append(archive_wheel_surface(args.archive_wheel))
         if args.seed_bootstrap:
             surfaces.append(bootstrap_surface())
+        env_key = args.env_key_file or args.key_file
         if args.write_env:
-            surfaces.append(env_surface(args.key_file))
+            surfaces.append(env_surface(env_key, app_key=env_key != args.key_file))
+        elif args.refresh and env_key != args.key_file:
+            surfaces.append(env_repoint_surface(args.key_file, env_key))
 
     log = run_surfaces(surfaces, ctx)
     for line in log:

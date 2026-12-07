@@ -97,6 +97,26 @@ git -C "$A" add -f .mcp.json >/dev/null 2>&1
 check "gate refuses a staged .mcp.json" "! git -C '$A' commit -q -m 'should be refused' >/dev/null 2>&1"
 git -C "$A" reset -q
 
+# Once the install has the app's own key (wip-deploy add-app writes it beside
+# the master key), .env moves to it; .mcp.json stays on the master key, and a
+# value the operator chose is never touched.
+echo "Scenario B3 — .env moves to the app's own key once it exists"
+MASTER="$WIP_API_KEY_FILE_OVERRIDE"
+APPKEY="$(dirname "$MASTER")/app-smoke-a-api-key"
+check "create left .env on the master key" "grep -qx 'WIP_API_KEY_FILE=$MASTER' '$A/.env'"
+printf 'smoke-app-key\n' > "$APPKEY"
+run "$WORK/b3.log" "$A"
+check "re-run repoints .env to the app key" "grep -qx 'WIP_API_KEY_FILE=$APPKEY' '$A/.env'"
+check "re-run says it repointed"            "grep -q 'repointed' '$WORK/b3.log'"
+check ".mcp.json keeps the master key"      "grep -q '$MASTER' '$A/.mcp.json' && ! grep -q 'app-smoke-a-api-key' '$A/.mcp.json'"
+printf 'WIP_API_KEY_FILE=/operator/chosen/key\n' > "$A/.env"
+run "$WORK/b3b.log" "$A"
+check "an operator's own value is kept"     "grep -qx 'WIP_API_KEY_FILE=/operator/chosen/key' '$A/.env'"
+rm "$A/.env"
+run "$WORK/b3c.log" "$A"
+check "a fresh checkout's .env gets the app key" "grep -qx 'WIP_API_KEY_FILE=$APPKEY' '$A/.env' && ! grep -q 'master key' '$A/.env'"
+rm "$APPKEY"
+
 # ── Scenario C: tier 3 via scheme-less --kb ────────────────────────────────
 # Deliberately-unreachable host (127.0.0.1:9): scheme normalization + kb.json are
 # written BEFORE any network call, so CASE-531 is exercised without POSTing a real

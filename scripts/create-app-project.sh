@@ -675,6 +675,23 @@ WIP_BASE_URL="${WIP_BASE_URL:-https://localhost:8443}"
 # call further down via the --mcp-* flags.
 echo "   .mcp.json: engine surface (key source: $WIP_API_KEY_FILE)"
 
+# .env's runtime key: the app's own key once the app is part of the install.
+# `wip-deploy add-app` writes it beside the master key as
+# app-<manifest name>-api-key; the scaffold looks for app-<slug>-api-key, so
+# a manifest named differently from the slug reads as "not found" and is
+# named below. .mcp.json and CLAUDE.md keep the master key: the development
+# MCP server works across namespaces. On a re-run the engine repoints an
+# existing .env only when it still names this master key.
+APP_KEY_FILE="$(dirname "$WIP_API_KEY_FILE")/app-$APP_SLUG-api-key"
+if [ -r "$APP_KEY_FILE" ]; then
+    ENV_KEY_FILE="$APP_KEY_FILE"
+    echo "   .env key: the app's own key ($APP_KEY_FILE)"
+else
+    ENV_KEY_FILE="$WIP_API_KEY_FILE"
+    echo "   .env key: the master key — no app key at $APP_KEY_FILE yet; after"
+    echo "     'wip-deploy add-app' (the key is app-<manifest name>-api-key), re-run to switch."
+fi
+
 # --- Build the libraries apps vendor ---
 #
 # The three npm tarballs (@wip/client, @wip/react, @wip/proxy) and the two
@@ -757,7 +774,7 @@ if ! $REFRESH_MODE; then
     # create): points the runtime at the live secrets FILE, never a baked
     # plaintext key, so rotation is a restart instead of a stranded fleet.
     STEP_NUM=$((7 + STEP_OFFSET))
-    echo "$STEP_NUM. Pointing .env runtime key at the wip-deploy secrets file (engine surface)..."
+    echo "$STEP_NUM. Pointing .env runtime key at $ENV_KEY_FILE (engine surface)..."
     STEP_OFFSET=$((STEP_OFFSET + 1))
     WRITE_ENV_FLAG="--write-env"
 fi
@@ -868,6 +885,7 @@ PYTHONPATH="$WIP_ROOT/scaffold/src${PYTHONPATH:+:$PYTHONPATH}" \
     --preset "$PRESET" --profile "$PROFILE" --role-prefix "$APP_PREFIX" \
     --mcp-python "$PYTHON_PATH" --mcp-base-url "$WIP_BASE_URL" \
     --mcp-key-file "$WIP_API_KEY_FILE" \
+    --env-key-file "$ENV_KEY_FILE" \
     $LIB_FLAGS $LOCK_FLAG $TOOLKIT_FLAG $ARCHIVE_FLAG $QUERY_FLAG $SEED_BOOTSTRAP_FLAG $WRITE_ENV_FLAG $ENGINE_FLAGS
 MCP_KEPT=false
 if [ -n "$MCP_INODE_BEFORE" ] && [ "$(mcp_inode)" = "$MCP_INODE_BEFORE" ]; then

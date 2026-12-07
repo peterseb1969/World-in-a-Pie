@@ -570,6 +570,51 @@ def test_env_surface_points_at_key_file(tmp_path):
     assert "WIP_API_KEY=" not in text.replace("WIP_API_KEY_FILE=", "")
 
 
+def test_env_surface_with_the_app_key_does_not_say_master_key(tmp_path):
+    from wip_scaffold.surfaces import env_surface
+
+    run_surfaces([env_surface("/secrets/app-x-api-key", app_key=True)], _ctx(tmp_path))
+    text = (tmp_path / ".env").read_text()
+    assert text.rstrip().endswith("WIP_API_KEY_FILE=/secrets/app-x-api-key")
+    assert "master key" not in text
+
+
+MASTER = "/install/secrets/api-key"
+APP = "/install/secrets/app-x-api-key"
+
+
+def test_repoint_moves_a_master_key_env_to_the_app_key(tmp_path):
+    from wip_scaffold.surfaces import env_repoint_surface
+
+    (tmp_path / ".env").write_text(f"# note\nOTHER=1\nWIP_API_KEY_FILE={MASTER}\n")
+    ctx = _ctx(tmp_path, refresh=True)
+    run_surfaces([env_repoint_surface(MASTER, APP)], ctx)
+    assert (tmp_path / ".env").read_text() == f"# note\nOTHER=1\nWIP_API_KEY_FILE={APP}\n"
+    assert any("repointed" in n for n in ctx.notes)
+
+
+def test_repoint_leaves_any_other_key_and_a_missing_env_alone(tmp_path):
+    from wip_scaffold.surfaces import env_repoint_surface
+
+    run_surfaces([env_repoint_surface(MASTER, APP)], _ctx(tmp_path, refresh=True))
+    assert not (tmp_path / ".env").exists()
+
+    chosen = "WIP_API_KEY_FILE=/somewhere/else/least-privilege\n"
+    (tmp_path / ".env").write_text(chosen)
+    ctx = _ctx(tmp_path, refresh=True)
+    run_surfaces([env_repoint_surface(MASTER, APP)], ctx)
+    assert (tmp_path / ".env").read_text() == chosen
+    assert ctx.notes == []
+
+
+def test_repoint_dry_run_writes_nothing(tmp_path):
+    from wip_scaffold.surfaces import env_repoint_surface
+
+    (tmp_path / ".env").write_text(f"WIP_API_KEY_FILE={MASTER}\n")
+    run_surfaces([env_repoint_surface(MASTER, APP)], _ctx(tmp_path, refresh=True, dry_run=True))
+    assert (tmp_path / ".env").read_text() == f"WIP_API_KEY_FILE={MASTER}\n"
+
+
 # --- query scaffold surfaces -------------------------------------------------
 
 def test_query_scaffold_substitutions_and_curation(tmp_path):

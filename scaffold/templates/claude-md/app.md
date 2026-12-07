@@ -44,11 +44,11 @@ The MCP server resolves its key from `WIP_API_KEY_FILE` (the live wip-deploy sec
 When you run the app outside the deployer, `.env` names the key file instead. Resolve the key from the file at startup — the `@wip/proxy` `apiKeyFile` option does this for you, mirroring the MCP server — rather than baking a plaintext key, so a key rotation or redeploy is picked up on restart.
 
 ```bash
-# .env (already created)
+# .env (already created; the master key until the app is part of the install)
 WIP_API_KEY_FILE=__WIP_API_KEY_FILE__
 ```
 
-It starts out pointing at the install's master key, because the app's own key exists only once the app is part of the install. Once it is (`wip-deploy add-app`), repoint it at the app's key, in the same secrets directory:
+It starts out pointing at the install's master key, because the app's own key exists only once the app is part of the install. Once it is (`wip-deploy add-app`), re-run `scripts/create-app-project.sh` on this directory: it repoints a `.env` that still names the master key at the app's key, in the same secrets directory. It looks for `app-<slug>-api-key`; if the manifest's `metadata.name` differs from the slug, set it by hand:
 
 ```bash
 WIP_API_KEY_FILE=<that directory>/app-<name>-api-key

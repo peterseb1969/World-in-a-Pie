@@ -378,20 +378,30 @@ def bootstrap_surface() -> Surface:
     )
 
 
-def env_surface(key_file: str) -> Surface:
+def env_surface(key_file: str, *, app_key: bool = False) -> Surface:
     """Create-time .env pointing the runtime at the live secrets FILE, not a
     baked plaintext key — a baked key strands the fleet the moment the
     deploy key rotates; a file path makes rotation a restart-only event.
-    The emitted text is golden-pinned."""
-    body = f"""# Runtime key SOURCE when the app runs outside the deployer: a key file,
+    `app_key` says `key_file` is the app's own key (the app is already part
+    of the install), which changes only the comment. The emitted text is
+    golden-pinned."""
+    if app_key:
+        comment = """# Runtime key SOURCE when the app runs outside the deployer: a key file,
+# resolved at app startup (like the MCP server's WIP_API_KEY_FILE), so a key
+# rotation or redeploy is picked up on restart rather than baked stale here.
+# It is the app's own key, the one the app runs with under the deployer, so
+# development is refused exactly what the deployed app will be refused.
+"""
+    else:
+        comment = """# Runtime key SOURCE when the app runs outside the deployer: a key file,
 # resolved at app startup (like the MCP server's WIP_API_KEY_FILE), so a key
 # rotation or redeploy is picked up on restart rather than baked stale here.
 # It starts at the install's master key. Once the app is part of the install
 # (wip-deploy add-app), point it at the app's own key, app-<name>-api-key in
 # the same directory: under the deployer the app runs with that key, and
 # developing with the master key hides every call it will refuse.
-WIP_API_KEY_FILE={key_file}
 """
+    body = f"{comment}WIP_API_KEY_FILE={key_file}\n"
     return Surface(
         name="env",
         policy=Policy.CREATE_ONLY,
@@ -399,6 +409,36 @@ WIP_API_KEY_FILE={key_file}
         produce=lambda ctx: {".env": body.encode()},
     )
 
+
+def env_repoint_surface(master_key_file: str, app_key_file: str) -> Surface:
+    """Repoint an existing .env from the install's master key to the app's
+    own key, on a re-run once the app key exists.
+
+    Only a `WIP_API_KEY_FILE=` line whose value is exactly the master key
+    changes; every other line, and any other value (an operator's own
+    choice), is left as it is. A master-key value is never such a choice:
+    it is where the scaffold starts every app."""
+    def produce(ctx: Context) -> dict[str, bytes]:
+        target = ctx.target_root / ".env"
+        if not target.is_file():
+            return {}
+        old = f"WIP_API_KEY_FILE={master_key_file}"
+        lines = target.read_text().split("\n")
+        if old not in lines:
+            return {}
+        new_lines = [f"WIP_API_KEY_FILE={app_key_file}" if ln == old else ln for ln in lines]
+        ctx.notes.append(
+            f".env: WIP_API_KEY_FILE {written(ctx, 'repointed', 'would be repointed')} from the "
+            f"master key to the app's own key ({app_key_file})"
+        )
+        return {".env": "\n".join(new_lines).encode()}
+
+    return Surface(
+        name="env-repoint",
+        policy=Policy.PRESERVE_OR_SET,
+        rationale="an app still on the master key moves to its own key once it exists; any other value is the operator's and stays",
+        produce=produce,
+    )
 
 QUERY_SCAFFOLD_ROOT_FILES = [
     "package.json",

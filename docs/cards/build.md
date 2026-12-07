@@ -36,7 +36,7 @@ docs/playbooks/app-builder/build-app.md § Steps sha256:f1350f43c1409a9b reviewe
 docs/playbooks/app-builder/build-app.md § Reminders sha256:ec1b7843a250fcb3 reviewed:ad15744b
 docs/playbooks/app-builder/bootstrap.md § Seed file structure sha256:be3f284d4597a937 reviewed:ad15744b
 docs/playbooks/app-builder/bootstrap.md § Steps sha256:d569ffabb7d1e77c reviewed:ad15744b
-scaffold/templates/claude-md/app.md § API Key sha256:1dbcbbf2b3300870 reviewed:d24bf7a6
+scaffold/templates/claude-md/app.md § API Key sha256:ff18770e0da207ce reviewed:6697b6d7
 scaffold/templates/claude-md/app.md § Client Libraries sha256:7e4f3149e5236809 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § Key Identity Concepts sha256:b0801e3a8a856a69 reviewed:ad15744b
 scaffold/templates/claude-md/app.md § Namespace Bootstrap on Launch sha256:a6f77f27ed1693ed reviewed:ad15744b
@@ -93,7 +93,7 @@ router.use('/wip', wipProxy({
 router.use(express.json())   // body parsers AFTER the proxy
 ```
 - The proxy streams the raw body: a parser before it (`express.json()`) drains it and the call stalls. Mount it above every parser, app-level included.
-- Deployed, the app's own key comes as `WIP_API_KEY`; run locally, `.env`'s `WIP_API_KEY_FILE` wins. Point it at `app-<name>-api-key` once the app is installed.
+- Deployed, the app's own key comes as `WIP_API_KEY`; run locally, `.env`'s `WIP_API_KEY_FILE` wins. Once the app is installed, a scaffold re-run repoints it at `app-<name>-api-key` (by hand when `metadata.name` is not the slug).
 - `onMissingKey: 'unavailable'`: no key → `/wip` answers 503 instead of the app dying on start.
 - Key set or rotated while running: `getApiKey: keyFromFile(path)` (or `() => key`) replaces `apiKey`/`apiKeyFile`.
 - `defaultNamespace` covers one endpoint only (`POST /documents/query`); pass `{ namespace }` on every other value-form read, or the search spans namespaces.
