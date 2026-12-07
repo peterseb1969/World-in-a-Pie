@@ -1192,6 +1192,11 @@ be **attached** under the umbrella through the Registry's API instead of being
 deployed by wip-deploy. Its key is an ordinary Console key (§4.3). The
 deployer knows nothing about the app.
 
+An app the router cannot reach (on a laptop behind NAT, say) cannot be
+attached. It runs self-hosted instead: pointed at the WIP's public URL, with
+a Console key of its own. It gets no gateway login and no origin under the
+hostname, so it signs its users in itself if it needs to.
+
 **Served by the app edge.** The `app-edge` component reads the active
 attachments every 10 s with its own key, and serves each one at the root of
 its own origin, `https://<name>.<hostname>[:port]/`: behind the gateway with
