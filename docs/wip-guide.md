@@ -379,6 +379,31 @@ wip-deploy install --hostname wip.example.com --api-keys-file keys.yaml
 # File entries merge with any --api-key values.
 ```
 
+On an existing install, declare, change and remove keys with the `api-key`
+commands. Each one edits the install's saved spec and applies it. A key
+restarts no service: the Registry re-imports the key file within seconds.
+Like every verb that applies, it also applies any service whose rendered
+definition changed for another reason, such as an install last rendered from
+an older checkout:
+
+```bash
+wip-deploy api-key add '{"name": "kbc-client", "namespaces": ["kb", "library"], "grants": {"kb": "write", "library": "write"}}' --name <install>
+wip-deploy api-key update '{"name": "kbc-client", "namespaces": ["kb"], "grants": {"kb": "read"}}' --name <install>
+wip-deploy api-key list --name <install>          # names, namespaces, grants; never the plaintext
+wip-deploy api-key remove kbc-client --name <install>
+```
+
+`add` validates the key as `--api-key` does and generates
+`secrets/<key>-api-key`. If that file already exists, `add` keeps its
+plaintext: save a runtime key's plaintext there under the key's name, then
+declare the key, and its holders keep working. The Registry takes the
+runtime record over, and when the declaration has `grants`, the file owns
+the key's grants from then on. `update` replaces the whole declaration and
+keeps the key and its plaintext. Removing the key and adding it back would revoke it in between.
+`remove` revokes the key with all its grants and deletes its secret. The keys
+wip-deploy derives itself (an app's key, the canary, the app edge's) are not
+managed here.
+
 Rotate a declared key in place with `wip-deploy rotate-key <name>`: the
 key's secret is regenerated, the spec re-applied — restarting the
 services that read the key — and the fresh plaintext printed exactly

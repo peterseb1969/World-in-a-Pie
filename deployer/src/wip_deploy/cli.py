@@ -41,6 +41,7 @@ from wip_deploy.config_gen.api_keys import (
     app_api_key,
     app_key_secrets,
     effective_api_keys,
+    provisioned_api_keys,
     shared_api_key_values,
 )
 from wip_deploy.config_gen.dex import dex_password_secret
@@ -5145,6 +5146,222 @@ def secrets_accept(
         secrets=ResolvedSecrets(values=values),
     )
     typer.echo(f"Recorded {len(values)} secret(s) of {store} as the ones {resolved_name} runs.")
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Spec-declared API keys on an existing install
+#
+# The key file reaches only the Registry, mounted as a directory it
+# re-imports while running, so every verb here applies the shared files
+# alone (empty scope): a key restarts no service. The apply still widens to
+# any service whose rendered definition changed for another reason.
+# ─────────────────────────────────────────────────────────────────────
+
+api_key_app = typer.Typer(no_args_is_help=True)
+app.add_typer(
+    api_key_app,
+    name="api-key",
+    help=(
+        "Manage the install's spec-declared API keys (auth.api_keys): add, "
+        "update, remove, list. A key restarts no service; the Registry "
+        "re-imports the key file. Rotate one with `rotate-key`."
+    ),
+)
+
+
+def _api_key_from_json(raw: str) -> SpecAPIKey:
+    """One key declaration, refused cleanly as `install --api-key` refuses it."""
+    [entry] = _parse_api_key_options([raw])
+    return SpecAPIKey(**entry)
+
+
+def _refuse_provisioned_key_name(
+    deployment: Deployment, apps_list: list[App], key_name: str
+) -> None:
+    """A key wip-deploy provisions itself (an app's, the canary, the app
+    edge's) is not in auth.api_keys and cannot be managed here."""
+    owner = next(
+        (k.owner for k in provisioned_api_keys(deployment, apps_list) if k.name == key_name),
+        None,
+    )
+    if owner is not None:
+        typer.echo(
+            f"error: {key_name!r} is a key wip-deploy provisions itself "
+            f"(owner {owner}), not a spec-declared key; it follows its app "
+            "or module.",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+
+def _declared_key_or_exit(deployment: Deployment, key_name: str) -> SpecAPIKey:
+    keys = deployment.spec.auth.api_keys
+    match = next((k for k in keys if k.name == key_name), None)
+    if match is None:
+        declared = ", ".join(sorted(k.name for k in keys)) or "(none)"
+        typer.echo(
+            f"error: {key_name!r} is not a spec-declared key on this install. "
+            f"Declared keys: {declared}.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    return match
+
+
+@api_key_app.command("add")
+def api_key_add(
+    key_json: Annotated[
+        str,
+        typer.Argument(
+            help='The key as a JSON object, as `install --api-key` takes it: '
+            '\'{"name": "kbc-client", "namespaces": ["kb", "library"], '
+            '"grants": {"kb": "write", "library": "write"}}\'.'
+        ),
+    ],
+    name: Annotated[str | None, _name_opt()] = None,
+    install_dir: Annotated[Path | None, _install_dir_opt()] = None,
+    repo_root: Annotated[Path | None, _repo_root_opt()] = None,
+) -> None:
+    """Declare an API key on the install and apply.
+
+    The plaintext is generated into the install's secret store
+    (<name>-api-key) on this apply. When that secret already exists (a runtime
+    key of the same name whose plaintext was saved there), it is kept, and the
+    Registry takes the key over from the key file: with `grants` declared, its
+    grants become the file's. Read the plaintext from the secret store; it is
+    not printed.
+    """
+    key = _api_key_from_json(key_json)
+    resolved_name, target_dir, deployment, components, apps_list, repo_root = (
+        _load_and_discover_for_mutation(name, install_dir, repo_root)
+    )
+    _refuse_provisioned_key_name(deployment, apps_list, key.name)
+    if any(k.name == key.name for k in deployment.spec.auth.api_keys):
+        typer.echo(
+            f"error: key {key.name!r} is already declared on this install — "
+            "change it with `wip-deploy api-key update`.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    _replace_auth(deployment, api_keys=[*deployment.spec.auth.api_keys, key])
+    _apply_and_persist_mutation(
+        deployment,
+        components,
+        apps_list,
+        target_dir,
+        f"Declared API key {key.name!r} on {resolved_name}",
+        repo_root=repo_root,
+        services_scope=[],
+    )
+    typer.echo(
+        f"The plaintext is in the secret store as {key.secret_name!r}; the "
+        "Registry imports the key within seconds."
+    )
+
+
+@api_key_app.command("update")
+def api_key_update(
+    key_json: Annotated[
+        str,
+        typer.Argument(
+            help="The key's complete new declaration as a JSON object; its "
+            "name selects the declared key it replaces."
+        ),
+    ],
+    name: Annotated[str | None, _name_opt()] = None,
+    install_dir: Annotated[Path | None, _install_dir_opt()] = None,
+    repo_root: Annotated[Path | None, _repo_root_opt()] = None,
+) -> None:
+    """Replace a declared key's namespaces, grants, owner or groups, and apply.
+
+    The key and its plaintext stay: holders keep working, with the new
+    access once the Registry re-imports the key file. (Removing and adding the
+    key instead would revoke it in between.)
+    """
+    key = _api_key_from_json(key_json)
+    resolved_name, target_dir, deployment, components, apps_list, repo_root = (
+        _load_and_discover_for_mutation(name, install_dir, repo_root)
+    )
+    _refuse_provisioned_key_name(deployment, apps_list, key.name)
+    current = _declared_key_or_exit(deployment, key.name)
+    if current == key:
+        typer.echo(f"Key {key.name!r} already reads that way on {resolved_name}; nothing to apply.")
+        return
+    _replace_auth(deployment, api_keys=[
+        key if k.name == key.name else k for k in deployment.spec.auth.api_keys
+    ])
+    _apply_and_persist_mutation(
+        deployment,
+        components,
+        apps_list,
+        target_dir,
+        f"Updated API key {key.name!r} on {resolved_name}",
+        repo_root=repo_root,
+        services_scope=[],
+    )
+
+
+@api_key_app.command("remove")
+def api_key_remove(
+    key_name: Annotated[str, typer.Argument(help="Name of the spec-declared key.")],
+    name: Annotated[str | None, _name_opt()] = None,
+    install_dir: Annotated[Path | None, _install_dir_opt()] = None,
+    repo_root: Annotated[Path | None, _repo_root_opt()] = None,
+) -> None:
+    """Remove a declared key from the install and apply.
+
+    The Registry revokes the key, with all its grants, when it re-imports the
+    key file; its holders get 401 from then on. Its secret is deleted after a
+    successful apply, so declaring it again mints a new plaintext.
+    """
+    resolved_name, target_dir, deployment, components, apps_list, repo_root = (
+        _load_and_discover_for_mutation(name, install_dir, repo_root)
+    )
+    _refuse_provisioned_key_name(deployment, apps_list, key_name)
+    key = _declared_key_or_exit(deployment, key_name)
+    _replace_auth(deployment, api_keys=[
+        k for k in deployment.spec.auth.api_keys if k.name != key_name
+    ])
+    _apply_and_persist_mutation(
+        deployment,
+        components,
+        apps_list,
+        target_dir,
+        f"Removed API key {key_name!r} from {resolved_name}",
+        repo_root=repo_root,
+        services_scope=[],
+    )
+    # After the apply: a failed apply leaves the key declared and its secret
+    # with it.
+    secrets_spec = deployment.spec.secrets
+    if secrets_spec.backend == "file" and secrets_spec.location is not None:
+        FileSecretBackend(Path(secrets_spec.location)).remove(key.secret_name)
+        typer.echo(f"Removed secret {key.secret_name!r}.")
+    typer.echo(
+        f"The Registry revokes {key_name!r} at its next import of the key file; "
+        "requests with it are refused from then on."
+    )
+
+
+@api_key_app.command("list")
+def api_key_list(
+    name: Annotated[str | None, _name_opt()] = None,
+    install_dir: Annotated[Path | None, _install_dir_opt()] = None,
+) -> None:
+    """List the install's spec-declared API keys (never their plaintext)."""
+    resolved_name = _resolve_name(name)
+    target_dir = install_dir or _default_install_dir(resolved_name)
+    keys = _load_deployment(target_dir).spec.auth.api_keys
+    if not keys:
+        typer.echo(f"No API keys declared on {resolved_name}.")
+        return
+    typer.echo(f"{'NAME':<24} {'NAMESPACES':<32} GRANTS")
+    for k in sorted(keys, key=lambda k: k.name):
+        grants = (
+            "(from the API)" if k.grants is None
+            else ",".join(f"{ns}={lvl}" for ns, lvl in sorted(k.grants.items())) or "(read only)"
+        )
+        typer.echo(f"{k.name:<24} {','.join(k.namespaces):<32} {grants}")
 
 
 user_app = typer.Typer(no_args_is_help=True)
