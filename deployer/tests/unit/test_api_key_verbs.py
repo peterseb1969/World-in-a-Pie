@@ -258,3 +258,52 @@ def test_an_existing_secret_is_adopted(tmp_path: Path, discovery: Discovery) -> 
         backend, persist=False,
     )
     assert secrets.values["kbc-client-api-key"] == "runtime-plaintext"
+
+
+# --- k8s: the live wip-secrets ---------------------------------------------
+
+
+@pytest.fixture
+def k8s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """CASE-512's harness on k8s: real secret resolution, drift check and
+    state; the cluster's wip-secrets simulated as `live`."""
+    from .test_case_512_app_key_follows_the_app import _Harness
+
+    return _Harness(tmp_path, monkeypatch, target="k8s")
+
+
+def _cluster_holds_the_store(h: Any) -> None:
+    """What an apply leaves on the cluster: every value of the store."""
+    h.live = {p.name: p.read_text() for p in h.store.iterdir()}
+
+
+def test_k8s_remove_takes_the_value_out_of_the_live_secret(k8s: Any) -> None:
+    """Left in the live Secret, the value would stop a later `add` on secret
+    drift, and the drift's remedy (`secrets pull`) would restore the revoked
+    plaintext. With it gone, `add` mints a new one."""
+    assert k8s.run("api-key", "add", json.dumps(KBC)).exit_code == 0
+    first = k8s.value("kbc-client-api-key")
+    assert first is not None
+    _cluster_holds_the_store(k8s)
+
+    result = k8s.run("api-key", "remove", "kbc-client")
+    assert result.exit_code == 0, result.output
+    assert "kbc-client-api-key" not in k8s.live
+    assert k8s.value("kbc-client-api-key") is None
+
+    result = k8s.run("api-key", "add", json.dumps(KBC))
+    assert result.exit_code == 0, result.output
+    second = k8s.value("kbc-client-api-key")
+    assert second is not None and second != first
+
+
+def test_k8s_a_cluster_that_refuses_the_patch_does_not_fail_the_remove(k8s: Any) -> None:
+    from wip_deploy.apply import LiveSecretReadUnavailable
+
+    assert k8s.run("api-key", "add", json.dumps(KBC)).exit_code == 0
+    _cluster_holds_the_store(k8s)
+    k8s.patch_effect = LiveSecretReadUnavailable("forbidden")
+    result = k8s.run("api-key", "remove", "kbc-client")
+    assert result.exit_code == 0, result.output
+    assert "kbc-client-api-key" in k8s.live
+    assert k8s.value("kbc-client-api-key") is None

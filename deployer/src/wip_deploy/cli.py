@@ -4068,12 +4068,16 @@ def _after_app_removal(
     _forget_live_secret(deployment, key_secret)
 
 
-def _forget_live_secret(deployment: Deployment, secret_name: str) -> None:
-    """On k8s, take a removed app's key value out of the live `wip-secrets`,
-    which an apply leaves holding it. The key is out of the key file, so the
-    Registry revokes it at its next import; a cluster that cannot be read or
-    patched only warns: the value may stay until the next add-app of the app
-    replaces it."""
+def _forget_live_secret(
+    deployment: Deployment,
+    secret_name: str,
+    unused_because: str = "The Registry revokes the key at its next import of the key file",
+) -> None:
+    """On k8s, take a removed secret's value (an app's key, a spec-declared
+    key, a removed Dex user's password) out of the live `wip-secrets`, which an
+    apply leaves holding it. What used it is already out of the render, so a
+    cluster that cannot be read or patched only warns, naming the kubectl
+    command that removes the value."""
     k8s = deployment.spec.platform.k8s
     if deployment.spec.target != "k8s" or k8s is None:
         return
@@ -4081,9 +4085,8 @@ def _forget_live_secret(deployment: Deployment, secret_name: str) -> None:
         removed = remove_live_secret_value(k8s.namespace, secret_name)
     except LiveSecretReadUnavailable as e:
         typer.echo(
-            f"warning: {secret_name} may still be in the live wip-secrets ({e}). The "
-            "Registry revokes the key at its next import of the key file; remove "
-            "the value with `kubectl patch "
+            f"warning: {secret_name} may still be in the live wip-secrets ({e}). "
+            f"{unused_because}; remove the value with `kubectl patch "
             f"secret wip-secrets -n {k8s.namespace} --type=json -p "
             f"'[{{\"op\":\"remove\",\"path\":\"/data/{secret_name}\"}}]'`.",
             err=True,
@@ -5323,18 +5326,19 @@ def api_key_remove(
     _replace_auth(deployment, api_keys=[
         k for k in deployment.spec.auth.api_keys if k.name != key_name
     ])
-    secrets_spec = deployment.spec.secrets
-
     def remove_secret() -> None:
         # Runs whenever the spec without the key is saved: after a successful
         # apply, and after one that failed once it had changed the install.
         # Otherwise the secret would outlive the declaration, and a later `add`
         # of the name would bring the revoked plaintext back. An apply that
         # failed before changing anything saves nothing, and the key stays
-        # declared with its secret.
-        if secrets_spec.backend == "file" and secrets_spec.location is not None:
-            FileSecretBackend(Path(secrets_spec.location)).remove(key.secret_name)
+        # declared with its secret. On k8s the live wip-secrets keeps a value
+        # the render no longer names, so it is removed there too: left in
+        # place, it makes a later `add` stop on secret drift, whose remedy
+        # (`secrets pull`) would restore the revoked plaintext.
+        if _forget_secret(deployment, key.secret_name):
             typer.echo(f"Removed secret {key.secret_name!r}.")
+        _forget_live_secret(deployment, key.secret_name)
 
     _apply_and_persist_mutation(
         deployment,
@@ -5924,6 +5928,24 @@ def user_remove(
         raise typer.Exit(2)
 
     deployment.spec.auth.users = [u for u in users if u.username != username]
+    secret_name = _dex_password_secret(username)
+
+    def remove_secrets() -> None:
+        # The password secret and its derived bcrypt hash go whenever the spec
+        # without the user is saved: after a successful apply, and after one
+        # that failed once it had changed the install. An apply that failed
+        # before changing anything saves nothing, and the user keeps both. On
+        # k8s the live wip-secrets keeps values the render no longer names, so
+        # they are removed there too: left in place, they make a later
+        # `user add` stop on secret drift, whose remedy (`secrets pull`) would
+        # restore the removed user's password.
+        for name in (secret_name, bcrypt_secret_name(secret_name)):
+            if _forget_secret(deployment, name):
+                typer.echo(f"Removed secret {name!r}.")
+            _forget_live_secret(
+                deployment, name,
+                unused_because="Dex no longer has the user, so the password logs no one in",
+            )
 
     _apply_and_persist_mutation(
         deployment,
@@ -5933,21 +5955,8 @@ def user_remove(
         f"Removed Dex user {username!r} from {resolved_name}",
         services_scope=_user_verb_scope(deployment, components),
         repo_root=repo_root,
+        after_persist=remove_secrets,
     )
-
-    # Delete the password secret and its derived bcrypt hash AFTER the
-    # successful apply — a failed apply leaves the user intact and its
-    # secret with it.
-    secrets_spec = deployment.spec.secrets
-    secret_name = _dex_password_secret(username)
-    if secrets_spec.backend == "file" and secrets_spec.location is not None:
-        backend = FileSecretBackend(Path(secrets_spec.location))
-        backend.remove(secret_name)
-        backend.remove(bcrypt_secret_name(secret_name))
-        typer.echo(
-            f"Removed secrets {secret_name!r} and "
-            f"{bcrypt_secret_name(secret_name)!r}."
-        )
     typer.echo(
         f"Logins for {match.email!r} stop working now; re-adding the user "
         "mints a fresh password."

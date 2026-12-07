@@ -16,8 +16,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
+import wip_deploy.apply as apply_mod
 from wip_deploy.build import BuildInputs, build_deployment
 from wip_deploy.cli import _persist_deployment, app
 from wip_deploy.secrets import bcrypt_secret_name
@@ -145,7 +147,11 @@ class TestUserRemove:
         hash_cache = secrets_dir / bcrypt_secret_name("dex-password-viewer")
         hash_cache.write_text("hash\n")
 
-        with patch("wip_deploy.cli._apply_and_persist_mutation") as mutate:
+        # The mutation saves the spec, which runs the verb's after_persist.
+        with patch(
+            "wip_deploy.cli._apply_and_persist_mutation",
+            side_effect=lambda *a, **k: k["after_persist"](),
+        ) as mutate:
             result = _invoke(install, "user", "remove", "viewer")
         assert result.exit_code == 0, result.output
 
@@ -194,3 +200,60 @@ class TestUserList:
         assert "wip-admins" in result.output
         # admin's secret exists; the others are pending an apply.
         assert "not yet generated" in result.output
+
+
+def _dex_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str = "compose"):
+    """CASE-512's harness (real secret resolution, drift check and state;
+    the cluster's wip-secrets simulated as `live`) on an install where Dex is
+    active, so users get password secrets."""
+    from . import test_case_1228_drift_guard_and_state as t1228
+    from .test_case_512_app_key_follows_the_app import _Harness
+
+    h = _Harness(tmp_path, monkeypatch, target=target)
+    state = t1228._deployment(
+        target=target, auth_mode="oidc", secrets_location=str(h.store),
+    )
+    t1228._persist(h.install_dir, state)
+    return h
+
+
+class TestUserRemoveSecretsFollowTheSavedSpec:
+    """The password secret and its bcrypt hash go whenever the spec without
+    the user is saved, and on k8s out of the live wip-secrets too: either one
+    left behind lets `secrets pull` restore the removed user's password when
+    the user is added again."""
+
+    def test_a_failure_after_the_change_still_removes_the_secrets(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        h = _dex_harness(tmp_path, monkeypatch)
+        added = h.run("user", "add", "carol", "--email", "carol@example.com",
+                      "--group", "wip-viewers")
+        assert added.exit_code == 0, added.output
+        assert h.value("dex-password-carol") is not None
+
+        h.apply_effect = apply_mod.ApplyError("health wait timed out", mutated=True)
+        result = h.run("user", "remove", "carol")
+        assert result.exit_code == 1, result.output
+        assert h.value("dex-password-carol") is None
+        assert h.value(bcrypt_secret_name("dex-password-carol")) is None
+
+    def test_k8s_remove_takes_the_password_out_of_the_live_secret(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        h = _dex_harness(tmp_path, monkeypatch, target="k8s")
+        add = ("user", "add", "carol", "--email", "carol@example.com",
+               "--group", "wip-viewers")
+        assert h.run(*add).exit_code == 0
+        first = h.value("dex-password-carol")
+        h.live = {p.name: p.read_text() for p in h.store.iterdir()}
+
+        result = h.run("user", "remove", "carol")
+        assert result.exit_code == 0, result.output
+        assert "dex-password-carol" not in h.live
+        assert bcrypt_secret_name("dex-password-carol") not in h.live
+
+        result = h.run(*add)
+        assert result.exit_code == 0, result.output
+        second = h.value("dex-password-carol")
+        assert second is not None and second != first
