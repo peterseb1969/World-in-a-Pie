@@ -17,5 +17,6 @@ saves is written there and read back at start, ahead of the
 `anthropic-api-key` secret, which stays as the fallback.
 
 On k8s the volume makes AA a StatefulSet instead of a Deployment. Either a
-full `wip-deploy redeploy --name <install>` or a scoped `app-deploy wip-aa`
-removes the old Deployment.
+full `wip-deploy redeploy --name <install>` or a one-app roll (`app-deploy
+wip-aa --tag <new tag>`, or `add-app wip-aa --tag <tag>`) removes the old
+Deployment.
