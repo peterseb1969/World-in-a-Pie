@@ -38,10 +38,19 @@ spec:
       # user who reaches it can write everywhere. Only wip-admins may open it.
       - {name: ALLOWED_GROUPS, source: {literal: wip-admins}}
     optional:
-      # askBar / NL-query feature uses Anthropic. Degrades gracefully
-      # when the key is unset. Operator-supplied: put the key in the
-      # install's secrets/anthropic-api-key; the deployer never generates it.
+      # NL Query answers through Anthropic or an OpenAI-compatible endpoint
+      # with tool calls. Degrades gracefully when no model is usable.
+      # Operator-supplied: put the key in the install's
+      # secrets/anthropic-api-key; the deployer never generates it.
       - {name: ANTHROPIC_API_KEY, source: {from_secret: anthropic-api-key, supplied_by: operator}}
+      # A model chosen on the API Keys page is written here and read back
+      # at start, ahead of the environment, so it survives a restart: the
+      # provider, endpoint and model to LLM_SETTINGS_FILE, a key set there
+      # to the provider's key file (0600). The paths lie on the `settings`
+      # volume below.
+      - {name: LLM_SETTINGS_FILE, source: {literal: /data/llm-settings.json}}
+      - {name: ANTHROPIC_API_KEY_FILE, source: {literal: /data/anthropic-key}}
+      - {name: LLM_API_KEY_FILE, source: {literal: /data/llm-key}}
       - {name: MONGO_URI, source: {from_component: mongodb}}
 
   # NATS page (stream + consumer listings): the read-only nats-monitor role.
@@ -54,6 +63,11 @@ spec:
   # MONGO_PASSWORD.
   mongo_client:
     roles: [read-all]
+
+  # Small writable volume for state RC keeps outside WIP: the NL Query model
+  # chosen on the API Keys page (LLM_SETTINGS_FILE and the key files above).
+  storage:
+    - {name: settings, mount_path: /data, size: 16Mi}
 
   routes:
     # The gateway refuses everyone outside wip-admins at the door (403),
