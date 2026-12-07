@@ -5311,8 +5311,9 @@ def api_key_remove(
     """Remove a declared key from the install and apply.
 
     The Registry revokes the key, with all its grants, when it re-imports the
-    key file; its holders get 401 from then on. Its secret is deleted after a
-    successful apply, so declaring it again mints a new plaintext.
+    key file; its holders get 401 from then on. Its secret is deleted whenever
+    the spec without the key is saved, so declaring it again mints a new
+    plaintext.
     """
     resolved_name, target_dir, deployment, components, apps_list, repo_root = (
         _load_and_discover_for_mutation(name, install_dir, repo_root)
@@ -5322,6 +5323,19 @@ def api_key_remove(
     _replace_auth(deployment, api_keys=[
         k for k in deployment.spec.auth.api_keys if k.name != key_name
     ])
+    secrets_spec = deployment.spec.secrets
+
+    def remove_secret() -> None:
+        # Runs whenever the spec without the key is saved: after a successful
+        # apply, and after one that failed once it had changed the install.
+        # Otherwise the secret would outlive the declaration, and a later `add`
+        # of the name would bring the revoked plaintext back. An apply that
+        # failed before changing anything saves nothing, and the key stays
+        # declared with its secret.
+        if secrets_spec.backend == "file" and secrets_spec.location is not None:
+            FileSecretBackend(Path(secrets_spec.location)).remove(key.secret_name)
+            typer.echo(f"Removed secret {key.secret_name!r}.")
+
     _apply_and_persist_mutation(
         deployment,
         components,
@@ -5330,13 +5344,8 @@ def api_key_remove(
         f"Removed API key {key_name!r} from {resolved_name}",
         repo_root=repo_root,
         services_scope=[],
+        after_persist=remove_secret,
     )
-    # After the apply: a failed apply leaves the key declared and its secret
-    # with it.
-    secrets_spec = deployment.spec.secrets
-    if secrets_spec.backend == "file" and secrets_spec.location is not None:
-        FileSecretBackend(Path(secrets_spec.location)).remove(key.secret_name)
-        typer.echo(f"Removed secret {key.secret_name!r}.")
     typer.echo(
         f"The Registry revokes {key_name!r} at its next import of the key file; "
         "requests with it are refused from then on."

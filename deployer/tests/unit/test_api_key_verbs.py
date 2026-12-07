@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from wip_deploy.apply import changed_outside_scope
+from wip_deploy.apply import ApplyError, changed_outside_scope
 from wip_deploy.build import BuildInputs, build_deployment
 from wip_deploy.cli import _load_deployment, _persist_deployment, app
 from wip_deploy.config_gen.api_keys import API_KEYS_RENDER_PATH
@@ -90,32 +90,85 @@ def test_update_with_the_same_declaration_applies_nothing(tmp_path: Path) -> Non
     mutate.assert_not_called()
 
 
-def test_remove_drops_the_key_and_its_secret(tmp_path: Path) -> None:
+def test_remove_drops_the_key(tmp_path: Path) -> None:
     install = _install(tmp_path, SpecAPIKey(**KBC))
-    secret = tmp_path / "secrets" / "kbc-client-api-key"
-    secret.parent.mkdir(parents=True, exist_ok=True)
-    secret.write_text("plain")
     result, mutate = _run(install, "remove", "kbc-client")
     assert result.exit_code == 0, result.output
     assert mutate.call_args.kwargs["services_scope"] == []
     assert _applied_keys(mutate) == {}
-    assert not secret.exists()
+    assert mutate.call_args.kwargs["after_persist"] is not None
 
 
-def test_a_failed_remove_keeps_the_secret(tmp_path: Path) -> None:
-    import typer
+def _remove_with_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, effect: BaseException | None,
+) -> tuple[Any, Path]:
+    """`api-key remove` through the real `_apply_and_persist_mutation`, its
+    apply raising `effect` (or succeeding)."""
+    import wip_deploy.cli as cli
+    from wip_deploy.renderers.base import FileTree
 
     install = _install(tmp_path, SpecAPIKey(**KBC))
     secret = tmp_path / "secrets" / "kbc-client-api-key"
     secret.parent.mkdir(parents=True, exist_ok=True)
-    secret.write_text("plain")
-    with patch("wip_deploy.cli._apply_and_persist_mutation", side_effect=typer.Exit(2)):
-        result = runner.invoke(app, [
-            "api-key", "remove", "kbc-client",
-            "--install-dir", str(install), "--repo-root", str(REPO_ROOT),
-        ])
-    assert result.exit_code == 2
-    assert secret.read_text() == "plain"
+    secret.write_text("revoked-plaintext")
+    for fn in ("_validate_or_exit", "_select_cluster_or_exit",
+               "_refuse_runtime_reservation_collisions", "_refuse_attachment_collisions"):
+        monkeypatch.setattr(cli, fn, lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_ensure_secrets_via_spec",
+                        lambda *a, **k: ResolvedSecrets(values={}, generated=()))
+    monkeypatch.setattr(cli, "_render_tree", lambda *a, **k: FileTree())
+    monkeypatch.setattr(cli, "changed_outside_scope", lambda *a, **k: [])
+    monkeypatch.setattr(cli, "_echo_apply_outcome", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_echo_skipped_post_install", lambda *a, **k: None)
+
+    def apply(**_kw: object) -> object:
+        if effect is not None:
+            raise effect
+        return object()
+
+    monkeypatch.setattr(cli, "apply_compose", apply)
+    result = runner.invoke(app, [
+        "api-key", "remove", "kbc-client",
+        "--install-dir", str(install), "--repo-root", str(REPO_ROOT),
+    ])
+    return result, secret
+
+
+def test_a_failure_after_the_change_still_removes_the_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The spec without the key is saved, so the secret goes too: a later
+    `add` of the name mints a new plaintext instead of reviving the old one."""
+    result, secret = _remove_with_apply(
+        tmp_path, monkeypatch, ApplyError("health wait timed out", mutated=True),
+    )
+    assert result.exit_code == 1, result.output
+    assert _load_deployment(tmp_path).spec.auth.api_keys == []
+    assert not secret.exists()
+    fresh = FileSecretBackend(secret.parent).get_or_generate(
+        "kbc-client-api-key", lambda: "new-plaintext",
+    )
+    assert fresh == "new-plaintext"
+
+
+def test_a_failure_before_the_change_keeps_key_and_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, secret = _remove_with_apply(
+        tmp_path, monkeypatch, ApplyError("compose binary missing", mutated=False),
+    )
+    assert result.exit_code == 1, result.output
+    assert [k.name for k in _load_deployment(tmp_path).spec.auth.api_keys] == ["kbc-client"]
+    assert secret.read_text() == "revoked-plaintext"
+
+
+def test_a_successful_remove_deletes_the_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, secret = _remove_with_apply(tmp_path, monkeypatch, None)
+    assert result.exit_code == 0, result.output
+    assert _load_deployment(tmp_path).spec.auth.api_keys == []
+    assert not secret.exists()
 
 
 @pytest.mark.parametrize("args,message", [
