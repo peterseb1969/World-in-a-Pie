@@ -16,8 +16,6 @@ and `ANTHROPIC_API_KEY_FILE=/data/anthropic-key`. The key the Settings page
 saves is written there and read back at start, ahead of the
 `anthropic-api-key` secret, which stays as the fallback.
 
-**Action (k8s only):** the volume makes AA a StatefulSet instead of a
-Deployment. Roll it with a full `wip-deploy redeploy --name <install>`, whose
-prune removes the old Deployment. A scoped `app-deploy wip-aa` does not prune,
-and would leave the old Deployment running beside the new StatefulSet behind
-one Service.
+On k8s the volume makes AA a StatefulSet instead of a Deployment. Either a
+full `wip-deploy redeploy --name <install>` or a scoped `app-deploy wip-aa`
+removes the old Deployment.

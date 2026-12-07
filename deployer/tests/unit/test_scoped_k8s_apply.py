@@ -30,7 +30,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from wip_deploy.apply import ApplyError, _kubectl_apply_scoped, apply_k8s
+from wip_deploy.apply import ApplyError, _kubectl_apply_scoped, _kubectl_changed, apply_k8s
 from wip_deploy.renderers import FileTree
 from wip_deploy.spec import (
     AppRef,
@@ -120,6 +120,41 @@ class TestKubectlApplyScoped:
         with patch("wip_deploy.apply._kubectl_run") as mock_run:
             _kubectl_apply_scoped(tmp_path, "kb", ["statefulapp"])
         assert "statefulapp.yaml" in _applied_files(mock_run)
+
+    @pytest.mark.parametrize(
+        ("kind", "subdir", "deleted_kind"),
+        [("StatefulSet", "infrastructure", "deployment"), ("Deployment", "services", "statefulset")],
+    )
+    def test_a_flipped_workload_kind_deletes_the_other_kind(
+        self, tmp_path: Path, kind: str, subdir: str, deleted_kind: str
+    ) -> None:
+        # A service whose storage flipped its kind: the old workload of the
+        # other kind must go, or both run behind one Service. Only that named
+        # object, after its own apply, never by prune, and only for the
+        # named service (not the front door, not another workload).
+        _write_install_dir(tmp_path, {"caddy": "services", "other": "services"})
+        d = tmp_path / subdir
+        d.mkdir(exist_ok=True)
+        (d / "react-console.yaml").write_text(
+            "kind: Service\nmetadata: {name: wip-react-console}\n---\n"
+            f"kind: {kind}\nmetadata: {{name: wip-react-console}}\n"
+        )
+        with patch("wip_deploy.apply._kubectl_run") as mock_run:
+            _kubectl_apply_scoped(tmp_path, "dev-test", ["react-console"])
+
+        calls = [c.args[0] for c in mock_run.call_args_list]
+        assert calls[-2][:2] == ["apply", "-n"]
+        assert calls[-2][-1].endswith("react-console.yaml")
+        assert calls[-1] == [
+            "delete", deleted_kind, "wip-react-console", "-n", "dev-test", "--ignore-not-found",
+        ]
+        assert [c for c in calls if c[0] == "delete"] == [calls[-1]]
+
+    def test_a_delete_counts_as_a_change(self) -> None:
+        # A failed step after the delete must report the cluster as changed,
+        # so the CLI keeps the new spec.
+        assert _kubectl_changed('deployment.apps "wip-react-console" deleted\n')
+        assert not _kubectl_changed('statefulset.apps "wip-x" unchanged\n')
 
     def test_missing_manifest_is_a_hard_error(self, tmp_path: Path) -> None:
         _write_install_dir(tmp_path, {"wip-kb": "services"})

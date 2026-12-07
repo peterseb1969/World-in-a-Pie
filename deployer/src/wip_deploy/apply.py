@@ -1721,8 +1721,10 @@ def apply_k8s(
     unhealthy — and prune against a partial apply set would delete
     everything not in it. Rollout wait and post-install hooks narrow to
     the scoped services. Resource DELETION happens only via the full
-    apply's prune, so verbs that remove resources must pass None — volume
-    claims excepted, since no apply deletes one.
+    apply's prune, so verbs that remove resources must pass None. Two
+    exceptions: volume claims, which no apply deletes, and a scoped
+    service's workload of the other kind, which the scoped apply deletes
+    when the service's storage flips its kind.
 
     The install dir follows the spec the CLI keeps. A failure the deployer
     counts as no change (``ApplyError.mutated`` False: the TLS pre-flight,
@@ -1954,6 +1956,15 @@ def _kubectl_apply_scoped(
     services/: every app's route lives in its Caddyfile ConfigMap, so adding
     or changing an app changes it. Its Deployment carries the Caddyfile's
     hash, so an unchanged file is a no-op and a changed one rolls the pod.
+
+    A named service's workload kind follows its storage (StatefulSet with,
+    Deployment without), so a manifest change can flip it. After applying a
+    named service, the workload of the other kind under the same name is
+    deleted (`--ignore-not-found`). The delete does not wait for the new
+    workload to be ready, so the service may briefly have no ready pod, as on a
+    full apply that prunes it. That one named object is what the full
+    apply's prune would remove; without the delete both workloads run
+    behind the service's Service. Its volume claims stay, as on every apply.
     """
     applies = _KubectlApplies()
     namespace_yaml = install_dir / "namespace.yaml"
@@ -1981,6 +1992,27 @@ def _kubectl_apply_scoped(
                 mutated=applies.changed,
             )
         applies.run(["apply", "-n", ns, "-f", str(path)])
+        replaced = _replaced_workload(path)
+        if replaced is not None:
+            kind, name = replaced
+            applies.run(["delete", kind, name, "-n", ns, "--ignore-not-found"])
+
+
+_OTHER_WORKLOAD_KIND = {"Deployment": "statefulset", "StatefulSet": "deployment"}
+
+
+def _replaced_workload(manifest: Path) -> tuple[str, str] | None:
+    """The (kind, name) of the workload a rendered service manifest replaces:
+    the other workload kind under its workload's name, or None when the
+    manifest holds no Deployment or StatefulSet."""
+    for doc in yaml.safe_load_all(manifest.read_text()):
+        if not isinstance(doc, dict):
+            continue
+        other = _OTHER_WORKLOAD_KIND.get(str(doc.get("kind")))
+        name = (doc.get("metadata") or {}).get("name")
+        if other and name:
+            return other, str(name)
+    return None
 
 
 def _rendered_claims(tree: FileTree) -> set[str]:
@@ -2085,14 +2117,14 @@ def _kubectl_run(args: list[str]) -> subprocess.CompletedProcess[str]:
         ) from e
 
 
-# The verbs `kubectl apply` prints after an object it changed; an object it
-# left alone is "unchanged".
-_KUBECTL_CHANGE = re.compile(r"\s(created|configured|pruned|serverside-applied)(\s|$)")
+# The verbs `kubectl apply` and `kubectl delete` print after an object they
+# changed; an object apply left alone is "unchanged".
+_KUBECTL_CHANGE = re.compile(r"\s(created|configured|pruned|deleted|serverside-applied)(\s|$)")
 
 
 def _kubectl_changed(stdout: str | None) -> bool:
-    """Whether `kubectl apply` output names an object it created, changed or
-    pruned."""
+    """Whether `kubectl apply` or `kubectl delete` output names an object it
+    created, changed, pruned or deleted."""
     return any(_KUBECTL_CHANGE.search(line) for line in (stdout or "").splitlines())
 
 
