@@ -1352,6 +1352,22 @@ CREATE INDEX IF NOT EXISTS "{index_name(table_name, 'target_ref_id_idx')}" ON {q
                     template_version,
                     migration_sql,
                 )
+            else:
+                # Another template that shares the table created it, and this
+                # version needed nothing added. Record the version as ensured
+                # all the same, with no SQL: parity reads a missing row as a
+                # table reporting-sync never set up for the template.
+                await conn.execute(
+                    """
+                    INSERT INTO public._wip_schema_migrations
+                        (namespace, template_value, template_version, migration_sql)
+                    VALUES ($1, $2, $3, '')
+                    ON CONFLICT (namespace, template_value, template_version) DO NOTHING
+                    """,
+                    namespace,
+                    template_value,
+                    template_version,
+                )
 
         migrations += await self._widen_integer_columns(
             namespace, template_value, fields, config, usage,

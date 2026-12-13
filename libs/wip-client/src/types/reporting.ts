@@ -460,6 +460,17 @@ export interface ParityReason {
   actual: number | null
 }
 
+/** Live rows in a template table that no checked template counts: rows of a
+ * template whose sync is off, or that no longer exists, in a table another
+ * template still syncs into. `table` is the base name its version tables
+ * share. `error` says why the table could not be checked; `rows` is then
+ * null. */
+export interface UnclaimedRows {
+  table: string
+  rows: number | null
+  error: string | null
+}
+
 /** Does PostgreSQL reflect what sync should have built for a namespace? */
 export interface NamespaceParityResult {
   namespace: string
@@ -474,6 +485,10 @@ export interface NamespaceParityResult {
   count_mismatches: number
   derived_tables: DerivedTableParity[]
   views: ViewParity[]
+  /** Template tables holding live rows that no checked template counts, or
+   * that could not be checked for them (include_counts only). An entry with
+   * rows fails the verdict; one with an error leaves it unverified. */
+  unclaimed_rows: UnclaimedRows[]
   /** Failing derived tables plus missing registered views; kept apart from
    * structural_issues because the term data and views land after it. */
   derived_issues: number

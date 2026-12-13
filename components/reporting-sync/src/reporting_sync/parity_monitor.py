@@ -18,8 +18,9 @@ Rules that keep it from fighting the rest of the service:
   that persists past them is logged once at error level and left alone
   until it closes; it stays visible in the status.
 - Some gaps have no safe automatic repair (a legacy pre-split table,
-  old-shape bookkeeping, a check that could not run). They are reported
-  once as needing an operator and never repaired.
+  old-shape bookkeeping, a check that could not run, rows no syncing
+  template counts). They are reported once as needing an operator and
+  never repaired.
 
 The last pass's result per namespace and the recent repairs are served by
 ``GET /parity/status``.
@@ -117,6 +118,13 @@ def _namespace_gaps(result: NamespaceParityResult) -> set[str]:
         gaps.add("parity_check_failed")
     if not result.schema_present and (result.templates or result.views):
         gaps.add("schema_missing")
+    # Rows no syncing template counts: no sync removes them, and deleting
+    # rows is not a repair the monitor makes. A table that could not be
+    # checked for them is a check that did not run.
+    gaps.update(
+        f"check_failed:{u.table}" if u.error else f"unclaimed_rows:{u.table}"
+        for u in result.unclaimed_rows
+    )
     return gaps
 
 

@@ -2,8 +2,8 @@
 
 Two templates of one namespace share a reporting table (one table_name). Both
 sync, so the table holds rows of each. When one turns sync off, parity stops
-counting its documents but the table still held its rows: a count_mismatch no
-sync could close. The template event that announces sync off now deletes that
+counting its documents but the table still held its rows, which parity reports
+as rows no syncing template counts and no sync could remove. The template event that announces sync off now deletes that
 template's rows, by template_id, from every namespace schema; the other
 template's rows stay, and parity is clean.
 """
@@ -111,7 +111,10 @@ async def test_turning_sync_off_deletes_only_that_templates_rows(pg_pool, off):
 
     store.templates["t-off"]["reporting"].update(off)
     before = await _parity(pg_pool, store, own_documents=2)
-    assert before.templates and any(not r.counts_match for r in before.templates if r.counts_match is not None)
+    # The template still syncing counts only its own rows; the other one's
+    # rows, still in the table, belong to no template that syncs into it.
+    assert [(u.table, u.rows) for u in before.unclaimed_rows] == [(TABLE, 3)]
+    assert before.verdict == "failed"
 
     assert await worker._process_template_event(
         {"event_type": "template.updated", "template": store.templates["t-off"]}
@@ -120,6 +123,7 @@ async def test_turning_sync_off_deletes_only_that_templates_rows(pg_pool, off):
     assert await _rows(pg_pool) == {"t-own": 2}
     after = await _parity(pg_pool, store, own_documents=2)
     assert all(r.counts_match is not False for r in after.templates), after.templates
+    assert after.unclaimed_rows == []
 
 
 @requires_postgres

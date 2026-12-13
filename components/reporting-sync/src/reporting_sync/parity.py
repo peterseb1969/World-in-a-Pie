@@ -142,6 +142,24 @@ class DerivedTableParity(BaseModel):
     error: str | None = None
 
 
+class UnclaimedRows(BaseModel):
+    """Live rows in a template table that no checked template counts.
+
+    Several templates can write to one table (a shared ``reporting.table_name``,
+    or the same value). Each template's row counts only its own rows, so the
+    rows of a template that no longer syncs into the table (its sync was turned
+    off and its rows were not deleted), or that no longer exists, would be
+    counted nowhere; this names them. ``table`` is the base name the version
+    tables share, ``rows`` how many live rows carry a ``template_id`` that no
+    syncing template checked here counts. ``error`` says why the table could
+    not be checked; ``rows`` is then null.
+    """
+
+    table: str
+    rows: int | None = None
+    error: str | None = None
+
+
 class ViewParity(BaseModel):
     """A view registered for the namespace, and whether it exists as one."""
 
@@ -192,6 +210,9 @@ class NamespaceParityResult(BaseModel):
     count_mismatches: int = 0
     derived_tables: list[DerivedTableParity] = Field(default_factory=list)
     views: list[ViewParity] = Field(default_factory=list)
+    # Template tables holding live rows that no checked template counts
+    # (counted with include_counts only).
+    unclaimed_rows: list[UnclaimedRows] = Field(default_factory=list)
     # Failing derived tables plus missing registered views. Kept apart from
     # structural_issues because the term data and the views land after the
     # document tables.
@@ -721,11 +742,13 @@ async def check_namespace_parity(
             result, sync_running=sync_running, templates_unreadable=True,
         )
 
+    claimed: dict[str, tuple[dict[str, Any], ReportingConfig, set[str]]] = {}
     for template in sweep.templates:
         config = ReportingConfig(**(template.get("reporting") or {}))
         if not config.syncs:
             result.templates_skipped_sync_disabled += 1
             continue
+        _claim(claimed, template, config)
         row = await _template_parity(
             pool, sm, schema, namespace, template, config,
             include_counts=include_counts,
@@ -737,6 +760,8 @@ async def check_namespace_parity(
             result.count_mismatches += 1
         result.templates.append(row)
 
+    if include_counts:
+        await _unclaimed_rows(pool, sm, schema, namespace, claimed, result)
     await _derived_parity(pool, sm, schema, namespace, result, include_counts=include_counts)
     result.derived_issues += sum(1 for t in result.templates if not t.derived_ok)
     result.ok = _all_clear(result)
@@ -795,7 +820,10 @@ def _set_verdict(
 def _findings(result: NamespaceParityResult) -> tuple[list[ParityReason], list[ParityReason]]:
     """Every per-surface finding of the check: what it proved missing, and
     what it could not run to find out."""
-    seen = _template_findings_of(result) + _derived_findings(result) + _view_findings(result)
+    seen = (
+        _template_findings_of(result) + _unclaimed_findings(result)
+        + _derived_findings(result) + _view_findings(result)
+    )
     blocked = [r for r in seen if r.issue == BLOCKED_ISSUE]
     proven = [r for r in seen if r.issue != BLOCKED_ISSUE]
     return proven, blocked
@@ -818,6 +846,26 @@ def _template_findings_of(result: NamespaceParityResult) -> list[ParityReason]:
     return [
         r for row in result.templates
         for r in _template_findings(row, bookkeeping_ok=result.bookkeeping_tables_ok)
+    ]
+
+
+def _unclaimed_findings(result: NamespaceParityResult) -> list[ParityReason]:
+    """A finding for each template table holding rows no checked template
+    counts, or that could not be checked for them."""
+    return [
+        ParityReason(
+            kind="table", name=u.table, issue=BLOCKED_ISSUE,
+            detail=f"{u.table}: could not be checked for unclaimed rows — {u.error}",
+        )
+        if u.error else ParityReason(
+            kind="table", name=u.table, issue="unclaimed_rows", expected=0, actual=u.rows,
+            detail=(
+                f"{u.table}: {u.rows} live rows belong to no template that syncs "
+                "into it — rows of a template whose sync is off, or that no longer "
+                "exists"
+            ),
+        )
+        for u in result.unclaimed_rows
     ]
 
 
@@ -1011,6 +1059,7 @@ def _all_clear(result: NamespaceParityResult) -> bool:
         and result.structural_issues == 0
         and result.count_mismatches == 0
         and result.derived_issues == 0
+        and not result.unclaimed_rows
     )
 
 
@@ -1082,6 +1131,55 @@ async def _check_bookkeeping(
             )
         except asyncpg.UndefinedTableError:
             pass
+
+
+def _counted_ids(template: dict[str, Any]) -> list[str]:
+    """The templates a row counts: its own, plus the shared ones
+    _group_by_table folded into it. Rows and documents are counted for the
+    same templates."""
+    return [str(t) for t in template.get("_count_template_ids") or [
+        template.get("id") or template.get("template_id") or template.get("value", "")
+    ]]
+
+
+def _claim(
+    claimed: dict[str, tuple[dict[str, Any], ReportingConfig, set[str]]],
+    template: dict[str, Any], config: ReportingConfig,
+) -> None:
+    """Record the templates a syncing row counts under the table it writes to."""
+    entry = claimed.setdefault(_base_table(template), (template, config, set()))
+    entry[2].update(_counted_ids(template))
+
+
+async def _unclaimed_rows(
+    pool: asyncpg.Pool,
+    sm: SchemaManager,
+    schema: str,
+    namespace: str,
+    claimed: dict[str, tuple[dict[str, Any], ReportingConfig, set[str]]],
+    result: NamespaceParityResult,
+) -> None:
+    """Name each template table holding live rows that none of the syncing
+    templates writing to it counts, and each one this check could not read."""
+    for table, (template, config, ids) in claimed.items():
+        try:
+            version_tables = await sm.list_version_tables(
+                namespace, str(template.get("value", "")), config,
+            )
+            rows = 0
+            async with pool.acquire() as conn:
+                for vt in version_tables.values():
+                    rows += int(await conn.fetchval(
+                        f'SELECT count(*) FROM "{schema}"."{vt}" '  # nosec B608  # identifiers from list_version_tables, values bound
+                        "WHERE status <> 'deleted' AND NOT (template_id = ANY($1::text[]))",
+                        sorted(ids),
+                    ) or 0)
+        except Exception as e:
+            logger.warning(f"Unclaimed-row check failed for {namespace}/{table}: {e}")
+            result.unclaimed_rows.append(UnclaimedRows(table=table, error=str(e)))
+            continue
+        if rows:
+            result.unclaimed_rows.append(UnclaimedRows(table=table, rows=rows))
 
 
 async def _template_parity(
@@ -1169,17 +1267,15 @@ async def _template_counts(
     Not comparable under all_versions. Under latest_only a document lives in
     exactly one version table — the entity count is the sum across them. A
     soft-deleted document keeps its row with status 'deleted'; it is not
-    live, so it is not counted.
+    live, so it is not counted. Only the rows of the templates the row counts
+    are counted: another template can write to the same tables, and its rows
+    are its own row's.
     """
     strategy = str(getattr(config, "sync_strategy", "latest_only"))
     if "all_versions" in strategy:
         row.counts_comparable = False
         return
-    # Templates writing to the same tables (owned or shared) are counted
-    # together: count all their documents (see _group_by_table).
-    template_ids = template.get("_count_template_ids") or [
-        template.get("id") or template.get("template_id") or row.template_value
-    ]
+    template_ids = _counted_ids(template)
     row.expected_documents = sum(
         [await _expected_document_total(tid, namespace) for tid in template_ids]
     )
@@ -1188,7 +1284,8 @@ async def _template_counts(
         for vt in version_tables.values():
             total_rows += int(await conn.fetchval(
                 f'SELECT count(*) FROM "{schema}"."{vt}" '  # nosec B608  # identifiers validated by _safe_ident / ensure_*, values bound
-                "WHERE status <> 'deleted'"
+                "WHERE status <> 'deleted' AND template_id = ANY($1::text[])",
+                template_ids,
             ) or 0)
     row.actual_rows = total_rows
     row.counts_match = row.expected_documents == row.actual_rows

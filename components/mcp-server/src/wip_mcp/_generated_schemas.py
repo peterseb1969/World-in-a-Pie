@@ -10,7 +10,7 @@ Generated from:
   schemas/def-store.json  version 2.1.0  sha256 b159c7ddb24baa9a
   schemas/template-store.json  version 2.1.0  sha256 05eea8c534f46cfd
   schemas/document-store.json  version 2.1.0  sha256 d7df37e9193df508
-  schemas/reporting-sync.json  version 2.1.0  sha256 36af80a67c3d76b8
+  schemas/reporting-sync.json  version 2.1.0  sha256 738bcf303adda637
 """
 
 

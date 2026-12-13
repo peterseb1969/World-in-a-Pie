@@ -5766,7 +5766,15 @@ async def check_reporting_parity(
     - count_mismatches > 0: sync is behind or blocked — re-run the batch
       sync (or check get_sync_status) and re-check. actual_rows aggregates
       across a template's per-version tables (version_tables lists them;
-      view_present confirms the entity view).
+      view_present confirms the entity view). Each template counts only its
+      own rows, also when several templates write to one table.
+    - unclaimed_rows non-empty (with include_counts): a template table holds
+      live rows that no syncing template counts, usually rows of a template
+      whose sync was turned off, or that no longer exists. No sync removes
+      them and the self-heal leaves them to an operator: find their
+      template_id in the table and delete those rows. An entry with error
+      set (and rows null) is a table the check could not read; the verdict
+      is then unverified.
     - bookkeeping_tables_ok false: the reporting database predates the
       namespace-keyed bookkeeping — doc-type sync cannot work until
       remediated (wipe the reporting volume or apply the named ALTER).
