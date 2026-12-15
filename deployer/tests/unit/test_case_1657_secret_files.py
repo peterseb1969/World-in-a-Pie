@@ -2,9 +2,10 @@
 
 `{from_secret: <name>, supplied_by: operator, as_file: true}` on an optional
 var gives the container the secret read-only at /etc/wip-files/<name> and
-the var that path; wip-kb declares NODE_EXTRA_CA_CERTS this way (extra-ca).
-Absent secret: no var, no mount, no file. Only the declaring container
-mounts it, and a new file restarts it (config hash).
+the var that path; wip-kb and react-console declare NODE_EXTRA_CA_CERTS
+this way (extra-ca), wip-aa does not. Absent secret: no var, no mount, no
+file. Only the declaring containers mount it, and a new file restarts them
+(config hash).
 """
 
 from __future__ import annotations
@@ -39,10 +40,11 @@ def _deployment(target: str) -> Deployment:
         variant="dev", hostname="wip.localhost", tls="internal",
         registry="ghcr.io/test", compose_data_dir=Path("/tmp/d"), k8s_namespace="wip-t",
     ))
-    d.spec.apps = [AppRef(name="wip-kb"), AppRef(name="react-console")]
+    # wip-kb and react-console declare extra-ca; wip-aa is the app that does not.
+    d.spec.apps = [AppRef(name="wip-kb"), AppRef(name="react-console"), AppRef(name="wip-aa")]
     if target == "dev":
         # Dev refuses an app with no source unless it runs the registry image.
-        d.spec.platform.dev.apps_from_registry = ["wip-kb", "react-console"]  # type: ignore[union-attr]
+        d.spec.platform.dev.apps_from_registry = ["wip-kb", "react-console", "wip-aa"]  # type: ignore[union-attr]
     return d
 
 
@@ -64,15 +66,19 @@ def _compose(target: str, disc: Discovery, ca: str | None):
     return tree, services
 
 
-def _k8s(disc: Discovery, ca: str | None) -> dict[str, dict]:
+def _k8s_workloads(disc: Discovery, ca: str | None) -> dict[str, dict]:
     d = _deployment("k8s")
     tree = render_k8s(d, disc.components, disc.apps, _secrets(d, disc, ca))
-    pods = {}
-    for f in tree.files.values():
-        for doc in yaml.safe_load_all(f.content):
-            if doc and doc.get("kind") in ("Deployment", "StatefulSet"):
-                pods[doc["metadata"]["name"]] = doc["spec"]["template"]
-    return pods
+    return {
+        doc["metadata"]["name"]: doc
+        for f in tree.files.values()
+        for doc in yaml.safe_load_all(f.content)
+        if doc and doc.get("kind") in ("Deployment", "StatefulSet")
+    }
+
+
+def _k8s(disc: Discovery, ca: str | None) -> dict[str, dict]:
+    return {name: w["spec"]["template"] for name, w in _k8s_workloads(disc, ca).items()}
 
 
 class TestSpec:
@@ -116,11 +122,14 @@ class TestComposeAndDev:
         present, _ = _compose(target, discovery, PEM)
         assert path not in present.obsolete - set(present.files)
 
-    def test_only_the_declaring_app_gets_it(self, target: str, discovery: Discovery) -> None:
+    def test_only_the_declaring_apps_get_it(self, target: str, discovery: Discovery) -> None:
         _, services = _compose(target, discovery, PEM)
         rc = services["react-console"]
-        assert "NODE_EXTRA_CA_CERTS" not in (rc.get("environment") or {})
-        assert not any("wip-files" in v for v in rc.get("volumes") or [])
+        assert rc["environment"]["NODE_EXTRA_CA_CERTS"] == PATH
+        assert f"./config/files/extra-ca:{PATH}:ro" in rc["volumes"]
+        aa = services["wip-aa"]
+        assert "NODE_EXTRA_CA_CERTS" not in (aa.get("environment") or {})
+        assert not any("wip-files" in v for v in aa.get("volumes") or [])
 
     def test_a_new_file_restarts_the_app(self, target: str, discovery: Discovery) -> None:
         def label(ca: str) -> str:
@@ -146,8 +155,23 @@ class TestK8s:
         assert mount == {"name": "secret-files", "mountPath": "/etc/wip-files", "readOnly": True}
         env = {e["name"]: e for e in kb["containers"][0]["env"]}
         assert env["NODE_EXTRA_CA_CERTS"] == {"name": "NODE_EXTRA_CA_CERTS", "value": PATH}
-        rc = pods["wip-react-console"]["spec"]
-        assert not any(v["name"] == "secret-files" for v in rc.get("volumes") or [])
+        aa = pods["wip-wip-aa"]["spec"]
+        assert not any(v["name"] == "secret-files" for v in aa.get("volumes") or [])
+        assert "NODE_EXTRA_CA_CERTS" not in {e["name"] for e in aa["containers"][0].get("env") or []}
+
+    def test_a_declaring_statefulset_gets_it_too(self, discovery: Discovery) -> None:
+        # react-console declares storage, so it renders as a StatefulSet.
+        rc_workload = _k8s_workloads(discovery, PEM)["wip-react-console"]
+        assert rc_workload["kind"] == "StatefulSet"
+        rc = rc_workload["spec"]["template"]["spec"]
+        vol = next(v for v in rc["volumes"] if v["name"] == "secret-files")
+        assert vol["secret"] == {
+            "secretName": "wip-secrets", "items": [{"key": "extra-ca", "path": "extra-ca"}],
+        }
+        mount = next(m for m in rc["containers"][0]["volumeMounts"] if m["name"] == "secret-files")
+        assert mount == {"name": "secret-files", "mountPath": "/etc/wip-files", "readOnly": True}
+        env = {e["name"]: e for e in rc["containers"][0]["env"]}
+        assert env["NODE_EXTRA_CA_CERTS"] == {"name": "NODE_EXTRA_CA_CERTS", "value": PATH}
 
     def test_a_new_file_restarts_the_app(self, discovery: Discovery) -> None:
         def hash_of(ca: str) -> str:
