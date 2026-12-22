@@ -1472,8 +1472,8 @@ def install(
     secrets = _ensure_secrets_via_spec(
         deployment, components, apps_list, install_dir=target_dir, persist=False,
     )
-    _refuse_runtime_reservation_collisions(deployment, apps_list, secrets)
-    _refuse_attachment_collisions(deployment, apps_list, secrets)
+    _refuse_runtime_reservation_collisions(deployment, apps_list, secrets, install_dir=target_dir)
+    _refuse_attachment_collisions(deployment, apps_list, secrets, install_dir=target_dir)
 
     # CASE-459: stamp the source checkout into the deployer-state so the
     # mutation verbs (add-app / app-deploy / ...) can discover manifests
@@ -2350,7 +2350,7 @@ def verify(
         refused = (
             _select_cluster(previous, mutating=False) if anchor_from_cluster(previous) else None
         )
-        with _install_trust(previous) if refused is None else contextlib.nullcontext(
+        with _install_trust(previous, install_dir=resolved_dir) if refused is None else contextlib.nullcontext(
             Untrusted(
                 f"the install's cluster could not be selected ({refused}), and "
                 "its trust anchor is read from that cluster"
@@ -3286,8 +3286,8 @@ def _apply_and_persist_mutation(
         deployment, components, apps_list,
         install_dir=target_dir, regenerate=regenerate, persist=False,
     )
-    _refuse_runtime_reservation_collisions(deployment, apps_list, secrets)
-    _refuse_attachment_collisions(deployment, apps_list, secrets)
+    _refuse_runtime_reservation_collisions(deployment, apps_list, secrets, install_dir=target_dir)
+    _refuse_attachment_collisions(deployment, apps_list, secrets, install_dir=target_dir)
     # CASE-355: surface render-time errors cleanly through the additive
     # verbs too — an app whose image the target cannot produce still fails
     # the render of `add-module`, `redeploy` and friends.
@@ -3818,7 +3818,7 @@ def add_app(
         show_notes=source is not None,
     )
     if fresh_key is not None:
-        _await_app_key(deployment, fresh_key)
+        _await_app_key(deployment, fresh_key, install_dir=target_dir)
 
 
 @app.command("remove-app")
@@ -3966,7 +3966,7 @@ def _read_file_secret(deployment: Deployment, secret_name: str) -> str | None:
 _KEY_ARRIVAL_ATTEMPTS = 90
 
 
-def _await_app_key(deployment: Deployment, key: SpecAPIKey) -> None:
+def _await_app_key(deployment: Deployment, key: SpecAPIKey, *, install_dir: Path) -> None:
     """Report when an app's freshly minted key reaches the Registry, and wait.
 
     The apply put the key into api-keys.json, but the Registry learns it only by
@@ -3991,7 +3991,7 @@ def _await_app_key(deployment: Deployment, key: SpecAPIKey) -> None:
         return
     typer.echo(f"Waiting for the Registry to accept {key.name}…")
     acceptance = _probe_key_at_registry(
-        deployment, plaintext, None, attempts=_KEY_ARRIVAL_ATTEMPTS,
+        deployment, plaintext, None, attempts=_KEY_ARRIVAL_ATTEMPTS, install_dir=install_dir,
     )
     if acceptance.not_run is not None:
         _report_key_check_not_run(acceptance.not_run)
@@ -4757,7 +4757,8 @@ class KeyAcceptance(NamedTuple):
 
 
 def _probe_key_at_registry(
-    deployment: Deployment, new_key: str, old_key: str | None, *, attempts: int
+    deployment: Deployment, new_key: str, old_key: str | None, *, attempts: int,
+    install_dir: Path,
 ) -> KeyAcceptance:
     """Ask the install whether its Registry accepts the key, retrying `attempts`
     times two seconds apart — the window a declared key needs to arrive (see
@@ -4770,7 +4771,7 @@ def _probe_key_at_registry(
     """
     from wip_deploy.verify_security import RotationNotChecked, check_key_rotation
 
-    with _install_trust(deployment) as verify:
+    with _install_trust(deployment, install_dir=install_dir) as verify:
         if isinstance(verify, Untrusted):
             return KeyAcceptance(not_run=verify.why)
         try:
@@ -4979,6 +4980,7 @@ def rotate_key(
     acceptance = _probe_key_at_registry(
         deployment, new_plaintext, old_plaintext,
         attempts=_KEY_ARRIVAL_ATTEMPTS if key_name is not None else 30,
+        install_dir=target_dir,
     )
     if acceptance.not_run is not None:
         typer.echo(
@@ -8989,7 +8991,9 @@ def _do_status_diff(install_dir: Path, namespace_override: str | None) -> None:
 
 
 @contextlib.contextmanager
-def _install_trust(deployment: Deployment) -> Iterator[bool | str | Untrusted]:
+def _install_trust(
+    deployment: Deployment, *, install_dir: Path,
+) -> Iterator[bool | str | Untrusted]:
     """The trust anchor for a request carrying the install's keys
     (tls_trust.trust_anchor), with the temporary CA file it may write removed
     afterwards. Selects the install's recorded runtime first: an `internal`
@@ -8999,7 +9003,7 @@ def _install_trust(deployment: Deployment) -> Iterator[bool | str | Untrusted]:
     from wip_deploy.tls_trust import anchor_path, trust_anchor
 
     container_runtime.select(deployment.spec.runtime)
-    verify = trust_anchor(deployment)
+    verify = trust_anchor(deployment, install_dir=install_dir)
     try:
         yield verify
     finally:
@@ -9009,7 +9013,8 @@ def _install_trust(deployment: Deployment) -> Iterator[bool | str | Untrusted]:
 
 
 def _refuse_runtime_reservation_collisions(
-    deployment: Deployment, apps_list: list[App], secrets: ResolvedSecrets
+    deployment: Deployment, apps_list: list[App], secrets: ResolvedSecrets,
+    *, install_dir: Path,
 ) -> None:
     """Stop an apply that would claim an ID prefix a runtime reservation
     already claims in the running Registry, and say which runtime
@@ -9017,7 +9022,7 @@ def _refuse_runtime_reservation_collisions(
     an unreachable Registry is a note, not a stop."""
     from wip_deploy.runtime_reservations import RuntimeReservationCheck, check_runtime_reservations
 
-    with _install_trust(deployment) as verify:
+    with _install_trust(deployment, install_dir=install_dir) as verify:
         result = (
             RuntimeReservationCheck(note=f"runtime reservations not checked: {verify.why}; "
                                     "the admin key is never sent unverified")
@@ -9045,14 +9050,15 @@ def _refuse_runtime_reservation_collisions(
 
 
 def _refuse_attachment_collisions(
-    deployment: Deployment, apps_list: list[App], secrets: ResolvedSecrets
+    deployment: Deployment, apps_list: list[App], secrets: ResolvedSecrets,
+    *, install_dir: Path,
 ) -> None:
     """Stop an apply that would give an app a route an app attachment in the
     running Registry already owns. See attachment_check.py; an unreachable
     Registry is a note, not a stop."""
     from wip_deploy.attachment_check import AttachmentCheck, check_attachment_collisions
 
-    with _install_trust(deployment) as verify:
+    with _install_trust(deployment, install_dir=install_dir) as verify:
         result = (
             AttachmentCheck(note=f"app attachments not checked: {verify.why}; the admin "
                             "key is never sent unverified")

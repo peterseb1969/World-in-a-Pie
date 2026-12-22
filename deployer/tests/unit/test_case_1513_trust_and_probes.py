@@ -28,7 +28,7 @@ from .test_case_1243_tls import _deployment
 
 def test_a_k8s_anchor_with_no_cluster_selected_is_untrusted() -> None:
     kube.reset_for_tests()
-    assert isinstance(trust_anchor(_deployment("k8s")), Untrusted)
+    assert isinstance(trust_anchor(_deployment("k8s"), install_dir=Path("/tmp/i")), Untrusted)
 
 
 def test_an_anchor_file_that_holds_no_certificate_is_not_run(tmp_path: Path) -> None:

@@ -49,7 +49,7 @@ def test_live_verify_selects_the_install_cluster_before_reading_its_anchor(tmp_p
     _k8s_install(tmp_path)
     argv: list[list[str]] = []
 
-    def stub_anchor(_deployment):
+    def stub_anchor(_deployment, **_kw):
         argv.append(kube.kubectl("get", "secret"))
         return Untrusted("stub: no certificate read in a unit test")
 

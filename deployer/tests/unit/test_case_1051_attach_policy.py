@@ -160,5 +160,5 @@ def test_the_cli_refuses(discovery: Discovery, monkeypatch) -> None:
         values: ClassVar[dict[str, str]] = {"api-key": "k"}
 
     with pytest.raises(typer.Exit) as e:
-        _refuse_attachment_collisions(d, discovery.apps, _S())  # type: ignore[arg-type]
+        _refuse_attachment_collisions(d, discovery.apps, _S(), install_dir=Path("/tmp/i"))  # type: ignore[arg-type]
     assert e.value.exit_code == 2

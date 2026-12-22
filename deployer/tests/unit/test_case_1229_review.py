@@ -237,7 +237,7 @@ def test_a_registry_refusal_is_not_reported_as_a_collision(
         pytest.raises(typer.Exit) as exc,
     ):
         trust.return_value.__enter__.return_value = True
-        cli._refuse_runtime_reservation_collisions(d, [], secrets)
+        cli._refuse_runtime_reservation_collisions(d, [], secrets, install_dir=Path("/tmp/i"))
     assert exc.value.exit_code == 2
     err = capsys.readouterr().err
     assert f"error: {refusal}" in err and "claim ID prefixes" not in err
@@ -249,7 +249,7 @@ def test_a_registry_refusal_is_not_reported_as_a_collision(
         pytest.raises(typer.Exit),
     ):
         trust.return_value.__enter__.return_value = True
-        cli._refuse_attachment_collisions(d, [], secrets)
+        cli._refuse_attachment_collisions(d, [], secrets, install_dir=Path("/tmp/i"))
     err = capsys.readouterr().err
     assert f"error: {refusal}" in err and "would take routes" not in err
 

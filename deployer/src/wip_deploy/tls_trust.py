@@ -44,14 +44,16 @@ class Untrusted:
     why: str
 
 
-def trust_anchor(deployment: Deployment) -> bool | str | Untrusted:
+def trust_anchor(deployment: Deployment, *, install_dir: Path) -> bool | str | Untrusted:
     """httpx's `verify` for a request to the install's public URL: True for
-    the system trust store, a CA file path, or Untrusted."""
+    the system trust store, a CA file path, or Untrusted. ``install_dir`` is
+    the install's directory: an `internal` anchor is read only from a Caddy
+    container that mounts that install's own Caddyfile."""
     tls = deployment.spec.network.tls
     if tls in ("letsencrypt", "external"):
         return True
     if tls == "internal":
-        return _caddy_root_ca(deployment)
+        return _caddy_root_ca(deployment, install_dir)
     return _tls_secret_cert(deployment)
 
 
@@ -70,12 +72,18 @@ def _write_anchor(pem: bytes) -> str:
     return handle.name
 
 
-def _caddy_root_ca(deployment: Deployment) -> str | Untrusted:
+def _caddy_root_ca(deployment: Deployment, install_dir: Path) -> str | Untrusted:
+    """The install's Caddy CA as a temporary file, read only from a container
+    that serves this install (it mounts the install's own Caddyfile). A
+    container left over from an earlier install of the same name, or made by
+    hand, carries the name too, and its CA must not become the anchor."""
     from wip_deploy.export_ca import ExportCAError, export_caddy_internal_ca
     from wip_deploy.naming import container_name
 
     try:
-        pem = export_caddy_internal_ca(container_name(deployment.metadata.name, "caddy"))
+        pem = export_caddy_internal_ca(
+            container_name(deployment.metadata.name, "caddy"), install_dir=install_dir,
+        )
     except ExportCAError as e:
         return Untrusted(f"the install's Caddy CA could not be read ({str(e).splitlines()[0]})")
     return _write_anchor(pem)

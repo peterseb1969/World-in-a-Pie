@@ -152,15 +152,15 @@ def test_an_apply_stops_on_a_collision_and_proceeds_on_a_note(discovery: Discove
 
     collision = RuntimeReservationCheck(errors=["ID prefix 'CK-' ..."])
     with patch(target, return_value=collision), pytest.raises(typer.Exit) as exc:
-        _refuse_runtime_reservation_collisions(d, [app], secrets)
+        _refuse_runtime_reservation_collisions(d, [app], secrets, install_dir=Path("/tmp/i"))
     assert exc.value.exit_code == 2
     assert "claim ID prefixes runtime reservations" in capsys.readouterr().err
 
     replaced = RuntimeReservationCheck(warnings=["namespace 'cook-data' ... replaces"])
     with patch(target, return_value=replaced):
-        _refuse_runtime_reservation_collisions(d, [app], secrets)
+        _refuse_runtime_reservation_collisions(d, [app], secrets, install_dir=Path("/tmp/i"))
     assert "warning: namespace 'cook-data'" in capsys.readouterr().err
 
     with patch(target, return_value=RuntimeReservationCheck(note="not reachable")):
-        _refuse_runtime_reservation_collisions(d, [app], secrets)
+        _refuse_runtime_reservation_collisions(d, [app], secrets, install_dir=Path("/tmp/i"))
     assert "note: not reachable" in capsys.readouterr().err

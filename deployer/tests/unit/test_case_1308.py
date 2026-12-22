@@ -258,7 +258,7 @@ class TestProbe:
 
         monkeypatch.setattr(verify_security, "check_key_rotation", probe)
         acceptance = cli._probe_key_at_registry(
-            t1228._deployment(), "new-key", "old-key", attempts=9,
+            t1228._deployment(), "new-key", "old-key", attempts=9, install_dir=Path("/tmp/i"),
         )
         assert acceptance.problems == () and acceptance.not_run is None
         assert seen["new"] == "new-key" and seen["old"] == "old-key"
@@ -269,7 +269,7 @@ class TestProbe:
             verify_security, "check_key_rotation",
             lambda *_a, **_k: ["the new key is not accepted (last answer: 401)"],
         )
-        acceptance = cli._probe_key_at_registry(t1228._deployment(), "k", None, attempts=2)
+        acceptance = cli._probe_key_at_registry(t1228._deployment(), "k", None, attempts=2, install_dir=Path("/tmp/i"))
         assert acceptance.not_run is None
         assert acceptance.problems == ("the new key is not accepted (last answer: 401)",)
 
@@ -282,18 +282,18 @@ class TestProbe:
             lambda *_a, **_k: called.append("dialed") or [],
         )
         unreachable = Untrusted("the cluster is not reachable")
-        monkeypatch.setattr("wip_deploy.tls_trust.trust_anchor", lambda _d: unreachable)
+        monkeypatch.setattr("wip_deploy.tls_trust.trust_anchor", lambda _d, **_k: unreachable)
         assert cli._probe_key_at_registry(
-            t1228._deployment(), "k", None, attempts=2
+            t1228._deployment(), "k", None, attempts=2, install_dir=Path("/tmp/i")
         ).not_run == "the cluster is not reachable"
 
         def unverified(*_a: object, **_k: object) -> list[str]:
             raise verify_security.RotationNotChecked("the certificate did not verify")
 
-        monkeypatch.setattr("wip_deploy.tls_trust.trust_anchor", lambda _d: True)
+        monkeypatch.setattr("wip_deploy.tls_trust.trust_anchor", lambda _d, **_k: True)
         monkeypatch.setattr(verify_security, "check_key_rotation", unverified)
         assert cli._probe_key_at_registry(
-            t1228._deployment(), "k", None, attempts=2
+            t1228._deployment(), "k", None, attempts=2, install_dir=Path("/tmp/i")
         ).not_run == "the certificate did not verify"
         assert called == []
 

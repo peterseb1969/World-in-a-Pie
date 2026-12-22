@@ -42,7 +42,7 @@ def test_live_verify_selects_the_recorded_runtime_before_reading_the_caddy_ca(
     _compose_install(tmp_path, "docker")
     selected: list[str] = []
 
-    def stub_anchor(_deployment: object) -> Untrusted:
+    def stub_anchor(_deployment: object, **_kw: object) -> Untrusted:
         # Where the real anchor reads the Caddy CA: a container call.
         selected.append(runtime.current())
         return Untrusted("stub: no Caddy CA read in a unit test")
