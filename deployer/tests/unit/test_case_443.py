@@ -295,3 +295,59 @@ class TestWaitHealthyOnly:
                 deployment=_deployment(),
                 only=set(),
             )
+
+
+def _owner(name: str) -> MagicMock:
+    owner = MagicMock()
+    owner.metadata.name = name
+    return owner
+
+
+def _apply_waiting(tmp_path: Path, *, services_scope):
+    """apply_compose with wait on and health confirmed: the post-install hooks
+    and Garage provisioning run, and see the component and app lists."""
+    deployment = _deployment()
+    deployment.spec.apply.wait = True
+    components = [_owner("registry"), _owner("garage")]
+    apps = [_owner("wip-aa"), _owner("wip-kb")]
+    with (
+        patch("wip_deploy.apply._detect_compose_cmd", return_value=["podman-compose"]),
+        patch("wip_deploy.apply._run_build"),
+        patch("wip_deploy.apply._run_up"),
+        patch("wip_deploy.apply._check_containers_created"),
+        patch("wip_deploy.runtime.cli", return_value=None),
+        patch("wip_deploy.apply._reload_proxy"),
+        patch("wip_deploy.apply._wait_healthy", return_value=[]),
+        patch("wip_deploy.apply._run_post_install") as hooks,
+        patch("wip_deploy.apply._provision_garage_if_active") as garage,
+    ):
+        apply_compose(
+            deployment=deployment, components=components, apps=apps,
+            tree=_tree(), install_dir=tmp_path, services_scope=services_scope,
+        )
+    hook_owners = [o.metadata.name for o in (*hooks.call_args.args[2], *hooks.call_args.args[3])]
+    garage_components = [c.metadata.name for c in garage.call_args.args[1]]
+    return hook_owners, garage_components
+
+
+class TestScopedPostInstall:
+    """A scoped apply runs only the scoped services' hooks and Garage
+    provisioning only when garage is in scope, as apply_k8s does."""
+
+    def test_a_scoped_apply_runs_only_the_scoped_owners_hooks(self, tmp_path: Path) -> None:
+        hook_owners, garage_components = _apply_waiting(tmp_path, services_scope=["wip-aa"])
+        assert hook_owners == ["wip-aa"]
+        assert garage_components == []
+
+    def test_garage_in_scope_is_provisioned(self, tmp_path: Path) -> None:
+        hook_owners, garage_components = _apply_waiting(tmp_path, services_scope=["garage"])
+        assert hook_owners == ["garage"]
+        assert garage_components == ["garage"]
+
+    def test_an_empty_scope_runs_no_hook(self, tmp_path: Path) -> None:
+        assert _apply_waiting(tmp_path, services_scope=[]) == ([], [])
+
+    def test_a_full_apply_runs_every_owners_hooks(self, tmp_path: Path) -> None:
+        hook_owners, garage_components = _apply_waiting(tmp_path, services_scope=None)
+        assert hook_owners == ["registry", "garage", "wip-aa", "wip-kb"]
+        assert garage_components == ["registry", "garage"]

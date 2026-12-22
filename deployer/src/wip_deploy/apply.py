@@ -369,6 +369,15 @@ def _apply_compose(
             len(services_scope) if services_scope is not None else _count_services(tree)
         )
 
+        if services_scope is not None:
+            # Narrow the wait, the post-install hooks, Garage provisioning and
+            # the skipped-hook labels to the scoped services, as apply_k8s
+            # does: a scoped apply must not exec into services it neither
+            # started nor waited for. An empty scope runs no hook.
+            scoped_names = set(services_scope)
+            components = [c for c in components if c.metadata.name in scoped_names]
+            apps = [a for a in apps if a.metadata.name in scoped_names]
+
         healthy = True
         not_healthy: list[str] = []
         post_install_skipped: list[str] = []
