@@ -20,6 +20,7 @@ import base64
 import ipaddress
 import json
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from wip_deploy.presets import get_preset
 from wip_deploy.spec import Deployment
 from wip_deploy.spec.app import App
 from wip_deploy.spec.component import Component
+from wip_deploy.spec.deployment import DexConnector
 
 COMPOSE_FILE = "docker-compose.yaml"
 K8S_NAMESPACE_FILE = "namespace.yaml"
@@ -676,15 +678,58 @@ def _spec_key(entry: dict[str, Any]) -> dict[str, Any]:
     return key
 
 
+# The config keys `connector add --secret-key` names for a connector's secret.
+# An operator can declare another one: see `declare_connector_secrets`.
+_CONNECTOR_SECRET_KEYS = ("clientSecret", "bindPW")
+
+
 def _connector(c: dict[str, Any]) -> dict[str, Any]:
-    config = {k: v for k, v in (c.get("config") or {}).items() if k not in ("redirectURI", "clientSecret")}
+    """A rendered connector as the spec declares it: the render writes the
+    secret's value into the config, the spec names only its key."""
+    config = {k: v for k, v in (c.get("config") or {}).items() if k != "redirectURI"}
+    secret_key = next((k for k in _CONNECTOR_SECRET_KEYS if k in config), None)
+    if secret_key is not None:
+        del config[secret_key]
     return {
         "id": c["id"],
         "type": c["type"],
         "name": c["name"],
         "config": config,
-        "secret_key": "clientSecret" if "clientSecret" in (c.get("config") or {}) else None,
+        "secret_key": secret_key,
     }
+
+
+def declare_connector_secrets(deployment: Deployment, stored: Mapping[str, str]) -> list[str]:
+    """Find the secret of each connector recovered without a secret key, by
+    the value the store holds for it, and move it out of the config. Returns
+    the ids of the connectors the store holds no secret for: they take none,
+    or the store lost it.
+
+    Raises RecoverError when the store holds a connector's secret and not
+    exactly one config key has that value: the config may then hold a secret
+    in plaintext, which the saved spec must not."""
+    without: list[str] = []
+    connectors = deployment.spec.auth.connectors
+    for i, c in enumerate(connectors):
+        if c.secret_key is not None:
+            continue
+        value = stored.get(c.secret_name)
+        if value is None:
+            without.append(c.id)
+            continue
+        keys = [k for k, v in c.config.items() if v == value]
+        if len(keys) != 1:
+            raise RecoverError(
+                f"connector {c.id!r}: the store holds its secret ({c.secret_name}), but "
+                f"{len(keys)} of its config keys ({', '.join(sorted(c.config))}) have that "
+                "value, so the key Dex reads the secret from cannot be told and the "
+                "config may hold a secret in plaintext"
+            )
+        connectors[i] = DexConnector(
+            id=c.id, type=c.type, name=c.name, secret_key=keys[0],
+            config={k: v for k, v in c.config.items() if k != keys[0]},
+        )
+    return without
 
 
 def _app_additions(

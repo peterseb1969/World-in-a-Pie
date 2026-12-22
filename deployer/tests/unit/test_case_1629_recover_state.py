@@ -264,3 +264,108 @@ def test_a_secret_the_store_lacks_is_not_recorded(tmp_path: Path, discovery: Dis
     ensure_secrets(
         deployment, components, apps, FileSecretBackend(store), persist=False, known=digests,
     )
+
+
+# ── connector secrets ─────────────────────────────────────────────────
+
+BIND_PASSWORD = "ldap-bind-password"
+
+
+def _connector_folder(
+    tmp_path: Path, discovery: Discovery, secret_key: str | None, **config: Any,
+) -> tuple[Path, Deployment]:
+    """An installed folder whose LDAP connector reads its secret from
+    `secret_key` (None: declared without one)."""
+    folder = tmp_path / "install"
+    deployment, components, apps = _assemble(
+        {"target": "compose", "hostname": "wip.example.org", "registry": "ghcr.io/example"}, folder,
+    )
+    deployment = rs.apply_parts(deployment, {"auth.connectors": [{
+        "id": "corp", "type": "ldap", "name": "Corp", "secret_key": secret_key,
+        "config": {"host": "ldap.corp:636", **config},
+    }]})
+    store = folder / "secrets"
+    store.mkdir(parents=True)
+    if secret_key is not None:
+        (store / "dex-connector-corp").write_text(BIND_PASSWORD)
+    secrets = ensure_secrets(deployment, components, apps, FileSecretBackend(store))
+    cli._render_tree(deployment, components, apps, secrets, repo_root=REPO_ROOT).write(folder)
+    return folder, deployment
+
+
+@pytest.mark.parametrize("secret_key", ["bindPW", "clientSecret", "customSecret"])
+def test_a_connector_secret_stays_out_of_the_spec_and_the_output(
+    tmp_path: Path, discovery: Discovery, secret_key: str,
+) -> None:
+    folder, original = _connector_folder(tmp_path, discovery, secret_key)
+    assert BIND_PASSWORD in (folder / "config/dex/config.yaml").read_text()
+
+    result = _recover(folder, "--write")
+
+    assert result.exit_code == 0, result.output
+    assert BIND_PASSWORD not in (folder / STATE).read_text()
+    assert BIND_PASSWORD not in result.output
+    assert _spec(cli._load_deployment(folder)) == _spec(original)
+
+
+@pytest.mark.parametrize("stored", ["rotated-since", "ldap.corp:636-twice"])
+def test_a_connector_secret_that_cannot_be_placed_is_refused(
+    tmp_path: Path, discovery: Discovery, stored: str,
+) -> None:
+    # No config key holds the stored value, or two do.
+    config = {"host": stored, "other": stored} if stored.endswith("twice") else {}
+    folder, _ = _connector_folder(tmp_path, discovery, "customSecret", **config)
+    (folder / "secrets" / "dex-connector-corp").write_text(stored)
+
+    result = _recover(folder, "--write", "--accept-diff")
+
+    assert result.exit_code == 2
+    assert not (folder / STATE).exists()
+    assert BIND_PASSWORD not in result.output
+
+
+def test_a_connector_without_a_secret_is_written_only_when_confirmed(
+    tmp_path: Path, discovery: Discovery,
+) -> None:
+    folder, original = _connector_folder(tmp_path, discovery, None)
+
+    dry_run = _recover(folder)
+    refused = _recover(folder, "--write", "--secretless-connector", "another")
+    assert dry_run.exit_code == 0 and "--secretless-connector corp" in dry_run.output
+    assert refused.exit_code == 2
+    assert not (folder / STATE).exists()
+
+    confirmed = _recover(folder, "--write", "--secretless-connector", "corp")
+    assert confirmed.exit_code == 0, confirmed.output
+    assert _spec(cli._load_deployment(folder)) == _spec(original)
+
+
+def test_a_custom_key_whose_secret_the_store_lost_is_not_written(
+    tmp_path: Path, discovery: Discovery,
+) -> None:
+    folder, _ = _connector_folder(tmp_path, discovery, "customSecret")
+    (folder / "secrets" / "dex-connector-corp").unlink()
+
+    result = _recover(folder, "--write", "--accept-diff")
+
+    assert result.exit_code == 2
+    assert not (folder / STATE).exists()
+    assert BIND_PASSWORD not in result.output
+
+
+def test_the_printed_diff_leaves_out_files_that_hold_secrets(
+    tmp_path: Path, discovery: Discovery,
+) -> None:
+    # The store's bind password changed since the render: the Dex config
+    # differs in exactly that line, old value on disk and new one rendered.
+    folder, _ = _connector_folder(tmp_path, discovery, "bindPW")
+    (folder / "secrets" / "dex-connector-corp").write_text("rotated-password")
+    compose = folder / "docker-compose.yaml"
+    compose.write_text(compose.read_text().replace("WIP_VARIANT:", "OLD_LINE: x\n      WIP_VARIANT:", 1))
+
+    result = _recover(folder)
+
+    assert "differs  config/dex/config.yaml" in result.output
+    assert "not shown: the file holds secret values" in result.output
+    assert BIND_PASSWORD not in result.output and "rotated-password" not in result.output
+    assert "OLD_LINE" in result.output  # a file without secrets still shows its lines

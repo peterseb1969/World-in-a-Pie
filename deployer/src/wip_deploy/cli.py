@@ -1639,6 +1639,15 @@ def recover_state_cmd(
             "(<file>.diff; it holds secret values, so it is made readable by you only).",
         ),
     ] = None,
+    secretless_connector: Annotated[
+        list[str],
+        typer.Option(
+            "--secretless-connector",
+            help="With --write: confirm that this Dex connector (its id; repeatable) "
+            "has no secret. Needed when its config shows none by name and the store "
+            "holds none for it.",
+        ),
+    ] = [],
 ) -> None:
     """Rebuild a lost saved spec from the install's rendered files.
 
@@ -1697,6 +1706,9 @@ def recover_state_cmd(
         secrets_location=_install_secrets_location(secrets_location, install_dir),
     )
     deployment = recover_state.apply_parts(deployment, inferred.parts)
+    _recover_connector_secrets_or_exit(
+        deployment, write=write, confirmed=frozenset(secretless_connector),
+    )
     if wait_timeout is not None:
         deployment.spec.apply.timeout_seconds = wait_timeout
     if deployment.spec.target != "k8s" and runtime is None:
@@ -1722,7 +1734,7 @@ def recover_state_cmd(
         recover_state.infer(view, components, apps_list),
         recover_state.infer(recover_state.read_tree(rendered), components, apps_list),
     )
-    _print_recover_comparison(comparison, fields, disk, rendered)
+    _print_recover_comparison(comparison, fields, disk, rendered, secrets)
     if diff_dir is not None and not comparison.matches:
         _write_recover_diffs(diff_dir, comparison, disk, rendered)
     # On k8s the TLS mode is read from the cluster; unread, the default would
@@ -1742,6 +1754,50 @@ def recover_state_cmd(
         f"✓ wrote {folder / _DEPLOYMENT_STATE_FILENAME}; the running stack was not touched",
         fg=typer.colors.GREEN,
     ))
+
+
+def _recover_connector_secrets_or_exit(
+    deployment: Deployment, *, write: bool, confirmed: frozenset[str],
+) -> None:
+    """Move each connector's secret out of the recovered spec, or refuse. A
+    connector with no secret in sight may still hold one under a key only the
+    lost spec named: a dry run says so, a write needs the operator to confirm
+    it (`confirmed`)."""
+    spec = deployment.spec.secrets
+    if spec.backend != "file" or spec.location is None:
+        return  # _ensure_secrets_via_spec refuses both
+    backend = FileSecretBackend(Path(spec.location))
+    present = set(backend.list_names())
+    stored = {
+        c.secret_name: backend.get_or_generate(c.secret_name, str)
+        for c in deployment.spec.auth.connectors if c.secret_name in present
+    }
+    try:
+        without = recover_state.declare_connector_secrets(deployment, stored)
+    except recover_state.RecoverError as e:
+        typer.echo(f"error: {e}; nothing was written", err=True)
+        raise typer.Exit(2) from e
+    unconfirmed = [c for c in without if c not in confirmed]
+    for connector_id in unconfirmed:
+        typer.echo(
+            f"{'error' if write else 'note'}: connector {connector_id!r}: its config has "
+            "neither clientSecret nor bindPW, and the store holds no "
+            f"dex-connector-{connector_id}. If it has a secret under another key, put "
+            "its value in the store under that name; if it has none, --write needs "
+            f"--secretless-connector {connector_id}",
+            err=write,
+        )
+    if write and unconfirmed:
+        typer.echo("nothing was written", err=True)
+        raise typer.Exit(2)
+
+
+def _recover_shown(field_name: str, value: Any) -> Any:
+    """A recovered part as it is printed: connector configs by key only, since
+    one can hold a secret under a key the reader does not know."""
+    if field_name != "auth.connectors" or not value:
+        return value
+    return [{**c, "config": sorted(c["config"])} for c in value]
 
 
 def _recover_cluster_or_exit(
@@ -1892,7 +1948,7 @@ def _print_recover_inference(
                 "source_checkout": "the source mounts",
                 "cluster_ranges": "the app-edge egress policy",
             }.get(key, "the rendered config")
-            typer.echo(f"  {key}: {value!r}  ({origin})")
+            typer.echo(f"  {key}: {_recover_shown(key, value)!r}  ({origin})")
     for app_name, extra in sorted(inferred.parts.get("apps", {}).items()):
         if extra["namespaces"] or extra["namespace_access"]:
             typer.echo(f"  apps[{app_name}]: {extra!r}  (reservations and its key)")
@@ -1947,6 +2003,7 @@ def _print_recover_comparison(
     fields: list[tuple[str, Any, Any]],
     disk: dict[str, str],
     rendered: dict[str, str],
+    secrets: ResolvedSecrets,
 ) -> None:
     stamp = recover_state.stamped_commit(disk.get(recover_state.RENDER_STAMP))
     current = recover_state.stamped_commit(rendered.get(recover_state.RENDER_STAMP))
@@ -1964,10 +2021,14 @@ def _print_recover_comparison(
         typer.echo(f"  missing  {rel}")
     for rel in comparison.changed:
         typer.echo(f"  differs  {rel}")
-        _echo_short_diff(disk[rel], rendered[rel])
+        if any(v and (v in disk[rel] or v in rendered[rel]) for v in secrets.values.values()):
+            typer.echo("      not shown: the file holds secret values (--diff-dir writes the diff)")
+        else:
+            _echo_short_diff(disk[rel], rendered[rel])
     for field_name, on_disk, candidate in fields:
         typer.echo(typer.style(
-            f"✗ {field_name}: the files show {on_disk!r}; this spec renders {candidate!r}",
+            f"✗ {field_name}: the files show {_recover_shown(field_name, on_disk)!r}; "
+            f"this spec renders {_recover_shown(field_name, candidate)!r}",
             fg=typer.colors.RED,
         ))
 

@@ -1,6 +1,6 @@
 ---
 section: new
-cases: [1629]
+cases: [1629, 1684]
 packages: [wip-deploy]
 ---
 
@@ -12,5 +12,7 @@ packages: [wip-deploy]
 - when files differ but every spec field the files show matches, only with `--accept-diff` as well: a deployer other than the one that wrote the files renders some lines differently;
 - never when a spec field differs: it names the field and the value the files show. On k8s the cluster ranges the files' app-edge policy excludes count as a field, so a candidate that leaves one out is refused even with `--accept-diff` (pass `--cluster-cidr` for a range the cluster cannot place);
 - never on k8s while the TLS mode could not be read from the cluster and `--tls` was not passed.
+
+A Dex connector's secret is in the rendered Dex config in plaintext, and stays out of the recovered spec: `clientSecret` and `bindPW` are recognised by name, any other key by the value the store holds as `dex-connector-<id>`. When the store holds that secret and not exactly one config key has its value, recovery is refused. A connector with neither named key and nothing in the store may have no secret, or one under a key only the lost spec named: a dry run says so, and `--write` needs `--secretless-connector <id>` to confirm it has none. No secret value is printed: connector settings are listed by name only, and a differing file that holds any of the install's secrets is named without its lines (`--diff-dir` writes them).
 
 Every render now also writes a `render-stamp` file into the install folder naming the deployer version and the checkout commit. `recover-state` names that commit when it differs from the one it runs from, since a render from the same checkout compares exactly.
