@@ -29,6 +29,7 @@ empty copy of the old spec. Without `remove_data` the state stays, so
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -80,6 +81,10 @@ class NukeReport:
     # What the runtime refused to remove ("container X"), so the summary
     # reports results, not attempts.
     failed: list[str] = field(default_factory=list)
+    # What could not be looked at, with the reason: it may still be there.
+    not_checked: list[str] = field(default_factory=list)
+    # Commands that find or remove what `failed` and `not_checked` name.
+    remedies: list[str] = field(default_factory=list)
     # A dry run fills the fields with what WOULD be removed.
     dry_run: bool = False
 
@@ -112,6 +117,9 @@ class NukeReport:
             parts.append(f"secrets dir {done}: {self.secrets_dir_removed}")
         if self.failed:
             parts.append(f"{len(self.failed)} NOT removed: {', '.join(self.failed)}")
+        if self.not_checked:
+            parts.append(f"NOT checked: {', '.join(self.not_checked)}")
+        parts.extend(self.remedies)
         return "; ".join(parts) or "nothing to do"
 
 
@@ -277,7 +285,7 @@ def nuke_k8s_install_dir(
     # once the PVCs are gone, the PV's `claimRef` still points at the
     # (now-deleted) PVC, but we'd have to scan all PVs. Doing it now
     # is cheaper and gives a clean list for `--remove-data`.
-    bound_pvs = _list_pvs_in_namespace(namespace)
+    bound_pvs = _list_pvs_in_namespace(namespace, report)
     if dry_run:
         report.k8s_namespace_removed = namespace
         report.k8s_pvs_removed = bound_pvs
@@ -318,7 +326,7 @@ def nuke_k8s_install_dir(
         # The namespace delete cascaded the PVC; PVs with Retain
         # reclaim policy are now in 'Released' state and still hold
         # data. Delete them explicitly.
-        report.k8s_pvs_removed = _delete_pvs(bound_pvs)
+        report.k8s_pvs_removed = _delete_pvs(bound_pvs, report)
 
     _plan_secrets_and_state(
         report, install_dir, remove_data=True,
@@ -388,16 +396,17 @@ def _plan_secrets_and_state(
 
 
 def _apply_secrets_removal(report: NukeReport) -> None:
-    if report.secrets_dir_removed is not None:
-        _remove_tree(report.secrets_dir_removed)
+    path = report.secrets_dir_removed
+    if path is not None and not _remove_tree(path):
+        report.secrets_dir_removed = None
+        report.failed.append(f"secrets dir {path}")
 
 
-def _list_pvs_in_namespace(namespace: str) -> list[str]:
+def _list_pvs_in_namespace(namespace: str, report: NukeReport) -> list[str]:
     """Return the names of cluster-scoped PVs bound to PVCs in
-    `namespace`. Empty list on any error (the worst case is we miss a
-    Retain-policy PV; the namespace-delete itself still succeeds)."""
-    if not shutil.which("kubectl"):
-        return []
+    `namespace`. A listing that fails returns none and is recorded on
+    `report.not_checked`: a Retain-policy PV, and the data on it, may
+    outlive the teardown."""
     try:
         result = subprocess.run(
             [
@@ -414,7 +423,11 @@ def _list_pvs_in_namespace(namespace: str) -> list[str]:
             text=True,
             timeout=QUERY_TIMEOUT_SECONDS,
         )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        report.not_checked.append(f"PVs of namespace {namespace} ({_failure_reason(e)})")
+        report.remedies.append(
+            f"list them with `{shlex.join([*kubectl(), 'get', 'pv'])}` (CLAIM {namespace}/…)"
+        )
         return []
     out: list[str] = []
     for line in result.stdout.splitlines():
@@ -426,27 +439,38 @@ def _list_pvs_in_namespace(namespace: str) -> list[str]:
     return out
 
 
-def _delete_pvs(pv_names: list[str]) -> list[str]:
-    """Best-effort `kubectl delete pv` for each name. Returns the names
-    that the cluster accepted the delete for. We don't fail the whole
-    teardown if a single PV refuses to delete (rare but possible —
-    e.g., a finalizer still pending)."""
-    if not shutil.which("kubectl") or not pv_names:
-        return []
+def _delete_pvs(pv_names: list[str], report: NukeReport) -> list[str]:
+    """`kubectl delete pv` for each name. Returns the names that went. One
+    that did not (e.g. a finalizer still pending) does not fail the
+    teardown: it is recorded on `report.failed` with the reason."""
     removed: list[str] = []
+    kept: list[str] = []
     for pv in pv_names:
         try:
             subprocess.run(
                 [*kubectl(), "delete", "pv", pv, "--ignore-not-found=true"],
                 check=True,
+                capture_output=True,
+                text=True,
                 timeout=DELETE_TIMEOUT_SECONDS,
             )
             removed.append(pv)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            # Don't abort the whole nuke for one stuck PV; the operator
-            # can clean it up manually after.
-            continue
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            kept.append(pv)
+            report.failed.append(f"PV {pv} ({_failure_reason(e)})")
+    if kept:
+        report.remedies.append(
+            f"remove the PVs with `{shlex.join([*kubectl(), 'delete', 'pv', *kept])}`"
+        )
     return removed
+
+
+def _failure_reason(e: subprocess.CalledProcessError | subprocess.TimeoutExpired) -> str:
+    """Why a kubectl or runtime call failed, in one line."""
+    if isinstance(e, subprocess.TimeoutExpired):
+        return f"no answer within {e.timeout:g} s"
+    lines = (e.stderr or "").strip().splitlines()
+    return lines[-1] if lines else f"exit {e.returncode}"
 
 
 def has_k8s_install(install_root: Path) -> bool:
@@ -505,15 +529,22 @@ def nuke_purge_all(
     the host-wide volume sweep. Without this, a surviving `secrets/api-key`
     makes the next install reuse the same master key (CASE-387: the scoped
     teardown honored `--remove-secrets`, but purge-all silently dropped it).
+
+    A runtime that does not answer (docker installed, its daemon stopped) is
+    recorded on `report.not_checked`: its resources may still be there, and
+    with `remove_data` the saved state of its installs stays with their
+    volumes.
     """
     report = NukeReport(dry_run=dry_run)
 
     root = install_root if install_root is not None else (Path.home() / ".wip-deploy")
     install_dirs = sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
 
+    unlisted_volumes: set[Runtime] = set()
     for runtime in _present_runtimes():
-        containers = _ls_names(
-            runtime, ["ps", "-a", "--filter", "name=wip-", "--format", "{{.Names}}"]
+        listing = _Listing(runtime)
+        containers = listing.names(
+            "containers", ["ps", "-a", "--filter", "name=wip-", "--format", "{{.Names}}"]
         )
         report.containers_removed.extend(_remove_each(
             runtime, ["rm", "-f"], containers, "container", report, dry_run=dry_run,
@@ -522,13 +553,16 @@ def nuke_purge_all(
         # Pods are podman's: podman-compose groups a project's containers
         # into a pod, docker has no such thing.
         if runtime == "podman":
-            wip_pods = _wip_pods(install_dirs)
+            pods = listing.names("pods", ["pod", "ls", "--format", "{{.Name}}"])
+            wip_pods = _wip_pods(pods, install_dirs)
             report.pods_removed.extend(_remove_each(
                 runtime, ["pod", "rm", "-f"], wip_pods, "pod", report, dry_run=dry_run,
             ))
 
         if remove_data:
-            volumes = _ls_names(runtime, ["volume", "ls", "--format", "{{.Name}}"])
+            volumes = listing.names("volumes", ["volume", "ls", "--format", "{{.Name}}"])
+            if "volumes" in listing.failed:
+                unlisted_volumes.add(runtime)
             wip_volumes = [v for v in volumes if _looks_like_wip_volume(v)]
             report.volumes_removed.extend(_remove_each(
                 runtime, ["volume", "rm"], wip_volumes, "volume", report, dry_run=dry_run,
@@ -536,7 +570,7 @@ def nuke_purge_all(
 
         # Networks: any `wip-*` network. Removing in-use networks fails
         # silently — handled inside _remove_networks.
-        network_names = _ls_names(runtime, ["network", "ls", "--format", "{{.Name}}"])
+        network_names = listing.names("networks", ["network", "ls", "--format", "{{.Name}}"])
         wip_networks = [
             n for n in network_names
             if n.startswith("wip-") or n.endswith(f"_{NETWORK_KEY}")
@@ -548,24 +582,28 @@ def nuke_purge_all(
                 report.networks_removed.extend(wip_networks)
 
         if remove_images:
-            images = _ls_names(
-                runtime, ["images", "--format", "{{.Repository}}:{{.Tag}}"]
-            )
+            images = listing.names("images", ["images", "--format", "{{.Repository}}:{{.Tag}}"])
             wip_images = [i for i in images if _looks_like_wip_image(i)]
             if wip_images:
                 if not dry_run:
                     report.images_removed.extend(_remove_images(runtime, wip_images))
                 else:
                     report.images_removed.extend(wip_images)
+        if listing.failed:
+            report.not_checked.append(
+                f"{runtime} {', '.join(listing.failed)} ({listing.reason})"
+            )
 
     if remove_secrets:
-        report.secrets_dirs_removed = _remove_secrets_dirs(install_dirs, dry_run=dry_run)
+        report.secrets_dirs_removed = _remove_secrets_dirs(install_dirs, report, dry_run=dry_run)
 
-    # Every wip-* volume on the host is gone, so every install's saved
-    # state is stale. purge-all refuses to run while a k8s install exists,
-    # so only compose/dev states can be here.
+    # Every wip-* volume of a runtime that answered is gone, so the saved
+    # state of every install on it is stale. purge-all refuses to run while a
+    # k8s install exists, so only compose/dev states can be here.
     if remove_data:
         for child in install_dirs:
+            if container_runtime.for_install(child) in unlisted_volumes:
+                continue
             report.state_files_removed.extend(_remove_state_files(child, dry_run=dry_run))
 
     return report
@@ -577,23 +615,43 @@ def _present_runtimes() -> list[Runtime]:
     return [r for r in ("podman", "docker") if container_runtime.cli(r) is not None]
 
 
-def _wip_pods(install_dirs: list[Path]) -> list[str]:
+class _Listing:
+    """One runtime's resource listings in a purge-all: which failed, and why
+    the first one did (a stopped daemon fails them all alike)."""
+
+    def __init__(self, runtime: Runtime) -> None:
+        self.runtime: Runtime = runtime
+        self.failed: list[str] = []
+        self.reason = ""
+
+    def names(self, what: str, args: list[str]) -> list[str]:
+        try:
+            return _ls_names(self.runtime, args)
+        except subprocess.CalledProcessError as e:
+            self.reason = self.reason or _failure_reason(e)
+            self.failed.append(what)
+            return []
+
+
+def _wip_pods(pods: list[str], install_dirs: list[Path]) -> list[str]:
     """The pods purge-all removes: the fixed WIP patterns, plus each
     install's own pod, which podman-compose names after the project, i.e.
     the install dir (`pod_tc02`)."""
     install_pods = {f"pod_{d.name}" for d in install_dirs}
-    pods = _ls_names("podman", ["pod", "ls", "--format", "{{.Name}}"])
     return [p for p in pods if _looks_like_wip_pod(p) or p in install_pods]
 
 
-def _remove_secrets_dirs(install_dirs: list[Path], *, dry_run: bool) -> list[Path]:
+def _remove_secrets_dirs(
+    install_dirs: list[Path], report: NukeReport, *, dry_run: bool,
+) -> list[Path]:
     removed = []
     for child in install_dirs:
         secrets_dir = child / "secrets"
         if secrets_dir.is_dir():
-            if not dry_run:
-                _remove_tree(secrets_dir)
-            removed.append(secrets_dir)
+            if dry_run or _remove_tree(secrets_dir):
+                removed.append(secrets_dir)
+            else:
+                report.failed.append(f"secrets dir {secrets_dir}")
     return removed
 
 
@@ -614,17 +672,13 @@ def _remove_state_files(install_dir: Path, *, dry_run: bool = False) -> list[Pat
 
 
 def _ls_names(runtime: Runtime, args: list[str]) -> list[str]:
-    """Run `<runtime-cli> <args>` and return non-empty lines. Returns [] on
-    error, empty output, or a runtime whose CLI is not installed."""
+    """Run `<runtime-cli> <args>` and return non-empty lines: [] on empty
+    output or a runtime whose CLI is not installed. Raises
+    CalledProcessError when the runtime refuses or does not answer."""
     cli = container_runtime.cli(runtime)
     if cli is None:
         return []
-    try:
-        result = subprocess.run(
-            [cli, *args], check=True, capture_output=True, text=True
-        )
-    except subprocess.CalledProcessError:
-        return []
+    result = subprocess.run([cli, *args], check=True, capture_output=True, text=True)
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -697,11 +751,10 @@ def _looks_like_wip_volume(name: str) -> bool:
     return name.startswith("wip-demo_")
 
 
-def _remove_tree(path: Path) -> None:
-    """Recursively remove a directory (best-effort)."""
-    import shutil as _shutil
-
-    _shutil.rmtree(path, ignore_errors=True)
+def _remove_tree(path: Path) -> bool:
+    """Recursively remove a directory, as far as it can be; whether it is gone."""
+    shutil.rmtree(path, ignore_errors=True)
+    return not path.exists()
 
 
 # ────────────────────────────────────────────────────────────────────

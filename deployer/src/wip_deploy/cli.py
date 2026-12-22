@@ -7276,8 +7276,9 @@ def _nuke_secrets_location(
 
 def _echo_nuke_result(report: NukeReport) -> None:
     prefix = "dry-run: " if report.dry_run else ""
-    color = typer.colors.YELLOW if report.failed else typer.colors.GREEN
-    mark = "!" if report.failed else "✓"
+    incomplete = report.failed or report.not_checked
+    color = typer.colors.YELLOW if incomplete else typer.colors.GREEN
+    mark = "!" if incomplete else "✓"
     typer.echo(typer.style(f"{mark} {prefix}{report.summary()}", fg=color))
 
 

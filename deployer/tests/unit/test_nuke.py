@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from wip_deploy.cli import _echo_nuke_result
 from wip_deploy.nuke import (
     NukeError,
     _images_in_compose,
@@ -854,6 +855,80 @@ class TestNukeK8sInstallDir:
             for cmd in calls
         )
 
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_failed_pv_listing_is_reported_as_not_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], dry_run: bool,
+    ) -> None:
+        import subprocess
+
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            if cmd[:3] == ["kubectl", "get", "pv"]:
+                raise subprocess.CalledProcessError(1, cmd, stderr="Error: PVs are forbidden\n")
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
+        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+
+        report = nuke_k8s_install_dir(
+            self._make_install_dir(tmp_path), namespace="wip-kb", remove_data=True, dry_run=dry_run,
+        )
+
+        assert report.k8s_namespace_removed == "wip-kb"
+        assert report.not_checked == ["PVs of namespace wip-kb (Error: PVs are forbidden)"]
+        assert "`kubectl get pv`" in report.summary()
+        _echo_nuke_result(report)
+        assert capsys.readouterr().out.startswith("!")
+
+    def test_pvs_that_stay_are_reported_with_reason_and_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import subprocess
+
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            if cmd[:3] == ["kubectl", "get", "pv"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="wip-kb\tpv-gone\nwip-kb\tpv-refused\nwip-kb\tpv-stuck\n", stderr="",
+                )
+            if "pv-refused" in cmd:
+                raise subprocess.CalledProcessError(1, cmd, stderr="Error: denied\n")
+            if "pv-stuck" in cmd:
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
+        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+
+        report = nuke_k8s_install_dir(
+            self._make_install_dir(tmp_path), namespace="wip-kb", remove_data=True,
+        )
+
+        assert report.k8s_pvs_removed == ["pv-gone"]
+        assert report.failed[0] == "PV pv-refused (Error: denied)"
+        assert report.failed[1].startswith("PV pv-stuck (no answer within")
+        assert "`kubectl delete pv pv-refused pv-stuck`" in report.summary()
+
+    def test_a_secrets_dir_that_stays_is_not_reported_as_removed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import subprocess
+        monkeypatch.setattr(
+            "wip_deploy.nuke.subprocess.run",
+            lambda *a, **kw: subprocess.CompletedProcess(a, returncode=0, stdout="", stderr=""),
+        )
+        monkeypatch.setattr("wip_deploy.nuke.shutil.which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr("wip_deploy.nuke.shutil.rmtree", lambda *a, **kw: None)
+        secrets = tmp_path / "secrets"
+        secrets.mkdir()
+
+        report = nuke_k8s_install_dir(
+            self._make_install_dir(tmp_path), namespace="wip-kb",
+            remove_secrets=True, secrets_location=secrets,
+        )
+
+        assert report.secrets_dir_removed is None
+        assert report.failed == [f"secrets dir {secrets}"]
+
     def test_remove_secrets_removes_file_backend_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1079,6 +1154,36 @@ class TestRemoveDataRemovesSavedState:
         ]
         assert (root / "apps").is_dir()
         assert (a / "secrets" / "api-key").exists()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_purge_all_names_a_runtime_that_does_not_answer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool,
+    ) -> None:
+        """Docker's daemon is stopped: its resources are reported as not
+        checked, once, and its install keeps the state its volumes need."""
+        import subprocess
+
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            if cmd[0].endswith("docker"):
+                raise subprocess.CalledProcessError(1, cmd, stderr="Cannot connect to the daemon\n")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr("wip_deploy.runtime.shutil.which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr("wip_deploy.nuke.subprocess.run", fake_run)
+        root = tmp_path / ".wip-deploy"
+        podman = self._install_dir(root, "default")
+        docker = self._install_dir(root, "on-docker")
+        (docker / "deployment.deployer-state").write_text(
+            '{"deployment": {"spec": {"target": "compose", "runtime": "docker"}}}'
+        )
+
+        report = nuke_purge_all(remove_data=True, install_root=root, dry_run=dry_run)
+
+        assert report.not_checked == [
+            "docker containers, volumes, networks (Cannot connect to the daemon)"
+        ]
+        assert report.state_files_removed == [podman / "deployment.deployer-state"]
+        assert (docker / "deployment.deployer-state").exists()
 
     def test_purge_all_without_remove_data_keeps_state(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
