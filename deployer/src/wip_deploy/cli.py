@@ -99,6 +99,7 @@ from wip_deploy.spec.deployment import (
     K8sCluster,
     Runtime,
     SpecAPIKey,
+    email_key,
 )
 from wip_deploy.spec.validators import validate_all
 from wip_deploy.tls_trust import Untrusted, anchor_from_cluster
@@ -5507,7 +5508,7 @@ def user_add(
             err=True,
         )
         raise typer.Exit(2)
-    clash = next((u for u in users if u.email == email), None)
+    clash = next((u for u in users if email_key(u.email) == email_key(email)), None)
     if clash is not None:
         typer.echo(
             f"error: email {email!r} is already used by user "
@@ -5798,7 +5799,7 @@ def user_import(
         )
     )
     declared = {u.username: u for u in deployment.spec.auth.users}
-    emails = {u.email: u.username for u in deployment.spec.auth.users}
+    emails = {email_key(u.email): u.username for u in deployment.spec.auth.users}
 
     errors: list[str] = []
     skipped: list[str] = []
@@ -5821,9 +5822,9 @@ def user_import(
         seen.add(username)
         if not is_bcrypt_hash(e["hash"]):
             errors.append(f"{where}: hash is not a bcrypt hash")
-        if e["email"] in emails:
+        if email_key(e["email"]) in emails:
             errors.append(f"{where}: email {e['email']!r} is already used by "
-                          f"{emails[e['email']]!r}")
+                          f"{emails[email_key(e['email'])]!r}")
         groups = e["groups"] or mapped.get(username) or default_groups
         if not groups:
             errors.append(f"{where}: no groups — give it a groups column (CSV) "
@@ -5839,7 +5840,7 @@ def user_import(
             errors.append(f"{where}: {'.'.join(str(p) for p in first['loc'])} — "
                           f"{first['msg']}")
             continue
-        emails[user.email] = username
+        emails[email_key(user.email)] = username
         new_users.append(user)
         hashes[username] = e["hash"]
         if e["user_id"] and e["user_id"] != f"{username}-001":

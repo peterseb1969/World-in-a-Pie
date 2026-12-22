@@ -83,6 +83,16 @@ class TestUserAddGuards:
         assert result.exit_code == 2
         assert "admin" in result.output  # names the clashing user
 
+    def test_duplicate_email_in_other_case_refused(self, tmp_path: Path) -> None:
+        # Dex compares static users' emails without case; so does the spec.
+        result = _invoke(
+            _install(tmp_path),
+            "user", "add", "admin2",
+            "--email", "Admin@WIP.local", "--group", "wip-admins",
+        )
+        assert result.exit_code == 2
+        assert "already used by user 'admin'" in result.output
+
     def test_invalid_email_refused(self, tmp_path: Path) -> None:
         result = _invoke(
             _install(tmp_path),

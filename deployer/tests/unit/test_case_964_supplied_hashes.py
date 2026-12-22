@@ -236,6 +236,20 @@ class TestUserImport:
         mutate.assert_not_called()
         assert not (tmp_path / "secrets" / "dex-password-alice.bcrypt").exists()
 
+    def test_emails_clash_without_case(self, tmp_path: Path) -> None:
+        # Against a declared user, and within the file.
+        install = _install(tmp_path)
+        config = _dex_config(
+            tmp_path, _entry("frank", email="ADMIN@wip.local"),
+            _entry("gina", email="gina@example.com"), _entry("hal", email="Gina@Example.com"),
+        )
+        with patch("wip_deploy.cli._apply_and_persist_mutation") as mutate:
+            result = _invoke(install, "user", "import", str(config), "--group", "wip-viewers")
+        assert result.exit_code == 2
+        assert "'ADMIN@wip.local' is already used by 'admin'" in result.output
+        assert "'Gina@Example.com' is already used by 'gina'" in result.output
+        mutate.assert_not_called()
+
     def test_a_user_without_groups_is_named(self, tmp_path: Path) -> None:
         install = _install(tmp_path)
         with patch("wip_deploy.cli._apply_and_persist_mutation") as mutate:
