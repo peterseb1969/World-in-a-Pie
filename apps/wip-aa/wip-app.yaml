@@ -20,14 +20,6 @@ spec:
       settings:
         description: "AuthorAssist app data (bootstrap created)"
         deletion_mode: full
-    # The writer's choice of AI models, one document. The app reads the name
-    # from SETTINGS_NAMESPACE (default aa-settings) and creates it under its
-    # own key; it never deletes settings, so deletion_mode stays retain.
-    - role: settings
-      name: aa-settings
-      env: SETTINGS_NAMESPACE
-      settings:
-        description: "AuthorAssist app settings (bootstrap created)"
   image:
     name: wip-aa
     # App lives in its own repo (WIP-AA); its "Build & Push Image" workflow
@@ -36,7 +28,7 @@ spec:
     # if-not-present caches by tag. The app is served at the root of its
     # own origin. The --app-source dev flow builds from
     # WIP-AA/Dockerfile.dev and ignores this tag.
-    tag: 20261206a
+    tag: 20261222a
 
   ports:
     - {name: http, container_port: 3014}
@@ -60,6 +52,11 @@ spec:
       # start, ahead of ANTHROPIC_API_KEY, so it survives a restart. The
       # path lies on the `settings` volume below.
       - {name: ANTHROPIC_API_KEY_FILE, source: {literal: /data/anthropic-key}}
+      # Settings -> AI models: the providers and the model per use, as one
+      # JSON file, and one key file per provider whose key was typed there.
+      # Without them a save or a typed key lasts until the next restart.
+      - {name: AI_SETTINGS_FILE, source: {literal: /data/ai-settings.json}}
+      - {name: AI_KEYS_DIR, source: {literal: /data/ai-keys}}
       # CASE-375: the query agent uses the MCP client; without MCP_URL it
       # falls back to spawning `python -m wip_mcp` via stdio, which fails
       # inside a Node.js container (no Python). Same literal shape as
@@ -68,7 +65,8 @@ spec:
       - {name: MCP_TRANSPORT, source: {literal: "http"}}
 
   # Small writable volume for state the app keeps outside WIP: the
-  # Anthropic key set at runtime (ANTHROPIC_API_KEY_FILE).
+  # Anthropic key set at runtime (ANTHROPIC_API_KEY_FILE), the AI model
+  # settings (AI_SETTINGS_FILE) and other providers' keys (AI_KEYS_DIR).
   storage:
     - {name: settings, mount_path: /data, size: 16Mi}
 
