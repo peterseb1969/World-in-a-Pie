@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from reporting_sync.metrics import metrics
 from reporting_sync.models import SyncStatus
 from reporting_sync.worker import SyncWorker
 
@@ -642,6 +643,26 @@ class TestMessageAckNak:
         msg.nak.assert_awaited_once()
         msg.ack.assert_not_awaited()
         assert worker.status.events_failed == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("event_type,handler", [
+        ("template.created", "_process_template_event"),
+        ("terminology.created", "_process_terminology_event"),
+        ("term.created", "_process_term_event"),
+        ("term_relation.created", "_process_term_relation_event"),
+        ("other.created", None),
+    ])
+    @pytest.mark.parametrize("fails", [False, True])
+    async def test_every_finished_message_moves_the_stall_clock(
+        self, worker, monkeypatch, event_type, handler, fails,
+    ):
+        """Not only document events: a long terminology import is work."""
+        monkeypatch.setattr(metrics, "last_event_at", None)
+        if handler is not None:
+            effect = {"side_effect": RuntimeError("x")} if fails else {"return_value": True}
+            monkeypatch.setattr(worker, handler, AsyncMock(**effect))
+        await worker._process_message(_make_nats_message({"event_type": event_type}))
+        assert metrics.last_event_at is not None
 
     @pytest.mark.asyncio
     async def test_invalid_json_acks_message(self, worker):

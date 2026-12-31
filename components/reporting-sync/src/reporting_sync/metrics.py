@@ -50,7 +50,7 @@ class MetricsCollector:
         self._rate_window: tuple[int, int] = (0, 0)
         # Failed PostgreSQL probes in a row, as of the previous alert check.
         self._postgres_misses = 0
-        # When a check first saw messages waiting; None while none wait.
+        # The check the current wait is counted from; None while none wait.
         self._waiting_since: datetime | None = None
         self._last_events_count = 0
         self._last_events_time = datetime.now(UTC)
@@ -134,6 +134,11 @@ class MetricsCollector:
         self.events_processed += 1  # Still counts as processed
         self.last_event_at = datetime.now(UTC)
         logger.debug(f"Event skipped for {template_value}: {reason}")
+
+    def record_message_finished(self) -> None:
+        """The worker is done with a message of any type, whatever the
+        outcome. The document counters above cover document events only."""
+        self.last_event_at = datetime.now(UTC)
 
     def get_latency_stats(self) -> LatencyStats:
         """Calculate latency statistics from samples."""
@@ -334,15 +339,15 @@ class MetricsCollector:
     def _stall_alert(
         self, consumer_info: ConsumerInfo | None, thresholds: AlertThresholds,
     ) -> Alert | None:
-        """Stalled means messages wait and none is processed. With none
+        """Stalled means messages wait and the worker finishes none. With none
         waiting the service is idle; without the consumer's state it is
         unknown, and the alert stays as it is."""
-        if consumer_info is None or self.last_event_at is None:
+        if consumer_info is None:
             return None
         pending = consumer_info.pending_messages + consumer_info.ack_pending
-        seconds = self._seconds_stalled(pending, self.last_event_at)
-        waited = f"{pending} message(s) waiting, none processed for {int(seconds)}s"
-        details = {"seconds_since_event": seconds}
+        seconds = self._seconds_stalled(pending)
+        waited = f"{pending} message(s) waiting, none finished for {int(seconds)}s"
+        details = {"seconds_stalled": seconds, "pending_messages": pending}
         return self._tiered_alert(
             AlertType.PROCESSING_STALLED, seconds,
             thresholds.stall_critical_seconds, thresholds.stall_warning_seconds,
@@ -350,18 +355,19 @@ class MetricsCollector:
             warning=(f"Processing may be stalled: {waited}", details),
         )
 
-    def _seconds_stalled(self, pending: int, last_event_at: datetime) -> float:
-        """How long messages have waited with none processed; 0 with none
-        waiting. Counted from the later of the last event and the first check
-        that saw them wait, so the first message after a quiet hour is not
-        an hour late."""
+    def _seconds_stalled(self, pending: int) -> float:
+        """How long messages have waited with none finished; 0 with none
+        waiting. Counted from the first check that saw them wait, and again
+        from the check that sees the worker finished one since: what waits
+        now may have arrived a moment ago."""
         if pending == 0:
             self._waiting_since = None
             return 0.0
         now = datetime.now(UTC)
-        if self._waiting_since is None:
-            self._waiting_since = now
-        return (now - max(self._waiting_since, last_event_at)).total_seconds()
+        since = self._waiting_since
+        if since is None or (self.last_event_at is not None and self.last_event_at > since):
+            self._waiting_since = since = now
+        return (now - since).total_seconds()
 
     def _postgres_up(self, probe_ok: bool, advance_window: bool) -> bool:
         """PostgreSQL counts as down only after POSTGRES_MISSES_TO_ALERT failed

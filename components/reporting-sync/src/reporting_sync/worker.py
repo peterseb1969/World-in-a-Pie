@@ -959,6 +959,10 @@ class SyncWorker:
                 event = json.loads(msg.data.decode())
             await self._nak_or_record_drop(msg, event, str(e))
 
+        finally:
+            # Whatever its type and outcome: the worker is not stalled.
+            metrics.record_message_finished()
+
     # Bounded ring of recent terminal drops kept on the status object.
     _RECENT_DROPS_MAX = 20
 

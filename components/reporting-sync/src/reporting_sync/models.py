@@ -434,7 +434,7 @@ class AlertThresholds(StrictModel):
         default=20.0, description="% of events failed since the previous check, for critical"
     )
 
-    # Processing stalled (seconds since last event)
+    # Processing stalled (seconds messages wait while the worker finishes none)
     stall_warning_seconds: int = Field(default=300, description="Seconds for stall warning")
     stall_critical_seconds: int = Field(default=600, description="Seconds for stall critical")
 

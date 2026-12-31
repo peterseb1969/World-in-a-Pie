@@ -536,26 +536,27 @@ def _stalls(alerts: list) -> list:
     return [a for a in alerts if a.alert_type == AlertType.PROCESSING_STALLED]
 
 
-def _quiet_for(collector: MetricsCollector, seconds: int, *, waiting: int) -> None:
-    """The last event and the first sight of waiting messages lie this far back."""
-    now = datetime.now(UTC)
-    collector.last_event_at = now - timedelta(seconds=seconds)
-    collector._waiting_since = now - timedelta(seconds=waiting)
+def _stuck_for(collector: MetricsCollector, seconds: int) -> None:
+    """Messages were first seen waiting this long ago; the worker has
+    finished none since."""
+    since = datetime.now(UTC) - timedelta(seconds=seconds)
+    collector._waiting_since = since
+    collector.last_event_at = since - timedelta(seconds=1)
 
 
 class TestCheckAlertsProcessingStalled:
-    """Stalled means messages wait and none is processed."""
+    """Stalled means messages wait and the worker finishes none."""
 
     @pytest.mark.asyncio
     async def test_stall_warning(self, collector: MetricsCollector):
-        _quiet_for(collector, 350, waiting=350)
+        _stuck_for(collector, 350)
         [stall] = _stalls(await collector.check_alerts(_waiting(3), True, True))
         assert stall.severity == AlertSeverity.WARNING
 
     @pytest.mark.asyncio
     async def test_stall_critical(self, collector: MetricsCollector):
         """Delivered but unacknowledged messages wait too."""
-        _quiet_for(collector, 700, waiting=700)
+        _stuck_for(collector, 700)
         [stall] = _stalls(await collector.check_alerts(_waiting(0, ack_pending=1), True, True))
         assert stall.severity == AlertSeverity.CRITICAL
 
@@ -574,13 +575,13 @@ class TestCheckAlertsProcessingStalled:
 
     @pytest.mark.asyncio
     async def test_a_drained_queue_restarts_the_count(self, collector: MetricsCollector):
-        _quiet_for(collector, 5000, waiting=4000)
+        _stuck_for(collector, 5000)
         await collector.check_alerts(_waiting(0), True, True)
         assert _stalls(await collector.check_alerts(_waiting(1), True, True)) == []
 
     @pytest.mark.asyncio
     async def test_stall_resolves_when_event_received(self, collector: MetricsCollector):
-        _quiet_for(collector, 350, waiting=350)
+        _stuck_for(collector, 350)
         await collector.check_alerts(_waiting(3), True, True)
         assert len(collector.get_active_alerts()) == 1
         collector.last_event_at = datetime.now(UTC)
@@ -592,16 +593,36 @@ class TestCheckAlertsProcessingStalled:
     async def test_unknown_consumer_state_leaves_the_alert_as_it_is(self, collector: MetricsCollector):
         collector.last_event_at = datetime.now(UTC) - timedelta(seconds=700)
         assert _stalls(await collector.check_alerts(None, True, True)) == []
-        _quiet_for(collector, 700, waiting=700)
+        _stuck_for(collector, 700)
         await collector.check_alerts(_waiting(3), True, True)
         await collector.check_alerts(None, True, True)
         assert len(_stalls(collector.get_active_alerts())) == 1
 
     @pytest.mark.asyncio
-    async def test_no_stall_alert_when_no_events_ever(self, collector: MetricsCollector):
-        """No stall alert if no events have ever been processed (last_event_at is None)."""
-        collector.last_event_at = None
-        assert _stalls(await collector.check_alerts(_waiting(3), True, True)) == []
+    async def test_a_stall_since_the_start_is_reported(self, collector: MetricsCollector):
+        """No message finished yet: the wait alone says how long."""
+        assert collector.last_event_at is None
+        assert _stalls(await collector.check_alerts(_waiting(50), True, True)) == []
+        collector._waiting_since -= timedelta(seconds=700)
+        [stall] = _stalls(await collector.check_alerts(_waiting(50), True, True))
+        assert stall.severity == AlertSeverity.CRITICAL
+        assert stall.details["pending_messages"] == 50
+        assert 700 <= stall.details["seconds_stalled"] < 710
+
+    @pytest.mark.asyncio
+    async def test_a_worker_that_finishes_messages_is_not_stalled(self, collector: MetricsCollector):
+        """However long a backlog lasts."""
+        _stuck_for(collector, 5000)
+        collector.record_message_finished()
+        assert _stalls(await collector.check_alerts(_waiting(50), True, True)) == []
+
+    @pytest.mark.asyncio
+    async def test_an_old_wait_that_was_worked_off_unseen_does_not_count(self, collector: MetricsCollector):
+        """No check ran while the queue drained (alerting was off, say). An
+        hour later one new message waits: it has only just arrived."""
+        _stuck_for(collector, 7200)
+        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=3600)
+        assert _stalls(await collector.check_alerts(_waiting(1), True, True)) == []
 
 
 # =========================================================================
@@ -732,7 +753,7 @@ class TestAlertResolution:
     @pytest.mark.asyncio
     async def test_multiple_alert_types_simultaneously(self, collector: MetricsCollector):
         """Multiple different alert conditions can fire in one check."""
-        _quiet_for(collector, 700, waiting=700)
+        _stuck_for(collector, 700)
         collector.events_processed = 75
         collector.events_failed = 25  # 25% error rate
 
