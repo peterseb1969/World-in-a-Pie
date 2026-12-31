@@ -380,10 +380,15 @@ def _master_key_holders(
     try:
         if deployment.spec.target == "k8s":
             for app in enabled:
-                path = install_dir / "services" / f"{app}.yaml"
-                if not path.exists():
-                    continue
-                for doc in yaml.safe_load_all(path.read_text()):
+                # An app with storage renders as a StatefulSet under
+                # infrastructure/, any other app under services/.
+                paths = [
+                    p for folder in ("services", "infrastructure")
+                    if (p := install_dir / folder / f"{app}.yaml").exists()
+                ]
+                if not paths:
+                    return None
+                for doc in (d for p in paths for d in yaml.safe_load_all(p.read_text())):
                     for container in _containers(doc):
                         for env in container.get("env") or []:
                             ref = ((env.get("valueFrom") or {}).get("secretKeyRef") or {})

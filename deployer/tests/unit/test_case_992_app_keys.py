@@ -364,6 +364,33 @@ def test_a_render_handing_an_app_the_master_key_fails(
     assert "cook render(s) WIP_API_KEY from the master key" in result.message
 
 
+STORAGE = {"storage": [{"name": "settings", "mount_path": "/data", "size": "16Mi"}]}
+
+
+def test_an_app_with_storage_is_read_on_k8s(discovery: Discovery, tmp_path: Path) -> None:
+    """Storage renders the app as a StatefulSet under infrastructure/. Its
+    key is read there: named for a privileged app, refused for any other."""
+    console = _app(discovery, "console", **MASTER, **STORAGE)
+    d = _write("k8s", discovery, [console], tmp_path)
+    assert (tmp_path / "infrastructure" / "console.yaml").exists()
+    result = check_rendered_master_key(tmp_path, d, [console])
+    assert result.passed, result.message
+    assert result.message == "master key held by: console"
+
+    result = check_rendered_master_key(tmp_path, d, [_app(discovery, "console", **STORAGE)])
+    assert not result.passed
+    assert "console render(s) WIP_API_KEY from the master key" in result.message
+
+
+def test_an_enabled_app_without_a_rendered_file_fails_on_k8s(
+    discovery: Discovery, tmp_path: Path,
+) -> None:
+    cook = _app(discovery, "cook")
+    d = _write("k8s", discovery, [cook], tmp_path)
+    (tmp_path / "services" / "cook.yaml").unlink()
+    assert not check_rendered_master_key(tmp_path, d, [cook]).passed
+
+
 def test_app_keys_reads_each_apps_secret_and_scope(discovery: Discovery, tmp_path: Path) -> None:
     apps = [_app(discovery, "console", **MASTER), _app(discovery, "cook")]
     d = _write("compose", discovery, apps, tmp_path)
