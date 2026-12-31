@@ -8,6 +8,7 @@ tests can run without infrastructure.
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncpg
 import httpx
 import pytest
 
@@ -720,6 +721,24 @@ class TestEveryMessageIsCountedOnce:
         await worker._process_message(_make_nats_message(_make_document_event()))
         assert (counts.events_processed, counts.events_failed) == (processed, failed)
         assert counts.get_errors_by_type() == ({"insert_error": 1} if failed else {})
+
+    @pytest.mark.asyncio
+    async def test_a_namespace_deleted_while_its_rows_are_written_is_a_skip(
+        self, worker, mock_pool, monkeypatch, counts,
+    ):
+        """The write misses the table and re-ensuring it meets the deletion."""
+        monkeypatch.setattr(worker, "_fetch_template", AsyncMock(return_value=_make_template()))
+        monkeypatch.setattr(worker, "_write_rows", AsyncMock(side_effect=asyncpg.UndefinedTableError("gone")))
+        monkeypatch.setattr(worker.schema_manager, "forget_ensured_table", MagicMock())
+        monkeypatch.setattr(
+            worker.schema_manager, "ensure_table_for_template",
+            AsyncMock(side_effect=['"wip"."doc_x"', NamespaceDeletedError("wip")]),
+        )
+        msg = _make_nats_message(_make_document_event())
+        await worker._process_message(msg)
+        msg.ack.assert_awaited_once()
+        assert (counts.events_processed, counts.events_failed) == (1, 0)
+        assert worker.status.events_skipped_deleted_namespace == 1
 
     @pytest.mark.asyncio
     async def test_a_short_burst_that_is_dropped_raises_the_error_rate_alert(self, worker, monkeypatch, counts):

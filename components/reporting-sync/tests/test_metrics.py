@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from reporting_sync.metrics import MetricsCollector
+from reporting_sync.metrics import ERROR_RATE_QUIET_SECONDS, MetricsCollector
 from reporting_sync.models import (
     AlertConfig,
     AlertSeverity,
@@ -624,6 +624,19 @@ class TestCheckAlertsProcessingStalled:
         assert stall.severity == AlertSeverity.CRITICAL
 
     @pytest.mark.asyncio
+    async def test_a_message_dropped_long_ago_does_not_wait(self, collector: MetricsCollector):
+        """JetStream keeps one that was nak'd on its last try among the
+        unacknowledged and redelivered for good."""
+        _stuck_for(collector, 700)
+        left = _waiting(0, ack_pending=2)
+        left.redelivered = 2
+        assert _stalls(await collector.check_alerts(left, True, True)) == []
+        _stuck_for(collector, 700)
+        left.ack_pending = 3  # one on its first try, stuck
+        [stall] = _stalls(await collector.check_alerts(left, True, True))
+        assert stall.details["pending_messages"] == 1
+
+    @pytest.mark.asyncio
     async def test_an_old_wait_that_was_worked_off_unseen_does_not_count(self, collector: MetricsCollector):
         """No check ran while the queue drained (alerting was off, say). An
         hour later one new message waits: it has only just arrived."""
@@ -820,6 +833,40 @@ async def test_error_rate_is_over_the_events_since_the_previous_check():
     collector.events_processed += 100  # clean again
     await collector.check_alerts(None, True, True)
     assert AlertType.ERROR_RATE.value not in collector._active_alerts
+
+
+@pytest.mark.asyncio
+async def test_an_error_rate_alert_ends_after_a_quiet_time():
+    """One try fails, its retry succeeds, nothing else arrives. The alert
+    stays long enough to be seen, then goes without a new event."""
+    collector = MetricsCollector()
+    collector.events_processed, collector.events_failed = 1, 1
+    [alert] = await collector.check_alerts(None, True, True)
+    assert (alert.alert_type, alert.severity) == (AlertType.ERROR_RATE, AlertSeverity.CRITICAL)
+
+    collector._rate_seen_at -= timedelta(seconds=ERROR_RATE_QUIET_SECONDS - 60)
+    await collector.check_alerts(None, True, True)
+    assert collector.get_active_alerts() == [alert]
+
+    collector._rate_seen_at -= timedelta(seconds=60)
+    # A manual check only looks.
+    await collector.check_alerts(None, True, True, advance_window=False)
+    assert collector.get_active_alerts() == [alert]
+    assert await collector.check_alerts(None, True, True) == []
+    assert collector.get_active_alerts() == []
+    assert collector.get_resolved_alerts() == [alert]
+
+
+@pytest.mark.asyncio
+async def test_failures_that_go_on_keep_the_error_rate_alert():
+    """The quiet time counts from the last event, not from the alert."""
+    collector = MetricsCollector()
+    for _ in range(3):
+        collector.events_failed += 1
+        await collector.check_alerts(None, True, True)
+        collector._rate_seen_at -= timedelta(seconds=ERROR_RATE_QUIET_SECONDS - 60)
+        await collector.check_alerts(None, True, True)
+        assert len(collector.get_active_alerts()) == 1
 
 
 @pytest.mark.asyncio

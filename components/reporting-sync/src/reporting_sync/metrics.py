@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 # rather than probing, so a NATS loss alerts at once.
 POSTGRES_MISSES_TO_ALERT = 2
 
+# How long an error-rate alert stays up once no more events arrive: long
+# enough for a status check every five minutes to see it, not for ever.
+ERROR_RATE_QUIET_SECONDS = 600
+
 
 class MetricsCollector:
     """Collects and calculates metrics for the sync service."""
@@ -48,6 +52,8 @@ class MetricsCollector:
         self.events_failed = 0
         # (processed, failed) at the previous alert check: the error-rate window.
         self._rate_window: tuple[int, int] = (0, 0)
+        # When the alert loop last saw new events in that window.
+        self._rate_seen_at = self.started_at
         # Failed PostgreSQL probes in a row, as of the previous alert check.
         self._postgres_misses = 0
         # The check the current wait is counted from; None while none wait.
@@ -115,8 +121,7 @@ class MetricsCollector:
         error_message: str,
         namespace: str | None = None,
     ) -> None:
-        """Record a failed event. It does not move last_event_at: a worker
-        that only fails is stalled."""
+        """Record a failed event. It does not move last_event_at."""
         self.events_failed += 1
 
         # Track error type
@@ -326,27 +331,7 @@ class MetricsCollector:
 
         new_alerts.append(self._stall_alert(consumer_info, thresholds))
 
-        # Error rate: the share of the events since the previous check that
-        # failed. Lifetime counters would let a long clean history hide a
-        # failure burst, and keep an old burst alerting for ever.
-        processed = self.events_processed - self._rate_window[0]
-        failed = self.events_failed - self._rate_window[1]
-        if advance_window:
-            self._rate_window = (self.events_processed, self.events_failed)
-        if processed + failed > 0:
-            error_rate = (failed / (processed + failed)) * 100
-            new_alerts.append(self._tiered_alert(
-                AlertType.ERROR_RATE, error_rate,
-                thresholds.error_rate_critical, thresholds.error_rate_warning,
-                critical=(
-                    f"Error rate critical: {error_rate:.1f}%",
-                    {"error_rate": error_rate, "threshold": thresholds.error_rate_critical},
-                ),
-                warning=(
-                    f"Error rate elevated: {error_rate:.1f}%",
-                    {"error_rate": error_rate, "threshold": thresholds.error_rate_warning},
-                ),
-            ))
+        new_alerts.append(self._error_rate_alert(thresholds, advance_window))
 
         raised = [a for a in new_alerts if a is not None]
         # Send webhook notifications for new alerts
@@ -354,15 +339,50 @@ class MetricsCollector:
             await self._send_webhook_notifications(raised)
         return raised
 
+    def _error_rate_alert(self, thresholds: AlertThresholds, advance_window: bool) -> Alert | None:
+        """The share of the events since the previous check that failed.
+        Lifetime counters would let a long clean history hide a failure burst,
+        and keep an old burst alerting for ever. So would a window without
+        events: an active alert ends once ERROR_RATE_QUIET_SECONDS pass
+        without one."""
+        processed = self.events_processed - self._rate_window[0]
+        failed = self.events_failed - self._rate_window[1]
+        now = datetime.now(UTC)
+        if processed + failed == 0:
+            if advance_window and (now - self._rate_seen_at).total_seconds() >= ERROR_RATE_QUIET_SECONDS:
+                self._resolve_alert(AlertType.ERROR_RATE)
+            return None
+        if advance_window:
+            self._rate_window = (self.events_processed, self.events_failed)
+            self._rate_seen_at = now
+        error_rate = (failed / (processed + failed)) * 100
+        return self._tiered_alert(
+            AlertType.ERROR_RATE, error_rate,
+            thresholds.error_rate_critical, thresholds.error_rate_warning,
+            critical=(
+                f"Error rate critical: {error_rate:.1f}%",
+                {"error_rate": error_rate, "threshold": thresholds.error_rate_critical},
+            ),
+            warning=(
+                f"Error rate elevated: {error_rate:.1f}%",
+                {"error_rate": error_rate, "threshold": thresholds.error_rate_warning},
+            ),
+        )
+
     def _stall_alert(
         self, consumer_info: ConsumerInfo | None, thresholds: AlertThresholds,
     ) -> Alert | None:
         """Stalled means messages wait and the worker deals with none. With none
         waiting the service is idle; without the consumer's state it is
-        unknown, and the alert stays as it is."""
+        unknown, and the alert stays as it is.
+
+        An unacknowledged message that was redelivered does not count: one
+        dropped by an earlier version stays among them for ever, and a new
+        one is retried or dropped within seconds, which the error rate sees."""
         if consumer_info is None:
             return None
-        pending = consumer_info.pending_messages + consumer_info.ack_pending
+        first_tries = max(0, consumer_info.ack_pending - consumer_info.redelivered)
+        pending = consumer_info.pending_messages + first_tries
         seconds = self._seconds_stalled(pending)
         waited = f"{pending} message(s) waiting, none processed for {int(seconds)}s"
         details = {"seconds_stalled": seconds, "pending_messages": pending}

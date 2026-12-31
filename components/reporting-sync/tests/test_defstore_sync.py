@@ -755,6 +755,7 @@ class TestTerminalDropVisibility:
         }).encode()
         msg.ack = AsyncMock()
         msg.nak = AsyncMock()
+        msg.term = AsyncMock()
         msg.metadata.num_delivered = num_delivered
         return msg
 
@@ -770,7 +771,8 @@ class TestTerminalDropVisibility:
         drop = worker.status.recent_drops[0]
         assert drop.event_type == "terminology.created"
         assert drop.deliveries == settings.retry_attempts
-        msg.nak.assert_awaited_once()
+        msg.term.assert_awaited_once()
+        msg.nak.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_failure_before_final_delivery_is_not_a_drop(self, worker):
@@ -781,6 +783,7 @@ class TestTerminalDropVisibility:
         assert worker.status.recent_drops == []
         assert worker.status.events_failed == 1
         msg.nak.assert_awaited_once()
+        msg.term.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_mock_or_missing_metadata_treated_as_first_delivery(self, worker):

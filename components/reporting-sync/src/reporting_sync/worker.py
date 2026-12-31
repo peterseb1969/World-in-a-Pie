@@ -293,6 +293,8 @@ class SyncWorker:
             )
             return True
 
+        except NamespaceDeletedError:
+            raise  # an expected skip, which _process_message counts as one
         except Exception as e:
             metrics.record_event_failed(template_value, table_name, "insert_error", str(e), namespace)
             raise
@@ -979,9 +981,8 @@ class SyncWorker:
 
     @staticmethod
     async def _ack(msg) -> None:
-        """Acknowledge a message the worker has dealt with. Only this moves
-        the stall clock: a failed message, retried or dropped, is no
-        progress."""
+        """Acknowledge a message the worker has dealt with, then move the
+        stall clock."""
         await msg.ack()
         metrics.record_message_acked()
 
@@ -992,7 +993,7 @@ class SyncWorker:
         self, msg, event_data: dict | None, error: str
     ) -> None:
         """Nak for redelivery — and if this was the final permitted delivery,
-        record the loss distinctly.
+        record the loss distinctly and terminate the message.
 
         JetStream stops delivering after the consumer's max_deliver, so a
         failure on that delivery means the entity is permanently absent from
@@ -1043,9 +1044,11 @@ class SyncWorker:
                 deliveries, drop.event_type, entity_id or "?", namespace, error,
             )
 
-        # Nak either way: on the final delivery JetStream will not redeliver
-        # regardless — the nak just releases the message state promptly.
-        await msg.nak(delay=settings.retry_delay_ms / 1000)
+            # A nak would leave it in the consumer's num_ack_pending for good:
+            # JetStream neither redelivers it nor lets it go.
+            await msg.term()
+        else:
+            await msg.nak(delay=settings.retry_delay_ms / 1000)
         self.status.events_failed += 1
 
     async def start(self) -> None:

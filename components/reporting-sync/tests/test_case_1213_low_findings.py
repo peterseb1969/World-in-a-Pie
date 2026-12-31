@@ -244,6 +244,9 @@ async def test_a_dropped_relation_event_names_its_namespace():
     await worker._nak_or_record_drop(msg, event, "boom")
     drop = status.recent_drops[-1]
     assert (drop.entity_id, drop.namespace) == ("S", "ns-a")
+    # Terminated, not nak'd: a nak on the last try leaves it unacknowledged.
+    msg.term.assert_awaited_once()
+    msg.nak.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

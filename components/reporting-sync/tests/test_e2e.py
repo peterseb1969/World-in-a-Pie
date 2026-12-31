@@ -9,9 +9,15 @@ Requires both POSTGRES_TEST_URI and NATS_TEST_URL env vars.
 """
 
 import json
+from datetime import timedelta
+from unittest.mock import AsyncMock
 
+from nats.js.api import AckPolicy, ConsumerConfig
+
+from reporting_sync.config import settings
 from reporting_sync.main import init_postgres_schema
-from reporting_sync.models import SyncStatus
+from reporting_sync.metrics import ERROR_RATE_QUIET_SECONDS, MetricsCollector
+from reporting_sync.models import AlertType, ConsumerInfo, SyncStatus
 from reporting_sync.worker import SyncWorker
 
 from .conftest import requires_e2e
@@ -646,3 +652,50 @@ class TestWorkerStatusTracking:
 
         assert status.events_processed == 1
         assert status.last_event_processed is not None
+
+    async def test_a_dropped_event_alerts_and_the_alert_ends(self, pg_pool, nats_client, monkeypatch):
+        """CASE-1687, with a real consumer: every try of one event fails, it
+        is dropped, and nothing else arrives. The error-rate alert reports it
+        and ends after the quiet time, and NATS no longer counts the message
+        as waiting, so no stall alert follows."""
+        nc, js, stream_name = nats_client
+        metrics = MetricsCollector()
+        monkeypatch.setattr("reporting_sync.worker.metrics", metrics)
+        monkeypatch.setattr(settings, "retry_delay_ms", 100)
+        status = SyncStatus(running=False, connected_to_nats=True, connected_to_postgres=True)
+        worker = SyncWorker(nc, js, pg_pool, status)
+        monkeypatch.setattr(worker, "_process_term_event", AsyncMock(side_effect=RuntimeError("down")))
+
+        durable = "test-e2e-drop"
+        sub = await js.pull_subscribe(
+            "wip.>", durable=durable, stream=stream_name,
+            config=ConsumerConfig(
+                durable_name=durable, ack_policy=AckPolicy.EXPLICIT,
+                max_deliver=settings.retry_attempts, ack_wait=30,
+            ),
+        )
+        await js.publish("wip.terms", make_event("term.created", "term", {"term_id": "T", "namespace": "test"}))
+        for _ in range(settings.retry_attempts):
+            [msg] = await sub.fetch(batch=1, timeout=5)
+            await worker._process_message(msg)
+        assert status.events_dropped == 1
+        assert metrics.events_failed == settings.retry_attempts
+
+        async def check() -> list[AlertType]:
+            info = await js.consumer_info(stream_name, durable)
+            consumer = ConsumerInfo(
+                stream_name=stream_name, consumer_name=durable,
+                pending_messages=info.num_pending or 0, ack_pending=info.num_ack_pending or 0,
+            )
+            await metrics.check_alerts(consumer, True, True)
+            return [a.alert_type for a in metrics.get_active_alerts()]
+
+        assert await check() == [AlertType.ERROR_RATE]
+        await nc.flush()
+        info = await js.consumer_info(stream_name, durable)
+        assert (info.num_pending, info.num_ack_pending) == (0, 0)
+        # Much later, with nothing new.
+        metrics._rate_seen_at -= timedelta(seconds=ERROR_RATE_QUIET_SECONDS)
+        if metrics._waiting_since is not None:
+            metrics._waiting_since -= timedelta(seconds=ERROR_RATE_QUIET_SECONDS)
+        assert await check() == []
