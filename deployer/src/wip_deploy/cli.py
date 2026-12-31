@@ -7217,7 +7217,8 @@ def nuke(
     if remove_secrets:
         typer.echo(
             typer.style(
-                f"  + secrets dir will be removed: {target_secrets} ({secrets_source})",
+                f"  + secrets dir will be removed: {target_secrets} ({secrets_source}), "
+                "and the rendered files that hold secret values",
                 fg=typer.colors.YELLOW,
             )
         )
@@ -7292,6 +7293,10 @@ def _echo_nuke_result(report: NukeReport) -> None:
     incomplete = report.failed or report.not_checked
     color = typer.colors.YELLOW if incomplete else typer.colors.GREEN
     mark = "!" if incomplete else "✓"
+    if report.secret_files_removed:
+        typer.echo("  rendered secret files:")
+        for path in report.secret_files_removed:
+            typer.echo(f"    {path}")
     typer.echo(typer.style(f"{mark} {prefix}{report.summary()}", fg=color))
 
 
@@ -7392,10 +7397,6 @@ def _nuke_purge_all(
     if report.secrets_dirs_removed:
         typer.echo(
             f"  secrets:    {', '.join(str(p) for p in report.secrets_dirs_removed)}"
-        )
-    if report.secret_files_removed:
-        typer.echo(
-            f"  rendered:   {', '.join(str(p) for p in report.secret_files_removed)}"
         )
     if report.state_files_removed:
         typer.echo(

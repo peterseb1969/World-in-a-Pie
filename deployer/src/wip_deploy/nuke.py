@@ -29,6 +29,7 @@ empty copy of the old spec. Without `remove_data` the state stays, so
 
 from __future__ import annotations
 
+import json
 import shlex
 import shutil
 import subprocess
@@ -666,15 +667,34 @@ def _wip_pods(pods: list[str], install_dirs: list[Path]) -> list[str]:
 def _remove_secrets_dirs(
     install_dirs: list[Path], report: NukeReport, *, dry_run: bool,
 ) -> list[Path]:
-    removed = []
+    """Remove every install's secret store: `<install>/secrets`, and the
+    place its saved spec records when that is another one. Runs before the
+    saved specs go."""
+    stores: list[Path] = []
     for child in install_dirs:
-        secrets_dir = child / "secrets"
-        if secrets_dir.is_dir():
-            if dry_run or _remove_tree(secrets_dir):
-                removed.append(secrets_dir)
+        stores += [child / "secrets", *_recorded_secrets_dir(child, report)]
+    removed = []
+    for store in dict.fromkeys(stores):
+        if store.is_dir():
+            if dry_run or _remove_tree(store):
+                removed.append(store)
             else:
-                report.failed.append(f"secrets dir {secrets_dir}")
+                report.failed.append(f"secrets dir {store}")
     return removed
+
+
+def _recorded_secrets_dir(install_dir: Path, report: NukeReport) -> list[Path]:
+    """The secret store `install_dir`'s saved spec records, if any. A spec
+    that cannot be read may name a store elsewhere: `not_checked` says so."""
+    state = next((install_dir / n for n in STATE_FILENAMES if (install_dir / n).is_file()), None)
+    if state is None:
+        return []
+    try:
+        location = json.loads(state.read_text())["deployment"]["spec"]["secrets"].get("location")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        report.not_checked.append(f"a secrets dir outside {install_dir} (its saved spec cannot be read)")
+        return []
+    return [Path(location)] if location else []
 
 
 # ────────────────────────────────────────────────────────────────────

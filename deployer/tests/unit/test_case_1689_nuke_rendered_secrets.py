@@ -7,12 +7,14 @@ target and fails when a file holding a secret value is not named there.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from wip_deploy.build import BuildInputs, build_deployment
+from wip_deploy.cli import _echo_nuke_result
 from wip_deploy.discovery import Discovery, discover
 from wip_deploy.nuke import nuke_install_dir, nuke_k8s_install_dir, nuke_purge_all
 from wip_deploy.renderers import render_compose, render_dev_simple, render_k8s
@@ -140,3 +142,53 @@ def test_purge_all_covers_every_install(
     assert _holding_secrets(tmp_path)
     nuke_purge_all(remove_secrets=True, install_root=tmp_path)
     assert _holding_secrets(tmp_path) == set()
+
+
+def _save_spec(install: Path, store: Path) -> None:
+    install.mkdir(parents=True, exist_ok=True)
+    (install / "deployment.deployer-state").write_text(json.dumps(
+        {"deployment": {"spec": {"runtime": "podman", "secrets": {"location": str(store)}}}}
+    ))
+
+
+def test_purge_all_removes_a_store_the_saved_spec_places_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the data too: the saved spec that names the store goes last."""
+    _stub_commands(monkeypatch)
+    monkeypatch.setattr("wip_deploy.nuke._present_runtimes", lambda: [])
+    root, outside, inside = tmp_path / "root", tmp_path / "vault", tmp_path / "root" / "two" / "secrets"
+    for store in (outside, inside):
+        store.mkdir(parents=True)
+        (store / "api-key").write_text(MARK)
+    _save_spec(root / "one", outside)
+    _save_spec(root / "two", inside)
+
+    planned = nuke_purge_all(remove_secrets=True, remove_data=True, install_root=root, dry_run=True)
+    assert planned.secrets_dirs_removed == [outside, inside]
+    assert outside.exists()
+
+    report = nuke_purge_all(remove_secrets=True, remove_data=True, install_root=root)
+    assert report.secrets_dirs_removed == [outside, inside]
+    assert _holding_secrets(tmp_path) == set()
+
+
+def test_purge_all_says_when_a_saved_spec_cannot_name_its_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_commands(monkeypatch)
+    monkeypatch.setattr("wip_deploy.nuke._present_runtimes", lambda: [])
+    (tmp_path / "one").mkdir()
+    (tmp_path / "one" / "deployment.deployer-state").write_text("{not json")
+    [missed] = nuke_purge_all(remove_secrets=True, install_root=tmp_path).not_checked
+    assert str(tmp_path / "one") in missed
+
+
+def test_the_command_lists_the_files(
+    install: tuple[str, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target, root = install
+    _stub_commands(monkeypatch)
+    _echo_nuke_result(_nuke(target, root, remove_secrets=True, dry_run=True))
+    shown = capsys.readouterr().out
+    assert all(str(p) in shown for p in rendered_secret_files(root))
