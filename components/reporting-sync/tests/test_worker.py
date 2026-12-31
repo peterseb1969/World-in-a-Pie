@@ -13,6 +13,7 @@ import pytest
 
 from reporting_sync.metrics import metrics
 from reporting_sync.models import SyncStatus
+from reporting_sync.schema_manager import NamespaceDeletedError
 from reporting_sync.worker import SyncWorker
 
 # =========================================================================
@@ -646,23 +647,28 @@ class TestMessageAckNak:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("event_type,handler", [
+        ("document.created", "_process_document_event"),
         ("template.created", "_process_template_event"),
         ("terminology.created", "_process_terminology_event"),
         ("term.created", "_process_term_event"),
         ("term_relation.created", "_process_term_relation_event"),
-        ("other.created", None),
     ])
-    @pytest.mark.parametrize("fails", [False, True])
-    async def test_every_finished_message_moves_the_stall_clock(
-        self, worker, monkeypatch, event_type, handler, fails,
+    @pytest.mark.parametrize("outcome,moves", [
+        ({"return_value": True}, True),
+        ({"side_effect": NamespaceDeletedError("gone")}, True),
+        ({"return_value": False}, False),
+        ({"side_effect": RuntimeError("Template Store answered 503")}, False),
+    ])
+    async def test_an_acked_message_of_any_type_moves_the_stall_clock(
+        self, worker, monkeypatch, event_type, handler, outcome, moves,
     ):
-        """Not only document events: a long terminology import is work."""
+        """A long terminology import is work; a message that fails is not."""
         monkeypatch.setattr(metrics, "last_event_at", None)
-        if handler is not None:
-            effect = {"side_effect": RuntimeError("x")} if fails else {"return_value": True}
-            monkeypatch.setattr(worker, handler, AsyncMock(**effect))
-        await worker._process_message(_make_nats_message({"event_type": event_type}))
-        assert metrics.last_event_at is not None
+        monkeypatch.setattr(worker, handler, AsyncMock(**outcome))
+        msg = _make_nats_message({"event_type": event_type})
+        await worker._process_message(msg)
+        assert msg.ack.await_count == int(moves)
+        assert (metrics.last_event_at is not None) == moves
 
     @pytest.mark.asyncio
     async def test_invalid_json_acks_message(self, worker):

@@ -114,9 +114,9 @@ class TestRecordEventFailed:
         collector.record_event_failed(None, None, "invalid_event", "bad payload")
         assert len(collector._template_stats) == 0
 
-    def test_updates_last_event_at(self, collector: MetricsCollector):
+    def test_a_failure_is_no_progress(self, collector: MetricsCollector):
         collector.record_event_failed("person", "doc_person", "error", "msg")
-        assert collector.last_event_at is not None
+        assert collector.last_event_at is None
 
 
 # =========================================================================
@@ -538,14 +538,14 @@ def _stalls(alerts: list) -> list:
 
 def _stuck_for(collector: MetricsCollector, seconds: int) -> None:
     """Messages were first seen waiting this long ago; the worker has
-    finished none since."""
+    processed none since."""
     since = datetime.now(UTC) - timedelta(seconds=seconds)
     collector._waiting_since = since
     collector.last_event_at = since - timedelta(seconds=1)
 
 
 class TestCheckAlertsProcessingStalled:
-    """Stalled means messages wait and the worker finishes none."""
+    """Stalled means messages wait and the worker processes none."""
 
     @pytest.mark.asyncio
     async def test_stall_warning(self, collector: MetricsCollector):
@@ -600,7 +600,7 @@ class TestCheckAlertsProcessingStalled:
 
     @pytest.mark.asyncio
     async def test_a_stall_since_the_start_is_reported(self, collector: MetricsCollector):
-        """No message finished yet: the wait alone says how long."""
+        """No message processed yet: the wait alone says how long."""
         assert collector.last_event_at is None
         assert _stalls(await collector.check_alerts(_waiting(50), True, True)) == []
         collector._waiting_since -= timedelta(seconds=700)
@@ -610,11 +610,18 @@ class TestCheckAlertsProcessingStalled:
         assert 700 <= stall.details["seconds_stalled"] < 710
 
     @pytest.mark.asyncio
-    async def test_a_worker_that_finishes_messages_is_not_stalled(self, collector: MetricsCollector):
+    async def test_a_worker_that_processes_messages_is_not_stalled(self, collector: MetricsCollector):
         """However long a backlog lasts."""
         _stuck_for(collector, 5000)
-        collector.record_message_finished()
+        collector.record_message_acked()
         assert _stalls(await collector.check_alerts(_waiting(50), True, True)) == []
+
+    @pytest.mark.asyncio
+    async def test_a_worker_that_only_fails_is_stalled(self, collector: MetricsCollector):
+        _stuck_for(collector, 700)
+        collector.record_event_failed("person", "doc_person", "insert_error", "msg")
+        [stall] = _stalls(await collector.check_alerts(_waiting(5), True, True))
+        assert stall.severity == AlertSeverity.CRITICAL
 
     @pytest.mark.asyncio
     async def test_an_old_wait_that_was_worked_off_unseen_does_not_count(self, collector: MetricsCollector):

@@ -115,9 +115,9 @@ class MetricsCollector:
         error_message: str,
         namespace: str | None = None,
     ) -> None:
-        """Record a failed event."""
+        """Record a failed event. It does not move last_event_at: a worker
+        that only fails is stalled."""
         self.events_failed += 1
-        self.last_event_at = datetime.now(UTC)
 
         # Track error type
         self._errors_by_type[error_type] = self._errors_by_type.get(error_type, 0) + 1
@@ -135,9 +135,9 @@ class MetricsCollector:
         self.last_event_at = datetime.now(UTC)
         logger.debug(f"Event skipped for {template_value}: {reason}")
 
-    def record_message_finished(self) -> None:
-        """The worker is done with a message of any type, whatever the
-        outcome. The document counters above cover document events only."""
+    def record_message_acked(self) -> None:
+        """The worker has dealt with a message, of any type. The counters
+        above cover document events only."""
         self.last_event_at = datetime.now(UTC)
 
     def get_latency_stats(self) -> LatencyStats:
@@ -339,14 +339,14 @@ class MetricsCollector:
     def _stall_alert(
         self, consumer_info: ConsumerInfo | None, thresholds: AlertThresholds,
     ) -> Alert | None:
-        """Stalled means messages wait and the worker finishes none. With none
+        """Stalled means messages wait and the worker deals with none. With none
         waiting the service is idle; without the consumer's state it is
         unknown, and the alert stays as it is."""
         if consumer_info is None:
             return None
         pending = consumer_info.pending_messages + consumer_info.ack_pending
         seconds = self._seconds_stalled(pending)
-        waited = f"{pending} message(s) waiting, none finished for {int(seconds)}s"
+        waited = f"{pending} message(s) waiting, none processed for {int(seconds)}s"
         details = {"seconds_stalled": seconds, "pending_messages": pending}
         return self._tiered_alert(
             AlertType.PROCESSING_STALLED, seconds,
@@ -356,10 +356,10 @@ class MetricsCollector:
         )
 
     def _seconds_stalled(self, pending: int) -> float:
-        """How long messages have waited with none finished; 0 with none
+        """How long messages have waited with none processed; 0 with none
         waiting. Counted from the first check that saw them wait, and again
-        from the check that sees the worker finished one since: what waits
-        now may have arrived a moment ago."""
+        from the check that sees the worker processed one since: what waits
+        now may have arrived a moment ago. A failed one does not count."""
         if pending == 0:
             self._waiting_since = None
             return 0.0

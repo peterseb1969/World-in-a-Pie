@@ -934,7 +934,7 @@ class SyncWorker:
                 success = True  # Don't retry unknown events
 
             if success:
-                await msg.ack()
+                await self._ack(msg)
                 self.status.events_processed += 1
                 self.status.last_event_processed = datetime.now(UTC)
             else:
@@ -942,14 +942,14 @@ class SyncWorker:
 
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON in message: {e}")
-            await msg.ack()  # Don't retry invalid messages
+            await self._ack(msg)  # Don't retry invalid messages
             self.status.events_failed += 1
 
         except NamespaceDeletedError as e:
             # The namespace was deleted after this event was published; its
             # data is gone everywhere, and a retry would meet the same answer.
             logger.info(f"Skipping event for deleted namespace {e.namespace!r}")
-            await msg.ack()
+            await self._ack(msg)
             self.status.events_skipped_deleted_namespace += 1
 
         except Exception as e:
@@ -959,9 +959,13 @@ class SyncWorker:
                 event = json.loads(msg.data.decode())
             await self._nak_or_record_drop(msg, event, str(e))
 
-        finally:
-            # Whatever its type and outcome: the worker is not stalled.
-            metrics.record_message_finished()
+    @staticmethod
+    async def _ack(msg) -> None:
+        """Acknowledge a message the worker has dealt with. Only this moves
+        the stall clock: a failed message, retried or dropped, is no
+        progress."""
+        await msg.ack()
+        metrics.record_message_acked()
 
     # Bounded ring of recent terminal drops kept on the status object.
     _RECENT_DROPS_MAX = 20
