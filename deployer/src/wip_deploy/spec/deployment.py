@@ -172,8 +172,15 @@ class DexUser(WIPModel):
 
 
 def email_key(email: str) -> str:
-    """The form two users' emails are compared in: without case."""
-    return email.casefold()
+    """The form two users' emails are compared in: in lower case."""
+    return email.lower()
+
+
+def username_key(username: str) -> str:
+    """The form two usernames are compared in: in lower case. A username
+    names a secret file, and on a file system that ignores case (macOS) two
+    spellings are one file."""
+    return username.lower()
 
 
 def _default_dex_users() -> list[DexUser]:
@@ -389,13 +396,13 @@ class AuthSpec(WIPModel):
 
     @model_validator(mode="after")
     def users_unique(self) -> AuthSpec:
-        """One Dex user per username and per email. A username names the
-        user's password secret and Dex user id, and Dex identifies static
-        users by email, compared without case."""
-        names = [u.username for u in self.users]
-        dupes = sorted({n for n in names if names.count(n) > 1})
+        """One Dex user per username and per email, both compared without
+        case. A username names the user's password secret and Dex user id,
+        and Dex identifies static users by email."""
+        names = [username_key(u.username) for u in self.users]
+        dupes = sorted({u.username for u in self.users if names.count(username_key(u.username)) > 1})
         if dupes:
-            raise ValueError(f"duplicate usernames: {dupes}")
+            raise ValueError(f"duplicate usernames (compared without case): {dupes}")
         emails = [email_key(u.email) for u in self.users]
         dupes = sorted({u.email for u in self.users if emails.count(email_key(u.email)) > 1})
         if dupes:

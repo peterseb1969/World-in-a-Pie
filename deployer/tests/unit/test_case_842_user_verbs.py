@@ -74,6 +74,16 @@ class TestUserAddGuards:
         assert result.exit_code == 2
         assert "already declared" in result.output
 
+    def test_username_in_other_case_refused(self, tmp_path: Path) -> None:
+        # Both would name one password file where file names ignore case.
+        result = _invoke(
+            _install(tmp_path),
+            "user", "add", "Admin",
+            "--email", "someone@example.com", "--group", "wip-admins",
+        )
+        assert result.exit_code == 2
+        assert "'admin' is already declared" in result.output
+
     def test_duplicate_email_refused(self, tmp_path: Path) -> None:
         result = _invoke(
             _install(tmp_path),

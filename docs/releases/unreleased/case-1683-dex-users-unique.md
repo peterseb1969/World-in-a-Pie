@@ -9,13 +9,14 @@ packages: [wip-deploy]
 `auth.users` could hold two users with the same username, who then shared
 one password secret (`dex-password-<username>`) and one Dex user id, or two
 with the same email, which Dex uses to identify a static user. The spec now
-refuses both, naming the duplicates, and compares emails without case.
-`wip-deploy user add` and `user import` already refused a username or email
-the install declares; their email checks now ignore case too, so
-`Admin@wip.local` clashes with `admin@wip.local`.
+refuses both, naming the duplicates, and compares usernames and emails without
+case. The password secret is a file, and where file names ignore case (macOS)
+`admin` and `Admin` were one file. `wip-deploy user add` and `user import`
+already refused a username or email the install declares; they now ignore case
+too, so `Admin` clashes with `admin`.
 
 **Action:** none expected. A saved install whose users already share a
-username, or an email differing only in case, is now refused when loaded
+username or an email, or have two that differ only in case, is now refused when loaded
 ("failed to deserialize", naming the duplicates), so no verb, `user remove`
 included, can change it. Re-specify it with `wip-deploy install --name
 <install> … --reconcile`, which starts from the preset's users, then add the

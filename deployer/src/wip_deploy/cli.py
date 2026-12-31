@@ -106,6 +106,7 @@ from wip_deploy.spec.deployment import (
     Runtime,
     SpecAPIKey,
     email_key,
+    username_key,
 )
 from wip_deploy.spec.validators import validate_all
 from wip_deploy.tls_trust import Untrusted, anchor_from_cluster
@@ -5567,10 +5568,11 @@ def user_add(
     )
 
     users = deployment.spec.auth.users
-    if any(u.username == username for u in users):
+    taken = next((u.username for u in users if username_key(u.username) == username_key(username)), None)
+    if taken is not None:
         typer.echo(
-            f"error: user {username!r} is already declared on this install "
-            f"— change its groups with `wip-deploy user set-groups`, or "
+            f"error: user {taken!r} is already declared on this install "
+            f"(usernames are compared without case) — change its groups with `wip-deploy user set-groups`, or "
             f"remove it first to re-create it with a fresh password.",
             err=True,
         )
@@ -5866,6 +5868,8 @@ def user_import(
         )
     )
     declared = {u.username: u for u in deployment.spec.auth.users}
+    # Every username taken so far, as declared or as the file spells it.
+    taken = {username_key(u): u for u in declared}
     emails = {email_key(u.email): u.username for u in deployment.spec.auth.users}
 
     errors: list[str] = []
@@ -5883,9 +5887,11 @@ def user_import(
             errors.append(f"{where}: username must start with a letter or digit "
                           "and contain only letters, digits, '.', '_' or '-'")
             continue
-        if username in seen:
-            errors.append(f"{where}: username appears more than once in the file")
+        if username_key(username) in taken:
+            errors.append(f"{where}: username is already taken by "
+                          f"{taken[username_key(username)]!r} (compared without case)")
             continue
+        taken[username_key(username)] = username
         seen.add(username)
         if not is_bcrypt_hash(e["hash"]):
             errors.append(f"{where}: hash is not a bcrypt hash")

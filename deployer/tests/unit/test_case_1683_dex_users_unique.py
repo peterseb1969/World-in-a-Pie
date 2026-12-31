@@ -3,7 +3,8 @@
 A username names the user's password secret (dex-password-<username>) and
 Dex user id, and Dex identifies static users by email, so two users sharing
 either were one secret or one login for two declarations. AuthSpec refuses
-both, comparing emails without case, as the user verbs do.
+both, comparing without case, as the user verbs do: the secret is a file, and
+macOS file names ignore case.
 """
 
 from __future__ import annotations
@@ -19,8 +20,13 @@ def _user(username: str, email: str) -> DexUser:
 
 
 def test_duplicate_usernames_are_refused_by_name() -> None:
-    with pytest.raises(ValidationError, match=r"duplicate usernames: \['ann'\]"):
+    with pytest.raises(ValidationError, match=r"duplicate usernames \(compared without case\): \['ann'\]"):
         AuthSpec(mode="oidc", gateway=True, users=[_user("ann", "a@x.org"), _user("ann", "b@x.org")])
+
+
+def test_usernames_differing_only_in_case_are_one_username() -> None:
+    with pytest.raises(ValidationError, match=r"duplicate usernames .*\['Ann', 'ann'\]"):
+        AuthSpec(mode="oidc", gateway=True, users=[_user("ann", "a@x.org"), _user("Ann", "b@x.org")])
 
 
 def test_emails_differing_only_in_case_are_one_email() -> None:
