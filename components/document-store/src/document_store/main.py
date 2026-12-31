@@ -105,10 +105,12 @@ OUTBOUND_KEYS = (
 
 
 SUPERSEDED_DOCUMENT_INDEXES = (
-    # {namespace, template_id, status, created_at desc}: replaced by
-    # ns_template_status_time_doc_idx, which adds document_id (the list
-    # sort's tiebreaker) and so serves every query the old index did.
+    # {namespace, template_id, status, created_at desc}, without and with
+    # document_id: replaced by ns_template_status_time_doc_version_idx, which
+    # adds the list sort's tiebreakers (document_id, version) and so serves
+    # every query the old ones did.
     "ns_template_status_time_idx",
+    "ns_template_status_time_doc_idx",
 )
 
 

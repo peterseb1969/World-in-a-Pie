@@ -362,15 +362,18 @@ async def test_list_documents_latest_only_with_sort(client: AsyncClient, auth_he
 # ============================================================================
 
 
-def test_build_sort_clauses_appends_document_id_tiebreaker():
-    """Helper always appends ('document_id', 1) for stable pagination at ties."""
+def test_build_sort_clauses_ends_in_a_unique_key():
+    """(document_id, version) is unique, so no two rows tie."""
     from document_store.services.document_service import build_sort_clauses
 
     clauses = build_sort_clauses("updated_at", "desc")
-    assert clauses == [("updated_at", -1), ("document_id", 1)]
+    assert clauses == [("updated_at", -1), ("document_id", 1), ("version", -1)]
 
     clauses_default = build_sort_clauses(None, None)
-    assert clauses_default == [("created_at", -1), ("document_id", 1)]
+    assert clauses_default == [("created_at", -1), ("document_id", 1), ("version", -1)]
+
+    # Sorting by version names it once.
+    assert build_sort_clauses("version", "asc") == [("version", 1), ("document_id", 1)]
 
 
 def test_build_sort_clauses_accepts_data_path():
@@ -378,7 +381,7 @@ def test_build_sort_clauses_accepts_data_path():
     from document_store.services.document_service import build_sort_clauses
 
     clauses = build_sort_clauses("data.severity", "asc")
-    assert clauses == [("data.severity", 1), ("document_id", 1)]
+    assert clauses == [("data.severity", 1), ("document_id", 1), ("version", -1)]
 
 
 def test_build_sort_clauses_rejects_unknown_field():

@@ -387,8 +387,10 @@ def build_sort_clauses(
 ) -> list[tuple[str, SortDirection]]:
     """Build a list of (field, direction) sort clauses for Beanie / aggregation.
 
-    Always appends ("document_id", 1) as a deterministic tiebreaker so
-    pagination is stable when primary-sort values tie (CASE-304).
+    Always holds document_id and version: together they are unique, so
+    every row has one place in the order and page-number paging neither
+    repeats nor skips one. document_id alone is not enough: all versions of a
+    document share it, and their created_at.
 
     Allows three core fields plus any "data.<path>" string. Forward-compat
     with a future "sortable_fields" template extension: today data.<path>
@@ -431,7 +433,16 @@ def build_sort_clauses(
         )
 
     direction = SortDirection.ASCENDING if order == "asc" else SortDirection.DESCENDING
-    return [(field, direction), ("document_id", SortDirection.ASCENDING)]
+    return _with_tiebreakers(field, direction)
+
+
+def _with_tiebreakers(field: str, direction: SortDirection) -> list[tuple[str, SortDirection]]:
+    """The primary sort, then document_id and, unless it is the primary
+    sort, version."""
+    clauses = [(field, direction), ("document_id", SortDirection.ASCENDING)]
+    if field != "version":
+        clauses.append(("version", SortDirection.DESCENDING))
+    return clauses
 
 
 def _declared_field_names(tpl: dict[str, Any]) -> set[str]:
@@ -3235,9 +3246,8 @@ class DocumentService:
 
         sort_by / sort_order honour the same allow-list as POST /documents/query
         (created_at, updated_at, version, or data.<path>). Default is
-        created_at DESC for stable offset pagination. CASE-304: a deterministic
-        document_id ASC tiebreaker is always appended so identical primary-sort
-        values do not scramble across page boundaries.
+        created_at DESC. document_id ASC, then version DESC, break ties, so
+        rows with the same primary-sort value keep one order across pages.
         """
         from bson import ObjectId
 

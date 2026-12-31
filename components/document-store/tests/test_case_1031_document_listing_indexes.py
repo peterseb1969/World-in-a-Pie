@@ -1,8 +1,8 @@
 """One template's documents are listed from an index, whoever the caller.
 
 The list endpoint's default order is created_at descending, then document_id
-(build_sort_clauses always appends the tiebreaker). The template index ended
-at created_at, so every page — namespaced or not — read and sorted the
+and version (build_sort_clauses appends the tiebreakers). The template index
+once ended at created_at, so every page — namespaced or not — read and sorted the
 template's whole document set in memory. A caller with no namespace filter
 (a superadmin key, a whole-instance reporting sync) had no template-led index
 for its cursor pages and counts at all. Checked against the real test
@@ -15,7 +15,8 @@ MongoDB:
   - A listing with no status filter takes the same index paths: "any
     status" is spelled as every status, which MongoDB merges as sorted
     ranges, and the listing still returns active and inactive documents.
-  - The superseded template/time index is dropped at startup.
+  - The superseded template/time indexes are dropped at startup.
+  - Paging over versions that share created_at returns every row once.
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ from bson import ObjectId
 
 from document_store.main import drop_superseded_document_indexes
 from document_store.models.document import Document
-from document_store.services.document_service import DocumentService, name_every_status
+from document_store.services.document_service import (
+    DocumentService,
+    build_sort_clauses,
+    name_every_status,
+)
 
 NS = "c1031"
 TPL_A = "0190c103-1000-7000-0000-00000000000a"
@@ -93,9 +98,9 @@ async def test_default_listing_reads_one_page_without_sorting():
     # The shape list_documents sends for a namespaced caller.
     explained = await coll.find(
         {"namespace": {"$in": [NS]}, "template_id": TPL_A, "status": "active"}
-    ).sort([("created_at", -1), ("document_id", 1)]).limit(PAGE).explain()
+    ).sort(build_sort_clauses(None, None)).limit(PAGE).explain()
     stages = _stages(explained)
-    assert ("IXSCAN", "ns_template_status_time_doc_idx") in stages, stages
+    assert ("IXSCAN", "ns_template_status_time_doc_version_idx") in stages, stages
     assert all(s != "SORT" for s, _ in stages), stages
     assert explained["executionStats"]["totalDocsExamined"] == PAGE
 
@@ -127,16 +132,15 @@ async def test_namespace_less_count_is_index_served():
 
 
 @pytest.mark.asyncio
-async def test_superseded_time_index_is_dropped():
+async def test_superseded_time_indexes_are_dropped():
     coll = Document.get_motor_collection()
-    await coll.create_index(
-        [("namespace", 1), ("template_id", 1), ("status", 1), ("created_at", -1)],
-        name="ns_template_status_time_idx",
-    )
+    prefix = [("namespace", 1), ("template_id", 1), ("status", 1), ("created_at", -1)]
+    await coll.create_index(prefix, name="ns_template_status_time_idx")
+    await coll.create_index([*prefix, ("document_id", 1)], name="ns_template_status_time_doc_idx")
     await drop_superseded_document_indexes(coll.database)
     names = set(await coll.index_information())
-    assert "ns_template_status_time_idx" not in names
-    assert {"ns_template_status_time_doc_idx", "template_status_id_idx"} <= names
+    assert not {"ns_template_status_time_idx", "ns_template_status_time_doc_idx"} & names
+    assert {"ns_template_status_time_doc_version_idx", "template_status_id_idx"} <= names
     # A second run on a database without it is a no-op.
     await drop_superseded_document_indexes(coll.database)
 
@@ -184,7 +188,7 @@ async def test_unfiltered_listing_is_index_served_and_returns_every_status(monke
     assert result.total == 300
     query = seen[-1]
     explained = await coll.find(query).sort(
-        [("created_at", -1), ("document_id", 1)]).limit(PAGE).explain()
+        build_sort_clauses(None, None)).limit(PAGE).explain()
     stages = _stages(explained)
     assert all(s != "SORT" for s, _ in stages), stages
     assert explained["executionStats"]["totalDocsExamined"] == PAGE
@@ -204,3 +208,25 @@ async def test_unfiltered_listing_is_index_served_and_returns_every_status(monke
     explained = await coll.find(seen[-1]).sort("_id", 1).limit(PAGE).explain()
     assert ("IXSCAN", "template_status_id_idx") in _stages(explained)
     assert explained["executionStats"]["totalDocsExamined"] == PAGE
+
+
+@pytest.mark.asyncio
+async def test_paging_over_versions_returns_every_row_once():
+    """All versions of a document carry its created_at, so only version tells
+    them apart. Inserted oldest first, so insertion order is not the answer."""
+    docs = []
+    for i in range(4):
+        for version in range(1, 8):
+            d = _doc(0, TPL_A)
+            d.document_id, d.version = f"c1031-v-{i}", version
+            d.status = "active" if version == 7 else "inactive"
+            docs.append(d)
+    await Document.insert_many(docs)
+
+    for scope in ({"template_id": TPL_A}, {}):
+        rows = []
+        for page in range(1, 11):
+            result = await DocumentService().list_documents(
+                ns_filter={"namespace": {"$in": [NS]}}, page=page, page_size=3, **scope)
+            rows += [(d.document_id, d.version) for d in result.items]
+        assert rows == [(f"c1031-v-{i}", v) for i in range(4) for v in range(7, 0, -1)]

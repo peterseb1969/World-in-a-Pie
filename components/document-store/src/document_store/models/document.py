@@ -237,15 +237,15 @@ class Document(BeanieDocument):
             # Time-based queries within namespace
             IndexModel([("namespace", 1), ("created_at", DESCENDING)], name="ns_created_at_idx"),
             # One template's documents in the list endpoint's default order:
-            # created_at descending, then document_id (the tiebreaker
-            # build_sort_clauses always appends). document_id belongs in the
-            # key: without it every page reads and sorts the template's whole
-            # document set in memory. Replaces ns_template_status_time_idx
-            # (no document_id), which startup drops.
+            # created_at descending, then document_id and version (the
+            # tiebreakers build_sort_clauses appends). Both belong in the
+            # key: without them every page reads and sorts the template's
+            # whole document set in memory. Replaces the indexes that ended
+            # earlier (SUPERSEDED_DOCUMENT_INDEXES), which startup drops.
             IndexModel(
                 [("namespace", 1), ("template_id", 1), ("status", 1),
-                 ("created_at", DESCENDING), ("document_id", 1)],
-                name="ns_template_status_time_doc_idx"
+                 ("created_at", DESCENDING), ("document_id", 1), ("version", DESCENDING)],
+                name="ns_template_status_time_doc_version_idx"
             ),
             # Cursor paging of one template's documents (the list endpoint's
             # cursor mode, which the reporting batch sync uses): equality on
