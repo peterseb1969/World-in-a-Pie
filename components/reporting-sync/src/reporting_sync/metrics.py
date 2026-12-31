@@ -18,6 +18,7 @@ from .models import (
     Alert,
     AlertConfig,
     AlertSeverity,
+    AlertThresholds,
     AlertType,
     ConsumerInfo,
     LatencyStats,
@@ -49,6 +50,8 @@ class MetricsCollector:
         self._rate_window: tuple[int, int] = (0, 0)
         # Failed PostgreSQL probes in a row, as of the previous alert check.
         self._postgres_misses = 0
+        # When a check first saw messages waiting; None while none wait.
+        self._waiting_since: datetime | None = None
         self._last_events_count = 0
         self._last_events_time = datetime.now(UTC)
 
@@ -298,20 +301,7 @@ class MetricsCollector:
                 ),
             ))
 
-        if self.last_event_at:
-            seconds_since_event = (datetime.now(UTC) - self.last_event_at).total_seconds()
-            new_alerts.append(self._tiered_alert(
-                AlertType.PROCESSING_STALLED, seconds_since_event,
-                thresholds.stall_critical_seconds, thresholds.stall_warning_seconds,
-                critical=(
-                    f"Processing stalled: no events for {int(seconds_since_event)}s",
-                    {"seconds_since_event": seconds_since_event},
-                ),
-                warning=(
-                    f"Processing may be stalled: no events for {int(seconds_since_event)}s",
-                    {"seconds_since_event": seconds_since_event},
-                ),
-            ))
+        new_alerts.append(self._stall_alert(consumer_info, thresholds))
 
         # Error rate: the share of the events since the previous check that
         # failed. Lifetime counters would let a long clean history hide a
@@ -340,6 +330,38 @@ class MetricsCollector:
         if raised and self._alert_config.webhook_url:
             await self._send_webhook_notifications(raised)
         return raised
+
+    def _stall_alert(
+        self, consumer_info: ConsumerInfo | None, thresholds: AlertThresholds,
+    ) -> Alert | None:
+        """Stalled means messages wait and none is processed. With none
+        waiting the service is idle; without the consumer's state it is
+        unknown, and the alert stays as it is."""
+        if consumer_info is None or self.last_event_at is None:
+            return None
+        pending = consumer_info.pending_messages + consumer_info.ack_pending
+        seconds = self._seconds_stalled(pending, self.last_event_at)
+        waited = f"{pending} message(s) waiting, none processed for {int(seconds)}s"
+        details = {"seconds_since_event": seconds}
+        return self._tiered_alert(
+            AlertType.PROCESSING_STALLED, seconds,
+            thresholds.stall_critical_seconds, thresholds.stall_warning_seconds,
+            critical=(f"Processing stalled: {waited}", details),
+            warning=(f"Processing may be stalled: {waited}", details),
+        )
+
+    def _seconds_stalled(self, pending: int, last_event_at: datetime) -> float:
+        """How long messages have waited with none processed; 0 with none
+        waiting. Counted from the later of the last event and the first check
+        that saw them wait, so the first message after a quiet hour is not
+        an hour late."""
+        if pending == 0:
+            self._waiting_since = None
+            return 0.0
+        now = datetime.now(UTC)
+        if self._waiting_since is None:
+            self._waiting_since = now
+        return (now - max(self._waiting_since, last_event_at)).total_seconds()
 
     def _postgres_up(self, probe_ok: bool, advance_window: bool) -> bool:
         """PostgreSQL counts as down only after POSTGRES_MISSES_TO_ALERT failed

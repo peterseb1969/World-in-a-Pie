@@ -525,49 +525,83 @@ class TestCheckAlertsConnectionLost:
 # =========================================================================
 
 
+def _waiting(pending: int, ack_pending: int = 0) -> ConsumerInfo:
+    return ConsumerInfo(
+        stream_name="WIP_EVENTS", consumer_name="reporting-sync",
+        pending_messages=pending, ack_pending=ack_pending,
+    )
+
+
+def _stalls(alerts: list) -> list:
+    return [a for a in alerts if a.alert_type == AlertType.PROCESSING_STALLED]
+
+
+def _quiet_for(collector: MetricsCollector, seconds: int, *, waiting: int) -> None:
+    """The last event and the first sight of waiting messages lie this far back."""
+    now = datetime.now(UTC)
+    collector.last_event_at = now - timedelta(seconds=seconds)
+    collector._waiting_since = now - timedelta(seconds=waiting)
+
+
 class TestCheckAlertsProcessingStalled:
-    """Tests for processing stalled alert conditions."""
+    """Stalled means messages wait and none is processed."""
 
     @pytest.mark.asyncio
     async def test_stall_warning(self, collector: MetricsCollector):
-        """No events for stall_warning_seconds triggers warning."""
-        # Set last_event_at to well past the warning threshold (default 300s)
-        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=350)
-        alerts = await collector.check_alerts(None, True, True)
-        stall_alerts = [a for a in alerts if a.alert_type == AlertType.PROCESSING_STALLED]
-        assert len(stall_alerts) == 1
-        assert stall_alerts[0].severity == AlertSeverity.WARNING
+        _quiet_for(collector, 350, waiting=350)
+        [stall] = _stalls(await collector.check_alerts(_waiting(3), True, True))
+        assert stall.severity == AlertSeverity.WARNING
 
     @pytest.mark.asyncio
     async def test_stall_critical(self, collector: MetricsCollector):
-        """No events for stall_critical_seconds triggers critical."""
-        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=700)
-        alerts = await collector.check_alerts(None, True, True)
-        stall_alerts = [a for a in alerts if a.alert_type == AlertType.PROCESSING_STALLED]
-        assert len(stall_alerts) == 1
-        assert stall_alerts[0].severity == AlertSeverity.CRITICAL
+        """Delivered but unacknowledged messages wait too."""
+        _quiet_for(collector, 700, waiting=700)
+        [stall] = _stalls(await collector.check_alerts(_waiting(0, ack_pending=1), True, True))
+        assert stall.severity == AlertSeverity.CRITICAL
+
+    @pytest.mark.asyncio
+    async def test_an_idle_service_is_not_stalled(self, collector: MetricsCollector):
+        collector.last_event_at = datetime.now(UTC) - timedelta(hours=5)
+        assert _stalls(await collector.check_alerts(_waiting(0), True, True)) == []
+
+    @pytest.mark.asyncio
+    async def test_the_first_message_after_a_quiet_time_is_not_a_stall(self, collector: MetricsCollector):
+        """The wait counts from when messages were first seen waiting."""
+        collector.last_event_at = datetime.now(UTC) - timedelta(hours=5)
+        assert _stalls(await collector.check_alerts(_waiting(4), True, True)) == []
+        collector._waiting_since -= timedelta(seconds=350)
+        assert len(_stalls(await collector.check_alerts(_waiting(4), True, True))) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_drained_queue_restarts_the_count(self, collector: MetricsCollector):
+        _quiet_for(collector, 5000, waiting=4000)
+        await collector.check_alerts(_waiting(0), True, True)
+        assert _stalls(await collector.check_alerts(_waiting(1), True, True)) == []
 
     @pytest.mark.asyncio
     async def test_stall_resolves_when_event_received(self, collector: MetricsCollector):
-        """Stall alert resolves when a recent event is recorded."""
-        # Trigger stall
-        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=350)
-        await collector.check_alerts(None, True, True)
+        _quiet_for(collector, 350, waiting=350)
+        await collector.check_alerts(_waiting(3), True, True)
         assert len(collector.get_active_alerts()) == 1
-
-        # Recent event
         collector.last_event_at = datetime.now(UTC)
-        await collector.check_alerts(None, True, True)
+        await collector.check_alerts(_waiting(3), True, True)
         assert len(collector.get_active_alerts()) == 0
         assert len(collector.get_resolved_alerts()) == 1
+
+    @pytest.mark.asyncio
+    async def test_unknown_consumer_state_leaves_the_alert_as_it_is(self, collector: MetricsCollector):
+        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=700)
+        assert _stalls(await collector.check_alerts(None, True, True)) == []
+        _quiet_for(collector, 700, waiting=700)
+        await collector.check_alerts(_waiting(3), True, True)
+        await collector.check_alerts(None, True, True)
+        assert len(_stalls(collector.get_active_alerts())) == 1
 
     @pytest.mark.asyncio
     async def test_no_stall_alert_when_no_events_ever(self, collector: MetricsCollector):
         """No stall alert if no events have ever been processed (last_event_at is None)."""
         collector.last_event_at = None
-        alerts = await collector.check_alerts(None, True, True)
-        stall_alerts = [a for a in alerts if a.alert_type == AlertType.PROCESSING_STALLED]
-        assert len(stall_alerts) == 0
+        assert _stalls(await collector.check_alerts(_waiting(3), True, True)) == []
 
 
 # =========================================================================
@@ -698,7 +732,7 @@ class TestAlertResolution:
     @pytest.mark.asyncio
     async def test_multiple_alert_types_simultaneously(self, collector: MetricsCollector):
         """Multiple different alert conditions can fire in one check."""
-        collector.last_event_at = datetime.now(UTC) - timedelta(seconds=700)
+        _quiet_for(collector, 700, waiting=700)
         collector.events_processed = 75
         collector.events_failed = 25  # 25% error rate
 
