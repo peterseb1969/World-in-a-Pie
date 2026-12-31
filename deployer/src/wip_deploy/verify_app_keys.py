@@ -325,7 +325,7 @@ def _check_one(
     except Exception as e:  # any transport failure is a finding
         problems.append(f"request failed ({e})")
 
-    note = "; ".join(skipped + [NOT_PROBED])
+    note = "; ".join([*skipped, NOT_PROBED])
     if probed == 0 and not problems:
         problems.append("no probe ran: none of the probed services is active")
     if problems:
