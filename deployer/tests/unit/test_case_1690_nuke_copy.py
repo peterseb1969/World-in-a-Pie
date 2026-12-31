@@ -1,10 +1,11 @@
-"""A scoped `nuke` refuses a folder its saved spec does not belong to.
+"""A scoped `nuke` refuses a folder whose files belong to another install.
 
-An install's state records no folder, so a copied or renamed folder keeps the
-original's install name, secrets path and namespace: a nuke there would down
-the original's compose project, delete its k8s namespace and remove its secret
-store. The home directory is a scratch folder in every test, since the guard
-looks for other installs under ~/.wip-deploy/.
+A copied or renamed folder keeps the original's install name, compose project,
+secrets path and namespace, so a nuke there would act on the original. Each
+saved state records the folder it was written to, and states saved before that
+record, or folders without a spec, are judged by their files. The home
+directory is a scratch folder in every test, since the guard looks for other
+installs under ~/.wip-deploy/.
 """
 
 from __future__ import annotations
@@ -336,3 +337,49 @@ def test_a_stamped_original_beside_its_copy_is_removed_and_the_copy_refused(
     orig_nuke = _nuke("--install-dir", str(orig), "--remove-secrets", "--yes")
     assert orig_nuke.exit_code == 0, orig_nuke.output
     assert teardowns == [orig]
+
+
+# --- the second reopen (#6) -----------------------------------------------------
+
+
+@pytest.fixture
+def planned_stores(monkeypatch: pytest.MonkeyPatch) -> list[Path | None]:
+    """The secrets dir each teardown was asked to remove; nothing is removed."""
+    stores: list[Path | None] = []
+
+    def fake(install_dir: Path, **kwargs: object) -> NukeReport:
+        stores.append(kwargs.get("secrets_location"))  # type: ignore[arg-type]
+        return NukeReport()
+
+    monkeypatch.setattr("wip_deploy.cli.nuke_install_dir", fake)
+    return stores
+
+
+@pytest.mark.parametrize("name_args", [[], ["--name", "tc"]])
+def test_a_spec_less_install_dir_removes_its_own_secrets_not_another_installs(
+    home: Path, tmp_path: Path, planned_stores: list[Path | None], name_args: list[str],
+) -> None:
+    """Without --name the name is `default`; the store must still be the
+    folder's own, not ~/.wip-deploy/default/secrets."""
+    default = _install(home / ".wip-deploy/default", "default")
+    left = _leftover(tmp_path / "srv/tc", "tc")
+    result = _nuke("--install-dir", str(left), *name_args, "--remove-secrets", "--yes")
+    assert result.exit_code == 0, result.output
+    assert planned_stores == [left / "secrets"]
+    assert (default / "secrets/api-key").is_file()
+
+
+def test_a_copy_restamped_by_a_saving_verb_is_refused_by_its_shared_store(
+    home: Path, tmp_path: Path, teardowns: list[Path],
+) -> None:
+    """A verb run in the copy stamps the copy with its own folder; the store
+    both record still links them."""
+    from wip_deploy.cli import _load_deployment
+
+    live = _install(home / ".wip-deploy/live", "live", secrets=tmp_path / "vault/live")
+    copy = _copy(live, home / ".wip-deploy/live.old")
+    _persist_deployment(_load_deployment(copy), copy, repo_root=REPO_ROOT)
+    result = _nuke("--install-dir", str(copy), "--remove-data", "--remove-secrets", "--yes")
+    assert result.exit_code == 2, result.output
+    assert teardowns == []
+    assert (tmp_path / "vault/live/api-key").read_text() == "original\n"

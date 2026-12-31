@@ -7166,7 +7166,7 @@ def nuke(
     target_dir = install_dir or _default_install_dir(name)
     _refuse_nuke_of_a_copy(target_dir, name, install_dir_given=install_dir is not None)
     target_secrets, secrets_source = _nuke_secrets_location(
-        target_dir, name, secrets_location, remove_secrets,
+        target_dir, secrets_location, remove_secrets,
     )
 
     # CASE-362: detect target from the persisted deployment state. k8s
@@ -7306,7 +7306,7 @@ def _folder_owner(target_dir: Path) -> tuple[Deployment | None, str | None, bool
         return None, None, True
     try:
         doc = yaml.safe_load(compose.read_text())
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None, None, False
     if not isinstance(doc, dict):
         return None, None, False
@@ -7325,6 +7325,25 @@ def _other_install_holding(store: Path, here: Path) -> Path | None:
     return None
 
 
+def _install_sharing_store(store: Path, here: Path) -> Path | None:
+    """Another folder under ~/.wip-deploy/ whose saved spec records `store`
+    as its secret store. Two installs never share one, so one of the two
+    folders is a copy, even when each carries its own folder stamp (a saving
+    verb run in a copy stamps the copy)."""
+    root = Path.home() / ".wip-deploy"
+    if not root.is_dir():
+        return None
+    for state in sorted(root.glob(f"*/{_DEPLOYMENT_STATE_FILENAME}")):
+        folder = state.parent
+        if folder.resolve() == here:
+            continue
+        other = _try_load_previous_deployment(folder)
+        recorded = other.spec.secrets.location if other is not None else None
+        if recorded and Path(recorded).resolve() == store:
+            return folder
+    return None
+
+
 def _copy_of_another_install(
     target_dir: Path, name: str, *, install_dir_given: bool,
 ) -> _NukeRefusal | None:
@@ -7340,22 +7359,25 @@ def _copy_of_another_install(
       a state without the stamp: another folder under ~/.wip-deploy/ also holds
       that install. Which of the two is the original cannot be told then, so
       the advice names both and deletes neither;
-    - in both, the secret store lies inside another install's folder.
+    - in both, the secret store lies inside another install's folder, or,
+      lying outside this folder, is the store another install under
+      ~/.wip-deploy/ records.
     The name and store checks hold for a stamped state too: a verb run in a
     copy saves the copy's spec with the copy's own stamp.
     """
     here = target_dir.resolve()
     stamped = _load_state_install_dir(target_dir)
+    saved, owner, readable = _folder_owner(target_dir)
     if stamped is not None and stamped != here:
         return _NukeRefusal(
-            reason=f"its saved spec was written in {stamped}, so this folder is a "
-            "copy of that install, or it was moved here",
+            reason=f"its saved spec, for install {owner!r}, was written in "
+            f"{stamped}, so this folder is a copy of that install, or it was "
+            "moved here",
             advice=f"If {target_dir} is a copy, check that nothing in "
             f"{target_dir / 'secrets'} is still needed, then delete the folder "
             f"itself. If the install was moved here, move it back to {stamped} "
             "and run nuke there.",
         )
-    saved, owner, readable = _folder_owner(target_dir)
     if not readable:
         return _NukeRefusal(
             reason="its docker-compose.yaml cannot be read, so the install it "
@@ -7388,6 +7410,16 @@ def _copy_of_another_install(
             "after checking that nothing in its secrets/ is still needed.",
         )
     location = saved.spec.secrets.location if saved is not None else None
+    if location and not Path(location).resolve().is_relative_to(here):
+        sharer = _install_sharing_store(Path(location).resolve(), here)
+        if sharer is not None:
+            return _NukeRefusal(
+                reason=f"its files belong to install {owner!r}, whose secret "
+                f"store {location} is also the store of {sharer}",
+                advice=f"One of {sharer} and {target_dir} is a copy of the other. "
+                "Find the one the running install uses, and delete the other by "
+                "hand, after checking that nothing in its secrets/ is still needed.",
+            )
     if location:
         other = _other_install_holding(Path(location).resolve(), here)
         if other is not None:
@@ -7422,14 +7454,15 @@ def _refuse_nuke_of_a_copy(target_dir: Path, name: str, *, install_dir_given: bo
 
 
 def _nuke_secrets_location(
-    target_dir: Path, name: str, explicit: Path | None, remove_secrets: bool,
+    target_dir: Path, explicit: Path | None, remove_secrets: bool,
 ) -> tuple[Path | None, str]:
     """The secrets dir a scoped nuke removes, and what decided it.
 
     An explicit --secrets-location wins; else the install's saved spec
     (where every other verb reads it, and where an install made with
-    --install-dir recorded it); the name-derived default only when no spec
-    is readable.
+    --install-dir recorded it); with no readable spec, the folder's own
+    secrets/. Never a folder derived from --name: with --install-dir that
+    would name another install's store (`default`'s, when --name is left out).
     """
     if not remove_secrets:
         return None, ""
@@ -7438,7 +7471,7 @@ def _nuke_secrets_location(
     saved = _load_for_teardown(target_dir)
     if saved is not None and saved.spec.secrets.location:
         return Path(saved.spec.secrets.location), "from the install's saved spec"
-    return _default_install_dir(name) / "secrets", f"no readable saved spec; default for --name {name}"
+    return target_dir / "secrets", "no readable saved spec; the folder's own secrets/"
 
 
 def _warn_data_without_secrets(remove_data: bool, secret_paths: list[Path]) -> None:
