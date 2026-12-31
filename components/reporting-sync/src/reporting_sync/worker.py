@@ -51,6 +51,16 @@ _MISSING_RELATION_ERRORS = (
 MAX_CONSECUTIVE_FETCH_ERRORS = 30
 
 
+_EVENT_KINDS = ("document", "template", "terminology", "term", "term_relation")
+
+
+def _error_type(event_data: Any) -> str:
+    """The errors_by_type entry of a failed message: its kind of event."""
+    event_type = event_data.get("event_type") if isinstance(event_data, dict) else None
+    kind = str(event_type).split(".")[0]
+    return f"{kind}_error" if kind in _EVENT_KINDS else "message_error"
+
+
 class SyncWorker:
     """Processes events from NATS and syncs to PostgreSQL."""
 
@@ -910,6 +920,9 @@ class SyncWorker:
 
     async def _process_message(self, msg) -> None:
         """Process a single NATS message."""
+        # The document handler counts most outcomes itself, with the template;
+        # one it has not counted is counted here (metrics.record_message_*).
+        counted = metrics.outcomes
         try:
             # Parse event data
             event_data = json.loads(msg.data.decode())
@@ -935,13 +948,16 @@ class SyncWorker:
 
             if success:
                 await self._ack(msg)
+                metrics.record_message_processed(counted)
                 self.status.events_processed += 1
                 self.status.last_event_processed = datetime.now(UTC)
             else:
+                metrics.record_message_failed(counted, _error_type(event_data))
                 await self._nak_or_record_drop(msg, event_data, "processing returned failure")
 
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON in message: {e}")
+            metrics.record_message_failed(counted, "invalid_json")
             await self._ack(msg)  # Don't retry invalid messages
             self.status.events_failed += 1
 
@@ -950,6 +966,7 @@ class SyncWorker:
             # data is gone everywhere, and a retry would meet the same answer.
             logger.info(f"Skipping event for deleted namespace {e.namespace!r}")
             await self._ack(msg)
+            metrics.record_message_processed(counted)
             self.status.events_skipped_deleted_namespace += 1
 
         except Exception as e:
@@ -957,6 +974,7 @@ class SyncWorker:
             event = None
             with contextlib.suppress(Exception):
                 event = json.loads(msg.data.decode())
+            metrics.record_message_failed(counted, _error_type(event))
             await self._nak_or_record_drop(msg, event, str(e))
 
     @staticmethod

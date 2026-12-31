@@ -135,9 +135,27 @@ class MetricsCollector:
         self.last_event_at = datetime.now(UTC)
         logger.debug(f"Event skipped for {template_value}: {reason}")
 
+    @property
+    def outcomes(self) -> int:
+        """Events counted so far, processed or failed."""
+        return self.events_processed + self.events_failed
+
+    def record_message_processed(self, counted: int) -> None:
+        """Count a processed message of any type, unless its handler has:
+        `counted` is `outcomes` from before it ran."""
+        if self.outcomes == counted:
+            self.events_processed += 1
+
+    def record_message_failed(self, counted: int, error_type: str) -> None:
+        """Count a failed delivery of any type, unless its handler has. Every
+        failed try counts, so a message dropped in the end is never silent."""
+        if self.outcomes == counted:
+            self.events_failed += 1
+            self._errors_by_type[error_type] = self._errors_by_type.get(error_type, 0) + 1
+
     def record_message_acked(self) -> None:
-        """The worker has dealt with a message, of any type. The counters
-        above cover document events only."""
+        """The worker has dealt with a message, of any type: the stall clock
+        starts again."""
         self.last_event_at = datetime.now(UTC)
 
     def get_latency_stats(self) -> LatencyStats:

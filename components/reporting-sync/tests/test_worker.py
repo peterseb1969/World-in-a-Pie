@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from reporting_sync.metrics import metrics
-from reporting_sync.models import SyncStatus
+from reporting_sync.metrics import MetricsCollector, metrics
+from reporting_sync.models import AlertSeverity, AlertType, ConsumerInfo, SyncStatus
 from reporting_sync.schema_manager import NamespaceDeletedError
 from reporting_sync.worker import SyncWorker
 
@@ -669,6 +669,76 @@ class TestMessageAckNak:
         await worker._process_message(msg)
         assert msg.ack.await_count == int(moves)
         assert (metrics.last_event_at is not None) == moves
+
+
+EVENT_KINDS = ["document", "template", "terminology", "term", "term_relation"]
+
+
+@pytest.fixture
+def counts(monkeypatch) -> MetricsCollector:
+    """A collector of its own in the worker's place."""
+    collector = MetricsCollector()
+    monkeypatch.setattr("reporting_sync.worker.metrics", collector)
+    return collector
+
+
+class TestEveryMessageIsCountedOnce:
+    """The error-rate alert and `wip-toolkit status` read these counters, so
+    an event of any type that fails must show in them."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", EVENT_KINDS)
+    @pytest.mark.parametrize("outcome,processed,failed", [
+        ({"return_value": True}, 1, 0),
+        ({"side_effect": NamespaceDeletedError("gone")}, 1, 0),
+        ({"return_value": False}, 0, 1),
+        ({"side_effect": RuntimeError("Template Store answered 503")}, 0, 1),
+    ])
+    async def test_whatever_its_type(self, worker, monkeypatch, counts, kind, outcome, processed, failed):
+        monkeypatch.setattr(worker, f"_process_{kind}_event", AsyncMock(**outcome))
+        await worker._process_message(_make_nats_message({"event_type": f"{kind}.created"}))
+        assert (counts.events_processed, counts.events_failed) == (processed, failed)
+        assert counts.get_errors_by_type() == ({f"{kind}_error": 1} if failed else {})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("data,processed,failed", [
+        (b"{not json", 0, 1), (b"[1]", 0, 1), (b'{"event_type": "other.created"}', 1, 0),
+    ])
+    async def test_a_message_that_is_no_known_event(self, worker, counts, data, processed, failed):
+        msg = _make_nats_message({})
+        msg.data = data
+        await worker._process_message(msg)
+        assert (counts.events_processed, counts.events_failed) == (processed, failed)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("write,processed,failed", [(None, 1, 0), (RuntimeError("disk full"), 0, 1)])
+    async def test_an_outcome_the_document_handler_counts_is_not_counted_again(
+        self, worker, mock_pool, monkeypatch, counts, write, processed, failed,
+    ):
+        monkeypatch.setattr(worker, "_fetch_template", AsyncMock(return_value=_make_template()))
+        monkeypatch.setattr(worker, "_write_rows", AsyncMock(side_effect=write))
+        await worker._process_message(_make_nats_message(_make_document_event()))
+        assert (counts.events_processed, counts.events_failed) == (processed, failed)
+        assert counts.get_errors_by_type() == ({"insert_error": 1} if failed else {})
+
+    @pytest.mark.asyncio
+    async def test_a_short_burst_that_is_dropped_raises_the_error_rate_alert(self, worker, monkeypatch, counts):
+        """All tries used up between two checks, nothing waiting any more."""
+        monkeypatch.setattr(worker, "_process_term_event", AsyncMock(side_effect=RuntimeError("x")))
+        await counts.check_alerts(None, True, True)
+        for _ in range(3):
+            await worker._process_message(_make_nats_message({"event_type": "term.created"}))
+        idle = ConsumerInfo(stream_name="s", consumer_name="c", pending_messages=0)
+        [alert] = await counts.check_alerts(idle, True, True)
+        assert (alert.alert_type, alert.severity) == (AlertType.ERROR_RATE, AlertSeverity.CRITICAL)
+
+    @pytest.mark.asyncio
+    async def test_one_failed_term_among_many_is_no_alert(self, worker, monkeypatch, counts):
+        """The good ones count too, or the rate would be 100 %."""
+        monkeypatch.setattr(worker, "_process_term_event", AsyncMock(side_effect=[True] * 99 + [False]))
+        for _ in range(100):
+            await worker._process_message(_make_nats_message({"event_type": "term.created"}))
+        assert await counts.check_alerts(None, True, True) == []
 
     @pytest.mark.asyncio
     async def test_invalid_json_acks_message(self, worker):
