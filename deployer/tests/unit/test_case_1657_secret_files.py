@@ -2,8 +2,8 @@
 
 `{from_secret: <name>, supplied_by: operator, as_file: true}` on an optional
 var gives the container the secret read-only at /etc/wip-files/<name> and
-the var that path; wip-kb and react-console declare NODE_EXTRA_CA_CERTS
-this way (extra-ca), wip-aa does not. Absent secret: no var, no mount, no
+the var that path; wip-kb, react-console and wip-aa declare
+NODE_EXTRA_CA_CERTS this way (extra-ca), wip-cooking does not. Absent secret: no var, no mount, no
 file. Only the declaring containers mount it, and a new file restarts them
 (config hash).
 """
@@ -40,11 +40,11 @@ def _deployment(target: str) -> Deployment:
         variant="dev", hostname="wip.localhost", tls="internal",
         registry="ghcr.io/test", compose_data_dir=Path("/tmp/d"), k8s_namespace="wip-t",
     ))
-    # wip-kb and react-console declare extra-ca; wip-aa is the app that does not.
-    d.spec.apps = [AppRef(name="wip-kb"), AppRef(name="react-console"), AppRef(name="wip-aa")]
+    # wip-kb and react-console declare extra-ca; wip-cooking is the app that does not.
+    d.spec.apps = [AppRef(name="wip-kb"), AppRef(name="react-console"), AppRef(name="wip-cooking")]
     if target == "dev":
         # Dev refuses an app with no source unless it runs the registry image.
-        d.spec.platform.dev.apps_from_registry = ["wip-kb", "react-console", "wip-aa"]  # type: ignore[union-attr]
+        d.spec.platform.dev.apps_from_registry = ["wip-kb", "react-console", "wip-cooking"]  # type: ignore[union-attr]
     return d
 
 
@@ -127,9 +127,9 @@ class TestComposeAndDev:
         rc = services["react-console"]
         assert rc["environment"]["NODE_EXTRA_CA_CERTS"] == PATH
         assert f"./config/files/extra-ca:{PATH}:ro" in rc["volumes"]
-        aa = services["wip-aa"]
-        assert "NODE_EXTRA_CA_CERTS" not in (aa.get("environment") or {})
-        assert not any("wip-files" in v for v in aa.get("volumes") or [])
+        other = services["wip-cooking"]
+        assert "NODE_EXTRA_CA_CERTS" not in (other.get("environment") or {})
+        assert not any("wip-files" in v for v in other.get("volumes") or [])
 
     def test_a_new_file_restarts_the_app(self, target: str, discovery: Discovery) -> None:
         def label(ca: str) -> str:
@@ -155,9 +155,9 @@ class TestK8s:
         assert mount == {"name": "secret-files", "mountPath": "/etc/wip-files", "readOnly": True}
         env = {e["name"]: e for e in kb["containers"][0]["env"]}
         assert env["NODE_EXTRA_CA_CERTS"] == {"name": "NODE_EXTRA_CA_CERTS", "value": PATH}
-        aa = pods["wip-wip-aa"]["spec"]
-        assert not any(v["name"] == "secret-files" for v in aa.get("volumes") or [])
-        assert "NODE_EXTRA_CA_CERTS" not in {e["name"] for e in aa["containers"][0].get("env") or []}
+        other = pods["wip-wip-cooking"]["spec"]
+        assert not any(v["name"] == "secret-files" for v in other.get("volumes") or [])
+        assert "NODE_EXTRA_CA_CERTS" not in {e["name"] for e in other["containers"][0].get("env") or []}
 
     def test_a_declaring_statefulset_gets_it_too(self, discovery: Discovery) -> None:
         # react-console declares storage, so it renders as a StatefulSet.
