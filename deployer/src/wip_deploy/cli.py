@@ -60,7 +60,7 @@ from wip_deploy.export_ca import (
 )
 from wip_deploy.kube import kubectl
 from wip_deploy.module_help import modules_line, with_modules
-from wip_deploy.naming import container_name
+from wip_deploy.naming import compose_project_name, container_name
 from wip_deploy.nuke import (
     STATE_FILENAMES,
     NukeError,
@@ -7107,6 +7107,11 @@ def nuke(
     deletes the last copy of their passwords on this host (on k8s the
     cluster keeps its own). Back up the secret store first.
 
+    A folder whose saved spec belongs to another install (a copied or renamed
+    install folder) is refused before anything is removed: a nuke there would
+    act on the original's containers or namespace and its secret store. Delete
+    such a copy by hand.
+
     `--remove-data` also deletes the saved spec (`deployment.deployer-state`)
     of every install whose data it removed: with the data gone, the next
     `install` is a new install, not a reshape of the old one. Without
@@ -7157,6 +7162,7 @@ def nuke(
 
     name = _resolve_name(name)
     target_dir = install_dir or _default_install_dir(name)
+    _refuse_nuke_of_a_copy(target_dir, name, install_dir_given=install_dir is not None)
     target_secrets, secrets_source = _nuke_secrets_location(
         target_dir, name, secrets_location, remove_secrets,
     )
@@ -7274,6 +7280,75 @@ def _install_secrets_location(explicit: str | None, install_dir: Path | None) ->
     if previous is not None and previous.spec.secrets.location:
         return previous.spec.secrets.location
     return str(install_dir / "secrets")
+
+
+def _copy_of_another_install(
+    target_dir: Path, name: str, saved: Deployment, *, install_dir_given: bool,
+) -> str | None:
+    """Why the folder `nuke` was pointed at is not the one its saved spec
+    belongs to, or None when it is.
+
+    No folder is recorded in an install's state, so a copied or renamed folder
+    keeps the original's install name, secrets path and namespace. Signs of a
+    copy: without --install-dir, the spec names another install than --name
+    (the folder is ~/.wip-deploy/<name>); with --install-dir, whose folder name
+    may differ on purpose, the spec's install has its own folder under
+    ~/.wip-deploy/, or the secret store lies inside another install's folder.
+    """
+    owner = saved.metadata.name
+    if not install_dir_given:
+        if owner != name:
+            return f"its saved spec belongs to install {owner!r}, not {name!r}"
+        return None
+    here = target_dir.resolve()
+    home = _default_install_dir(owner)
+    if home.resolve() != here and (home / _DEPLOYMENT_STATE_FILENAME).is_file():
+        return f"its saved spec belongs to install {owner!r}, whose folder is {home}"
+    location = saved.spec.secrets.location
+    if location:
+        store = Path(location).resolve()
+        if not store.is_relative_to(here):
+            parent = store.parent
+            if (parent / _DEPLOYMENT_STATE_FILENAME).is_file():
+                return (
+                    f"its secret store {store} is inside another install's "
+                    f"folder ({parent})"
+                )
+    return None
+
+
+def _refuse_nuke_of_a_copy(target_dir: Path, name: str, *, install_dir_given: bool) -> None:
+    """Refuse a scoped nuke of a folder its saved spec does not belong to.
+
+    Such a nuke would act on the original: its compose project (containers,
+    and with --remove-data its volumes), its k8s namespace, and its secret
+    store. A folder without a readable spec is left to the teardown as before.
+    """
+    saved = _try_load_previous_deployment(target_dir)
+    if saved is None:
+        return
+    reason = _copy_of_another_install(
+        target_dir, name, saved, install_dir_given=install_dir_given,
+    )
+    if reason is None:
+        return
+    k8s = saved.spec.platform.k8s
+    if saved.spec.target == "k8s" and k8s is not None:
+        reach = f"namespace {k8s.namespace!r} on its cluster"
+    else:
+        reach = f"compose project {compose_project_name(saved.metadata.name)!r}"
+    typer.echo(
+        f"error: {target_dir} looks like a copy of another install: {reason}. "
+        f"A nuke here would act on that install: its {reach}, its secret store "
+        f"{saved.spec.secrets.location}. Nothing was removed.",
+        err=True,
+    )
+    typer.echo(
+        f"  To remove the copy, check that nothing in {target_dir / 'secrets'} is "
+        f"still needed, then delete the folder itself: rm -r {shlex.quote(str(target_dir))}",
+        err=True,
+    )
+    raise typer.Exit(2)
 
 
 def _nuke_secrets_location(
