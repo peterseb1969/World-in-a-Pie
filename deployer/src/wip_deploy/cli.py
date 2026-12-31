@@ -67,6 +67,7 @@ from wip_deploy.nuke import (
     NukeReport,
     nuke_install_dir,
     nuke_purge_all,
+    purge_all_secret_stores,
     state_copy_paths,
 )
 from wip_deploy.presets import PRESETS
@@ -7098,8 +7099,13 @@ def nuke(
     On k8s, deletes WIP's workloads and keeps the namespace, its PVCs and
     its Secrets; `--remove-data` deletes the namespace instead.
     With `--purge-all`, removes every wip-* container/pod on the host; with
-    `--remove-secrets` it also clears the `secrets/` dir of every install
-    under `~/.wip-deploy/` (host-wide, matching purge-all's blast radius).
+    `--remove-secrets` it also deletes the secret store of every install
+    under `~/.wip-deploy/`, wherever its saved spec places it (host-wide,
+    matching purge-all's blast radius).
+
+    `--remove-secrets` without `--remove-data` keeps the databases and
+    deletes the last copy of their passwords on this host (on k8s the
+    cluster keeps its own). Back up the secret store first.
 
     `--remove-data` also deletes the saved spec (`deployment.deployer-state`)
     of every install whose data it removed: with the data gone, the next
@@ -7222,6 +7228,8 @@ def nuke(
                 fg=typer.colors.YELLOW,
             )
         )
+        if saved_target != "k8s" and target_secrets is not None:
+            _warn_data_without_secrets(remove_data, [target_secrets])
     if dry_run:
         typer.echo("  + dry-run: nothing will be removed")
     if not yes and not dry_run and not _confirm("Proceed with teardown?"):
@@ -7286,6 +7294,20 @@ def _nuke_secrets_location(
     if saved is not None and saved.spec.secrets.location:
         return Path(saved.spec.secrets.location), "from the install's saved spec"
     return _default_install_dir(name) / "secrets", f"no readable saved spec; default for --name {name}"
+
+
+def _warn_data_without_secrets(remove_data: bool, stores: list[Path]) -> None:
+    """Before the prompt: on compose and dev the secret store and the files
+    rendered from it are the only copies of the kept databases' passwords."""
+    if remove_data or not stores:
+        return
+    typer.secho(
+        "warning: the data volumes are kept, but the last copy of their database "
+        "passwords on this host goes. Without a backup of the secrets no install can "
+        "use that data again. Copy them first, or pass --remove-data to remove the "
+        "data too.",
+        fg=typer.colors.RED, err=True,
+    )
 
 
 def _echo_nuke_result(report: NukeReport) -> None:
@@ -7363,11 +7385,16 @@ def _nuke_purge_all(
     if remove_secrets:
         typer.echo(
             typer.style(
-                "  + secrets dirs will be removed for every install under "
-                "~/.wip-deploy/ — the next install regenerates fresh keys",
+                "  + secrets dirs, and the rendered files that hold secret values, "
+                "will be removed for every install under ~/.wip-deploy/ — the next "
+                "install regenerates fresh keys",
                 fg=typer.colors.YELLOW,
             )
         )
+        stores = purge_all_secret_stores()
+        for store in stores:
+            typer.echo(f"      {store}")
+        _warn_data_without_secrets(remove_data, stores)
     if dry_run:
         typer.echo("  + dry-run: nothing will be removed")
     if not yes and not dry_run and not _confirm("Continue?"):

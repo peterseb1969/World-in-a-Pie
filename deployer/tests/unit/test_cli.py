@@ -874,6 +874,62 @@ class TestScopedNukeWiring:
         assert captured["secrets_location"] == recorded
         assert "from the install's saved spec" in r.output
 
+    @pytest.mark.parametrize("flags,warned", [
+        (["--remove-secrets"], True),
+        (["--remove-secrets", "--dry-run"], True),
+        (["--remove-secrets", "--remove-data"], False),
+        ([], False),
+    ])
+    def test_kept_data_without_its_passwords_is_warned_of(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], warned: bool,
+    ) -> None:
+        """CASE-1689: also with --yes, which asks nothing."""
+        self._capture(monkeypatch)
+        r = _invoke("nuke", "--install-dir", str(self._install(tmp_path)), "--yes", *flags)
+        assert r.exit_code == 0, r.output
+        assert ("the last copy of their database passwords" in r.output) == warned
+
+    def test_k8s_keeps_the_passwords_in_the_cluster(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from wip_deploy.nuke import NukeReport
+
+        monkeypatch.setattr("wip_deploy.cli._read_saved_target_and_namespace", lambda d: ("k8s", "wip-t"))
+        monkeypatch.setattr("wip_deploy.cli._load_for_teardown", lambda d: object())
+        monkeypatch.setattr("wip_deploy.cli._nuke_secrets_location", lambda *a: (tmp_path / "s", "x"))
+        monkeypatch.setattr("wip_deploy.cli._select_cluster_or_exit", lambda *a, **kw: None)
+        monkeypatch.setattr("wip_deploy.nuke.nuke_k8s_install_dir", lambda *a, **kw: NukeReport())
+        r = _invoke("nuke", "--install-dir", str(self._install(tmp_path)), "--yes", "--remove-secrets")
+        assert r.exit_code == 0, r.output
+        assert "last copy" not in r.output
+
+
+class TestPurgeAllNamesTheStores:
+    @pytest.mark.parametrize("remove_data", [False, True])
+    def test_before_it_asks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remove_data: bool,
+    ) -> None:
+        """CASE-1689: a store outside the install folder is deleted whole, so
+        the operator sees its path first. Answering no removes nothing."""
+        import json
+
+        install, vault = tmp_path / ".wip-deploy" / "one", tmp_path / "vault"
+        install.mkdir(parents=True)
+        vault.mkdir()
+        (install / "deployment.deployer-state").write_text(json.dumps(
+            {"deployment": {"spec": {"secrets": {"location": str(vault)}}}}
+        ))
+        monkeypatch.setattr("wip_deploy.nuke.Path.home", lambda: tmp_path)
+        monkeypatch.setattr("wip_deploy.nuke.has_k8s_install", lambda root: False)
+        monkeypatch.setattr("wip_deploy.cli._confirm", lambda q: False)
+        monkeypatch.setattr(
+            "wip_deploy.cli.nuke_purge_all", lambda **kw: pytest.fail("removed without a yes"),
+        )
+        r = _invoke("nuke", "--purge-all", "--remove-secrets", *(["--remove-data"] if remove_data else []))
+        assert r.exit_code == 0, r.output
+        assert str(vault) in r.output
+        assert ("the last copy of their database passwords" in r.output) != remove_data
+
 
 # ────────────────────────────────────────────────────────────────────
 # CASE-364: `status` auto-detects k8s target from saved deployer-state

@@ -173,6 +173,25 @@ def test_purge_all_removes_a_store_the_saved_spec_places_elsewhere(
     assert _holding_secrets(tmp_path) == set()
 
 
+@pytest.mark.parametrize("spec", [None, "{not json"])
+def test_purge_all_reads_a_copy_when_the_saved_spec_is_lost_or_damaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: str | None,
+) -> None:
+    _stub_commands(monkeypatch)
+    monkeypatch.setattr("wip_deploy.nuke._present_runtimes", lambda: [])
+    root, vault = tmp_path / "root", tmp_path / "vault"
+    vault.mkdir()
+    _save_spec(root / "one", vault)
+    state = root / "one" / "deployment.deployer-state"
+    state.rename(f"{state}.copy1")
+    if spec is not None:
+        state.write_text(spec)
+
+    report = nuke_purge_all(remove_secrets=True, remove_data=True, install_root=root)
+    assert report.secrets_dirs_removed == [vault]
+    assert report.not_checked == []
+
+
 def test_purge_all_says_when_a_saved_spec_cannot_name_its_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

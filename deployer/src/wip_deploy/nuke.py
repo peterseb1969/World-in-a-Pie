@@ -29,6 +29,7 @@ empty copy of the old spec. Without `remove_data` the state stays, so
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shlex
 import shutil
@@ -544,8 +545,9 @@ def nuke_purge_all(
     machine. Data-destructive — `remove_data`, `remove_images`, and
     `remove_secrets` are all opt-in.
 
-    `remove_secrets=True` deletes the file-backend `secrets/` directory of
-    every install under `install_root` (default `~/.wip-deploy/`). purge-all
+    `remove_secrets=True` deletes the secret store of every install under
+    `install_root` (default `~/.wip-deploy/`), wherever its saved spec places
+    it, and the rendered files that hold secret values. purge-all
     is host-wide by design, so its secrets removal is too — symmetric with
     the host-wide volume sweep. Without this, a surviving `secrets/api-key`
     makes the next install reuse the same master key (CASE-387: the scoped
@@ -558,8 +560,7 @@ def nuke_purge_all(
     """
     report = NukeReport(dry_run=dry_run)
 
-    root = install_root if install_root is not None else (Path.home() / ".wip-deploy")
-    install_dirs = sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
+    install_dirs = _install_dirs(install_root)
 
     unlisted_volumes: set[Runtime] = set()
     for runtime in _present_runtimes():
@@ -667,34 +668,58 @@ def _wip_pods(pods: list[str], install_dirs: list[Path]) -> list[str]:
 def _remove_secrets_dirs(
     install_dirs: list[Path], report: NukeReport, *, dry_run: bool,
 ) -> list[Path]:
-    """Remove every install's secret store: `<install>/secrets`, and the
-    place its saved spec records when that is another one. Runs before the
-    saved specs go."""
-    stores: list[Path] = []
-    for child in install_dirs:
-        stores += [child / "secrets", *_recorded_secrets_dir(child, report)]
+    """Remove every install's secret store. Runs before the saved specs go,
+    which say where the stores are."""
+    stores, unknown = _secret_stores(install_dirs)
+    report.not_checked += unknown
     removed = []
-    for store in dict.fromkeys(stores):
-        if store.is_dir():
-            if dry_run or _remove_tree(store):
-                removed.append(store)
-            else:
-                report.failed.append(f"secrets dir {store}")
+    for store in stores:
+        if dry_run or _remove_tree(store):
+            removed.append(store)
+        else:
+            report.failed.append(f"secrets dir {store}")
     return removed
 
 
-def _recorded_secrets_dir(install_dir: Path, report: NukeReport) -> list[Path]:
-    """The secret store `install_dir`'s saved spec records, if any. A spec
-    that cannot be read may name a store elsewhere: `not_checked` says so."""
-    state = next((install_dir / n for n in STATE_FILENAMES if (install_dir / n).is_file()), None)
-    if state is None:
-        return []
-    try:
-        location = json.loads(state.read_text())["deployment"]["spec"]["secrets"].get("location")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        report.not_checked.append(f"a secrets dir outside {install_dir} (its saved spec cannot be read)")
-        return []
-    return [Path(location)] if location else []
+def purge_all_secret_stores(install_root: Path | None = None) -> list[Path]:
+    """The secret stores `nuke_purge_all(remove_secrets=True)` removes."""
+    return _secret_stores(_install_dirs(install_root))[0]
+
+
+def _install_dirs(install_root: Path | None) -> list[Path]:
+    root = install_root if install_root is not None else (Path.home() / ".wip-deploy")
+    return sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
+
+
+def _secret_stores(install_dirs: list[Path]) -> tuple[list[Path], list[str]]:
+    """The existing secret stores of `install_dirs`: `<install>/secrets`, and
+    the place a saved spec records when that is another one. The second list
+    names each install whose saved spec cannot say."""
+    stores: list[Path] = []
+    unknown: list[str] = []
+    for child in install_dirs:
+        stores.append(child / "secrets")
+        try:
+            recorded = _recorded_secrets_dir(child)
+        except ValueError:
+            unknown.append(f"a secrets dir outside {child} (its saved spec cannot be read)")
+        else:
+            stores += [recorded] if recorded else []
+    return [s for s in dict.fromkeys(stores) if s.is_dir()], unknown
+
+
+def _recorded_secrets_dir(install_dir: Path) -> Path | None:
+    """The secret store the saved spec in `install_dir` records, read from
+    the newest copy when the spec itself is missing or damaged. None without
+    a saved spec; ValueError when none of its files can be read."""
+    saved = [p for p in [*(install_dir / n for n in STATE_FILENAMES), *state_copy_paths(install_dir)] if p.is_file()]
+    for path in saved:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            location = json.loads(path.read_text())["deployment"]["spec"]["secrets"].get("location")
+            return Path(location) if location else None
+    if saved:
+        raise ValueError(f"no readable saved spec in {install_dir}")
+    return None
 
 
 # ────────────────────────────────────────────────────────────────────
