@@ -16,6 +16,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple
 
@@ -60,7 +61,7 @@ from wip_deploy.export_ca import (
 )
 from wip_deploy.kube import kubectl
 from wip_deploy.module_help import modules_line, with_modules
-from wip_deploy.naming import compose_project_name, container_name
+from wip_deploy.naming import container_name
 from wip_deploy.nuke import (
     STATE_FILENAMES,
     NukeError,
@@ -7107,10 +7108,11 @@ def nuke(
     deletes the last copy of their passwords on this host (on k8s the
     cluster keeps its own). Back up the secret store first.
 
-    A folder whose saved spec belongs to another install (a copied or renamed
-    install folder) is refused before anything is removed: a nuke there would
-    act on the original's containers or namespace and its secret store. Delete
-    such a copy by hand.
+    A folder whose files belong to another install (its saved spec, or without
+    one its compose file's project: a copied, renamed or leftover install
+    folder) is refused before anything is removed: a nuke there would act on
+    that install's containers or namespace and its secret store. Delete such a
+    copy by hand.
 
     `--remove-data` also deletes the saved spec (`deployment.deployer-state`)
     of every install whose data it removed: with the data gone, the next
@@ -7282,72 +7284,140 @@ def _install_secrets_location(explicit: str | None, install_dir: Path | None) ->
     return str(install_dir / "secrets")
 
 
-def _copy_of_another_install(
-    target_dir: Path, name: str, saved: Deployment, *, install_dir_given: bool,
-) -> str | None:
-    """Why the folder `nuke` was pointed at is not the one its saved spec
-    belongs to, or None when it is.
+@dataclass(frozen=True)
+class _NukeRefusal:
+    reason: str
+    advice: str
 
-    No folder is recorded in an install's state, so a copied or renamed folder
-    keeps the original's install name, secrets path and namespace. Signs of a
-    copy: without --install-dir, the spec names another install than --name
-    (the folder is ~/.wip-deploy/<name>); with --install-dir, whose folder name
-    may differ on purpose, the spec's install has its own folder under
-    ~/.wip-deploy/, or the secret store lies inside another install's folder.
+
+def _folder_owner(target_dir: Path) -> tuple[Deployment | None, str | None, bool]:
+    """(saved spec, install the folder's files name, whether they could be read).
+
+    The saved spec names the install. Without one (`nuke --remove-data` deletes
+    it and leaves the rendered compose file), the compose file's pinned project
+    (`name:`) does: it is what `compose down` acts on. A compose file without
+    `name:` acts on the folder's own basename; one that cannot be read names
+    nothing known."""
+    saved = _try_load_previous_deployment(target_dir)
+    if saved is not None:
+        return saved, saved.metadata.name, True
+    compose = target_dir / "docker-compose.yaml"
+    if not compose.is_file():
+        return None, None, True
+    try:
+        doc = yaml.safe_load(compose.read_text())
+    except (OSError, yaml.YAMLError):
+        return None, None, False
+    if not isinstance(doc, dict):
+        return None, None, False
+    project = doc.get("name")
+    return None, (str(project) if project else target_dir.name), True
+
+
+def _other_install_holding(store: Path, here: Path) -> Path | None:
+    """The folder of another install that `store` lies inside, if any: the
+    nearest of its parents that holds a saved spec and is not `here`."""
+    for parent in store.parents:
+        if parent == here:
+            return None
+        if (parent / _DEPLOYMENT_STATE_FILENAME).is_file():
+            return parent
+    return None
+
+
+def _copy_of_another_install(
+    target_dir: Path, name: str, *, install_dir_given: bool,
+) -> _NukeRefusal | None:
+    """Why `nuke` must not act on `target_dir`, or None.
+
+    A copied or renamed folder keeps the original's install name, compose
+    project, secrets path and namespace. The state records the folder it was
+    written to (`install_dir`): a state stamped with another folder is a copy,
+    or an install moved without being saved since. Other checks, on the install
+    the folder's files name (the saved spec, else the compose file's project):
+    - without --install-dir, it is another install than --name;
+    - with --install-dir, whose folder name may differ on purpose, and only for
+      a state without the stamp: another folder under ~/.wip-deploy/ also holds
+      that install. Which of the two is the original cannot be told then, so
+      the advice names both and deletes neither;
+    - in both, the secret store lies inside another install's folder.
+    The name and store checks hold for a stamped state too: a verb run in a
+    copy saves the copy's spec with the copy's own stamp.
     """
-    owner = saved.metadata.name
-    if not install_dir_given:
-        if owner != name:
-            return f"its saved spec belongs to install {owner!r}, not {name!r}"
-        return None
     here = target_dir.resolve()
+    stamped = _load_state_install_dir(target_dir)
+    if stamped is not None and stamped != here:
+        return _NukeRefusal(
+            reason=f"its saved spec was written in {stamped}, so this folder is a "
+            "copy of that install, or it was moved here",
+            advice=f"If {target_dir} is a copy, check that nothing in "
+            f"{target_dir / 'secrets'} is still needed, then delete the folder "
+            f"itself. If the install was moved here, move it back to {stamped} "
+            "and run nuke there.",
+        )
+    saved, owner, readable = _folder_owner(target_dir)
+    if not readable:
+        return _NukeRefusal(
+            reason="its docker-compose.yaml cannot be read, so the install it "
+            "acts on is unknown",
+            advice="Check which compose project the file names before removing "
+            "anything; a nuke would act on that project.",
+        )
+    if owner is None:
+        return None
     home = _default_install_dir(owner)
-    if home.resolve() != here and (home / _DEPLOYMENT_STATE_FILENAME).is_file():
-        return f"its saved spec belongs to install {owner!r}, whose folder is {home}"
-    location = saved.spec.secrets.location
+    rename_back = (
+        f"If it is the only folder of install {owner!r}, renamed, rename it back to "
+        f"{home} and run `wip-deploy nuke --name {owner}`. If it is a copy, check "
+        f"that nothing in {target_dir / 'secrets'} is still needed, then delete "
+        f"the folder itself."
+    )
+    if not install_dir_given and owner != name:
+        return _NukeRefusal(
+            reason=f"its files belong to install {owner!r}, not {name!r}",
+            advice=rename_back,
+        )
+    if install_dir_given and stamped is None and home.resolve() != here and (
+        (home / _DEPLOYMENT_STATE_FILENAME).is_file()
+        or (home / "docker-compose.yaml").is_file()
+    ):
+        return _NukeRefusal(
+            reason=f"{home} also holds install {owner!r}",
+            advice=f"One of {home} and {target_dir} is a copy of the other. Find "
+            "the one the running install uses, and delete the other by hand, "
+            "after checking that nothing in its secrets/ is still needed.",
+        )
+    location = saved.spec.secrets.location if saved is not None else None
     if location:
-        store = Path(location).resolve()
-        if not store.is_relative_to(here):
-            parent = store.parent
-            if (parent / _DEPLOYMENT_STATE_FILENAME).is_file():
-                return (
-                    f"its secret store {store} is inside another install's "
-                    f"folder ({parent})"
-                )
+        other = _other_install_holding(Path(location).resolve(), here)
+        if other is not None:
+            return _NukeRefusal(
+                reason=f"its files belong to install {owner!r}, whose secret "
+                f"store {location} lies inside another install's folder ({other})",
+                advice=f"If {target_dir} is a copy of {other}, check that nothing "
+                "in its own secrets/ is still needed, then delete the folder "
+                "itself.",
+            )
     return None
 
 
 def _refuse_nuke_of_a_copy(target_dir: Path, name: str, *, install_dir_given: bool) -> None:
-    """Refuse a scoped nuke of a folder its saved spec does not belong to.
+    """Refuse a scoped nuke of a folder whose files belong to another install.
 
-    Such a nuke would act on the original: its compose project (containers,
+    Such a nuke would act on that install: its compose project (containers,
     and with --remove-data its volumes), its k8s namespace, and its secret
-    store. A folder without a readable spec is left to the teardown as before.
-    """
-    saved = _try_load_previous_deployment(target_dir)
-    if saved is None:
-        return
-    reason = _copy_of_another_install(
-        target_dir, name, saved, install_dir_given=install_dir_given,
+    store."""
+    refusal = _copy_of_another_install(
+        target_dir, name, install_dir_given=install_dir_given,
     )
-    if reason is None:
+    if refusal is None:
         return
-    k8s = saved.spec.platform.k8s
-    if saved.spec.target == "k8s" and k8s is not None:
-        reach = f"namespace {k8s.namespace!r} on its cluster"
-    else:
-        reach = f"compose project {compose_project_name(saved.metadata.name)!r}"
     typer.echo(
-        f"error: {target_dir} looks like a copy of another install: {reason}. "
-        f"A nuke here would act on that install: its {reach}, its secret store "
-        f"{saved.spec.secrets.location}. Nothing was removed.",
+        f"error: nuke refused for {target_dir}: {refusal.reason}. A nuke here "
+        "would act on that install. Nothing was removed.",
         err=True,
     )
-    typer.echo(
-        f"  To remove the copy, check that nothing in {target_dir / 'secrets'} is "
-        f"still needed, then delete the folder itself: rm -r {shlex.quote(str(target_dir))}",
-        err=True,
-    )
+    typer.echo(f"  {refusal.advice}", err=True)
     raise typer.Exit(2)
 
 
@@ -8506,6 +8576,10 @@ def _persist_deployment(
     envelope, `secret_digests`, so the next apply can tell a stale or
     incomplete secret store from the one this install runs. When None, the
     existing record is carried forward.
+
+    The folder the state is written to is stamped as `install_dir`. A copied
+    or renamed folder keeps the stamp of the folder it came from, which is how
+    `nuke` tells a copy from the install.
     """
     if repo_root is None:
         repo_root = _load_state_repo_root(install_dir)
@@ -8519,6 +8593,7 @@ def _persist_deployment(
         "wip_deploy_format_version": _DEPLOYMENT_JSON_VERSION,
         "deployment": deployment.model_dump(mode="json"),
     }
+    payload["install_dir"] = str(install_dir.resolve())
     if repo_root is not None:
         payload["repo_root"] = str(repo_root)
     if digests:
@@ -8557,6 +8632,18 @@ def _read_text_or_none(path: Path) -> str | None:
         return path.read_text() if path.is_file() else None
     except OSError:
         return None
+
+
+def _load_state_install_dir(install_dir: Path) -> Path | None:
+    """The folder stamped in the deployer-state envelope when it was written;
+    None for a state written before the stamp, or a missing or unreadable one."""
+    target = install_dir / _DEPLOYMENT_STATE_FILENAME
+    try:
+        payload = json.loads(target.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    raw = payload.get("install_dir") if isinstance(payload, dict) else None
+    return Path(raw) if isinstance(raw, str) and raw else None
 
 
 def _load_state_repo_root(install_dir: Path) -> Path | None:
