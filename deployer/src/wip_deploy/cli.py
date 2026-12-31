@@ -7034,8 +7034,9 @@ def nuke(
         typer.Option(
             "--remove-secrets",
             help=(
-                "Remove the secret backend directory. Without this, re-installing "
-                "reuses the existing secrets."
+                "Remove the secret backend directory and the rendered files that "
+                "hold secret values. Without this, re-installing reuses the "
+                "existing secrets."
             ),
         ),
     ] = False,
@@ -7385,6 +7386,10 @@ def _nuke_purge_all(
     if report.secrets_dirs_removed:
         typer.echo(
             f"  secrets:    {', '.join(str(p) for p in report.secrets_dirs_removed)}"
+        )
+    if report.secret_files_removed:
+        typer.echo(
+            f"  rendered:   {', '.join(str(p) for p in report.secret_files_removed)}"
         )
     if report.state_files_removed:
         typer.echo(

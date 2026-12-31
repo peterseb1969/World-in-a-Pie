@@ -39,6 +39,7 @@ from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import ApplyError, _detect_compose_cmd
 from wip_deploy.kube import DELETE_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS, kubectl
 from wip_deploy.naming import NETWORK_KEY
+from wip_deploy.renderers.secret_paths import rendered_secret_files
 from wip_deploy.spec.deployment import Runtime
 
 # The persisted install spec.
@@ -72,6 +73,8 @@ class NukeReport:
     # purge-all clears secrets host-wide (one dir per install), so it needs
     # a list rather than the scoped path's single dir (CASE-387).
     secrets_dirs_removed: list[Path] = field(default_factory=list)
+    # Files rendered from the secrets, which hold their values too.
+    secret_files_removed: list[Path] = field(default_factory=list)
     state_files_removed: list[Path] = field(default_factory=list)
     compose_down_ran: bool = False
     # CASE-362 k8s teardown.
@@ -108,6 +111,7 @@ class NukeReport:
             (self.images_removed, "image(s)"),
             (self.networks_removed, "network(s)"),
             (self.secrets_dirs_removed, "secrets dir(s)"),
+            (self.secret_files_removed, "rendered secret file(s)"),
             (self.state_files_removed, "saved install state(s)"),
         )
         for items, label in counted:
@@ -386,11 +390,13 @@ def _plan_secrets_and_state(
     secrets_location: Path | None,
     remove_secrets: bool,
 ) -> None:
-    """Record the secrets dir and saved state a teardown removes. Removes
-    the state only on a real run; the secrets dir is removed by
-    `_apply_secrets_removal`."""
+    """Record the secrets dir, the files rendered from the secrets and the
+    saved state a teardown removes. Removes nothing: the first two go in
+    `_apply_secrets_removal`, the state in `_remove_state_files`."""
     if remove_secrets and secrets_location is not None and Path(secrets_location).exists():
         report.secrets_dir_removed = Path(secrets_location)
+    if remove_secrets:
+        report.secret_files_removed = rendered_secret_files(install_dir)
     if remove_data:
         report.state_files_removed = _remove_state_files(install_dir, dry_run=True)
 
@@ -400,6 +406,20 @@ def _apply_secrets_removal(report: NukeReport) -> None:
     if path is not None and not _remove_tree(path):
         report.secrets_dir_removed = None
         report.failed.append(f"secrets dir {path}")
+    report.secret_files_removed = _remove_files(report.secret_files_removed, report)
+
+
+def _remove_files(paths: list[Path], report: NukeReport) -> list[Path]:
+    """Remove each file; return those that went and record the others."""
+    removed = []
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            report.failed.append(f"rendered secret file {path}")
+        else:
+            removed.append(path)
+    return removed
 
 
 def _list_pvs_in_namespace(namespace: str, report: NukeReport) -> list[str]:
@@ -596,6 +616,8 @@ def nuke_purge_all(
 
     if remove_secrets:
         report.secrets_dirs_removed = _remove_secrets_dirs(install_dirs, report, dry_run=dry_run)
+        rendered = [p for d in install_dirs for p in rendered_secret_files(d)]
+        report.secret_files_removed = rendered if dry_run else _remove_files(rendered, report)
 
     # Every wip-* volume of a runtime that answered is gone, so the saved
     # state of every install on it is stale. purge-all refuses to run while a
