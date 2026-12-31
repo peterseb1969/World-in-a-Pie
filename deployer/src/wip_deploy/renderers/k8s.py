@@ -687,7 +687,8 @@ def _render_component(
     # PVCs for storage-bearing components
     for storage in owner.spec.storage:
         k8s_plat = deployment.spec.platform.k8s
-        sc = k8s_plat.storage_class if k8s_plat else "rook-ceph-block"
+        assert k8s_plat is not None  # render_k8s refuses a deployment without it
+        sc = k8s_plat.storage_class
         docs.append({
             "apiVersion": "v1",
             "kind": "PersistentVolumeClaim",
