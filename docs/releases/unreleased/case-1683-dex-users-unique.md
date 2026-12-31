@@ -20,5 +20,8 @@ username or an email, or have two that differ only in case, is now refused when 
 ("failed to deserialize", naming the duplicates), so no verb, `user remove`
 included, can change it. Re-specify it with `wip-deploy install --name
 <install> … --reconcile`, which starts from the preset's users, then add the
-others again, each once, with `wip-deploy user add`. None of the installs
-on the host this was checked on has such users.
+others again, each once, with `wip-deploy user add`. Add a user whose password
+was supplied as a bcrypt hash with `--password-hash-file`: without it, `user
+add` prints a generated password while Dex keeps using the old hash left in
+the secret store. None of the installs on the host this was checked on has
+such users.
