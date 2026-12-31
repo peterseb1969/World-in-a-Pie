@@ -25,6 +25,12 @@ from wip_deploy.spec import (
     DeploymentSpec,
 )
 
+# The storage and ingress of a new k8s install when its flags don't name them:
+# a k3s cluster with Longhorn.
+DEFAULT_STORAGE_CLASS = "longhorn"
+DEFAULT_INGRESS_CLASS = "traefik"
+DEFAULT_INGRESS_CONTROLLER = "traefik"
+
 
 @dataclass
 class BuildInputs:
@@ -66,9 +72,9 @@ class BuildInputs:
 
     # K8s platform
     k8s_namespace: str = "wip"
-    k8s_storage_class: str = "rook-ceph-block"
-    k8s_ingress_class: str = "nginx"
-    k8s_ingress_controller: str = "nginx"
+    k8s_storage_class: str = DEFAULT_STORAGE_CLASS
+    k8s_ingress_class: str = DEFAULT_INGRESS_CLASS
+    k8s_ingress_controller: str = DEFAULT_INGRESS_CONTROLLER
     k8s_ingress_namespace: str | None = None
     # "pods=CIDR" / "services=CIDR" / "nodes=CIDR" (--cluster-cidr, repeatable)
     k8s_cluster_cidrs: list[str] | None = None

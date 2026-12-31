@@ -23,7 +23,7 @@
 #
 # Env overrides (defaults target Peter's canonical setup):
 #   WIP_KB_DIR   (default: $HOME/Development/WIP-KB)
-#   KUBE_CONTEXT (default: kubi5)   KB_NAMESPACE (default: prod)
+#   KUBE_CONTEXT (default: k3s)   KB_NAMESPACE (default: prod)
 set -euo pipefail
 
 # ── Config (one place; not scattered across an agent's memory) ──────────────────
@@ -32,7 +32,7 @@ IMAGE="ghcr.io/peterseb1969/wip-kb"
 DEPLOYMENT="wip-wip-kb"        # k8s deployment name
 CONTAINER="wip-kb"            # container within the deployment
 KB_NAMESPACE="${KB_NAMESPACE:-prod}"
-KUBE_CONTEXT="${KUBE_CONTEXT:-kubi5}"
+KUBE_CONTEXT="${KUBE_CONTEXT:-k3s}"
 PLATFORM="linux/arm64"        # Pi nodes are arm64; native on Apple Silicon
 ASSET_MARKER='="/assets/'      # what a correct index.html must reference (root base)
 FORBIDDEN_MARKER="/apps/"      # what it must never contain (an image built for path mode)

@@ -3688,7 +3688,7 @@ routes. Now:
   `wip-ingress`, path `/` to `wip-caddy`. Routing, `forward_auth`, the
   identity-header strip and the root redirect are the same on compose and
   k8s.
-- **`--ingress-controller nginx|traefik`** (default `nginx`) picks that
+- **`--ingress-controller nginx|traefik`** (default `traefik`) picks that
   Ingress's few annotations. `--ingress-namespace` names the controller's
   namespace for the NetworkPolicy; the default is `ingress` for nginx and
   `kube-system` for Traefik. A stock ingress-nginx install, which runs in

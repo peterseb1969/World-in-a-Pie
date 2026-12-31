@@ -125,7 +125,9 @@ class TestPlatform:
             )
         )
         assert d.spec.platform.k8s is not None
-        assert d.spec.platform.k8s.storage_class == "rook-ceph-block"
+        assert d.spec.platform.k8s.storage_class == "longhorn"
+        assert d.spec.platform.k8s.ingress_class == "traefik"
+        assert d.spec.platform.k8s.ingress_controller == "traefik"
         assert d.spec.platform.compose is None
 
     def test_dev_platform_populated(self) -> None:

@@ -644,6 +644,9 @@ class K8sCluster(WIPModel):
 
 
 class K8sPlatform(WIPModel):
+    # The storage and ingress defaults here are what a saved spec without the
+    # field means (specs saved by v2.1.0 have no ingress_controller), so they
+    # stay as they were. What a new install gets is build.py's DEFAULT_*.
     namespace: str = Field(default="wip", pattern=r"^[a-z][a-z0-9-]*$")
     storage_class: str = "rook-ceph-block"
     ingress_class: str = "nginx"
