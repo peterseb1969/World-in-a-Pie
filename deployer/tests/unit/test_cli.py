@@ -930,6 +930,23 @@ class TestPurgeAllNamesTheStores:
         assert str(vault) in r.output
         assert ("the last copy of their database passwords" in r.output) != remove_data
 
+    @pytest.mark.parametrize("left,warned", [(".env", True), ("docker-compose.yaml", False)])
+    def test_a_rendered_file_can_be_the_last_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: str, warned: bool,
+    ) -> None:
+        """An older nuke took the secret store and left `.env`."""
+        install = tmp_path / ".wip-deploy" / "one"
+        install.mkdir(parents=True)
+        (install / left).write_text("x")
+        monkeypatch.setattr("wip_deploy.nuke.Path.home", lambda: tmp_path)
+        monkeypatch.setattr("wip_deploy.cli._confirm", lambda q: False)
+        monkeypatch.setattr(
+            "wip_deploy.cli.nuke_purge_all", lambda **kw: pytest.fail("removed without a yes"),
+        )
+        r = _invoke("nuke", "--purge-all", "--remove-secrets")
+        assert r.exit_code == 0, r.output
+        assert ("the last copy of their database passwords" in r.output) == warned
+
 
 # ────────────────────────────────────────────────────────────────────
 # CASE-364: `status` auto-detects k8s target from saved deployer-state

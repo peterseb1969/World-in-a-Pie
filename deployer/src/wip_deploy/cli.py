@@ -67,7 +67,7 @@ from wip_deploy.nuke import (
     NukeReport,
     nuke_install_dir,
     nuke_purge_all,
-    purge_all_secret_stores,
+    purge_all_secrets,
     state_copy_paths,
 )
 from wip_deploy.presets import PRESETS
@@ -7296,16 +7296,16 @@ def _nuke_secrets_location(
     return _default_install_dir(name) / "secrets", f"no readable saved spec; default for --name {name}"
 
 
-def _warn_data_without_secrets(remove_data: bool, stores: list[Path]) -> None:
+def _warn_data_without_secrets(remove_data: bool, secret_paths: list[Path]) -> None:
     """Before the prompt: on compose and dev the secret store and the files
     rendered from it are the only copies of the kept databases' passwords."""
-    if remove_data or not stores:
+    if remove_data or not secret_paths:
         return
     typer.secho(
         "warning: the data volumes are kept, but the last copy of their database "
-        "passwords on this host goes. Without a backup of the secrets no install can "
-        "use that data again. Copy them first, or pass --remove-data to remove the "
-        "data too.",
+        "passwords on this host goes. Without a backup of the secrets, `redeploy` "
+        "refuses to bring the install back, and PostgreSQL does not take new passwords "
+        "for its existing data. Copy the secrets first if you want to use the data again.",
         fg=typer.colors.RED, err=True,
     )
 
@@ -7391,10 +7391,10 @@ def _nuke_purge_all(
                 fg=typer.colors.YELLOW,
             )
         )
-        stores = purge_all_secret_stores()
+        stores, rendered = purge_all_secrets()
         for store in stores:
             typer.echo(f"      {store}")
-        _warn_data_without_secrets(remove_data, stores)
+        _warn_data_without_secrets(remove_data, [*stores, *rendered])
     if dry_run:
         typer.echo("  + dry-run: nothing will be removed")
     if not yes and not dry_run and not _confirm("Continue?"):

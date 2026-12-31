@@ -36,6 +36,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from wip_deploy import runtime as container_runtime
 from wip_deploy.apply import ApplyError, _detect_compose_cmd
@@ -501,22 +502,10 @@ def has_k8s_install(install_root: Path) -> bool:
     refuse on hosts with k8s installs (CASE-362)."""
     if not install_root.exists():
         return False
-    import json
     for child in install_root.iterdir():
-        state = next(
-            (child / n for n in STATE_FILENAMES if (child / n).is_file()), None
-        )
-        if state is None:
-            continue
-        try:
-            payload = json.loads(state.read_text())
-        except (json.JSONDecodeError, OSError):
-            continue
-        try:
-            if payload["deployment"]["spec"]["target"] == "k8s":
+        with contextlib.suppress(ValueError):
+            if (_saved_spec(child) or {}).get("target") == "k8s":
                 return True
-        except (KeyError, TypeError):
-            continue
     return False
 
 
@@ -681,9 +670,11 @@ def _remove_secrets_dirs(
     return removed
 
 
-def purge_all_secret_stores(install_root: Path | None = None) -> list[Path]:
-    """The secret stores `nuke_purge_all(remove_secrets=True)` removes."""
-    return _secret_stores(_install_dirs(install_root))[0]
+def purge_all_secrets(install_root: Path | None = None) -> tuple[list[Path], list[Path]]:
+    """What `nuke_purge_all(remove_secrets=True)` removes: the secret stores
+    and the rendered files that hold secret values."""
+    install_dirs = _install_dirs(install_root)
+    return _secret_stores(install_dirs)[0], [p for d in install_dirs for p in rendered_secret_files(d)]
 
 
 def _install_dirs(install_root: Path | None) -> list[Path]:
@@ -709,14 +700,24 @@ def _secret_stores(install_dirs: list[Path]) -> tuple[list[Path], list[str]]:
 
 
 def _recorded_secrets_dir(install_dir: Path) -> Path | None:
-    """The secret store the saved spec in `install_dir` records, read from
-    the newest copy when the spec itself is missing or damaged. None without
-    a saved spec; ValueError when none of its files can be read."""
-    saved = [p for p in [*(install_dir / n for n in STATE_FILENAMES), *state_copy_paths(install_dir)] if p.is_file()]
+    """The secret store the saved spec in `install_dir` records, if any.
+    ValueError when the spec cannot be read."""
+    secrets = (_saved_spec(install_dir) or {}).get("secrets")
+    location = secrets.get("location") if isinstance(secrets, dict) else None
+    return Path(location) if location else None
+
+
+def _saved_spec(install_dir: Path) -> dict[str, Any] | None:
+    """The saved spec in `install_dir` as plain data, read from the newest
+    copy when the spec itself is missing or damaged. None without a saved
+    spec; ValueError when none of its files can be read."""
+    files = [*(install_dir / n for n in STATE_FILENAMES), *state_copy_paths(install_dir)]
+    saved = [p for p in files if p.is_file()]
     for path in saved:
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            location = json.loads(path.read_text())["deployment"]["spec"]["secrets"].get("location")
-            return Path(location) if location else None
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            spec = json.loads(path.read_text())["deployment"]["spec"]
+            if isinstance(spec, dict):
+                return spec
     if saved:
         raise ValueError(f"no readable saved spec in {install_dir}")
     return None

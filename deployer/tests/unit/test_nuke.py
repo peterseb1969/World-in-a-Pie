@@ -1039,6 +1039,17 @@ class TestHasK8sInstall:
         (tmp_path / "no-state").mkdir()
         assert has_k8s_install(tmp_path) is False
 
+    @pytest.mark.parametrize("damaged", [False, True])
+    def test_a_copy_tells_when_the_state_is_lost_or_damaged(self, tmp_path: Path, damaged: bool) -> None:
+        """CASE-1689: purge-all reads the copies for the secret stores, so
+        its refusal has to read them too."""
+        self._write_state(tmp_path / "wip-kb", target="k8s")
+        state = tmp_path / "wip-kb" / "deployment.deployer-state"
+        state.rename(f"{state}.copy1")
+        if damaged:
+            state.write_text("not json")
+        assert has_k8s_install(tmp_path) is True
+
 
 # ────────────────────────────────────────────────────────────────────
 # Removing data also removes the saved deployment state
